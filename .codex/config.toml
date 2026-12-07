@@ -1,0 +1,8 @@
+# Conservative project-local Codex defaults. Trust/review this repo before use.
+# Local Codex support varies by version; organization policies may override.
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+web_search = "cached"
+
+[sandbox_workspace_write]
+network_access = false

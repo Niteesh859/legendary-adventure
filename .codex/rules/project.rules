@@ -1,0 +1,12 @@
+# Supplemental outside-sandbox command rules; NOT a comprehensive security boundary.
+# Only active when the project .codex config layer is trusted.
+# No broad allow rules. Never evade a prompt via wrappers or equivalent commands.
+prefix_rule(pattern=["aws"], decision="prompt", justification="Confirm account, region, and operation before AWS access.")
+prefix_rule(pattern=["cdk", ["deploy", "bootstrap", "destroy"]], decision="prompt", justification="Cloud mutations require operator approval.")
+prefix_rule(pattern=["pnpm", "cdk", ["deploy", "bootstrap", "destroy"]], decision="prompt", justification="Cloud mutations require operator approval.")
+prefix_rule(pattern=["pnpm", "exec", "cdk", ["deploy", "bootstrap", "destroy"]], decision="prompt", justification="Cloud mutations require operator approval.")
+prefix_rule(pattern=["npx", "cdk", ["deploy", "bootstrap", "destroy"]], decision="prompt", justification="Cloud mutations require operator approval.")
+prefix_rule(pattern=["vercel"], decision="prompt", justification="Confirm project and external operation.")
+prefix_rule(pattern=["git", ["commit", "push"]], decision="prompt", justification="Operator controls Git history and remote writes.")
+prefix_rule(pattern=["git", "reset", "--hard"], decision="forbidden", justification="Preserve user work; use non-destructive alternatives.")
+prefix_rule(pattern=["git", "clean"], decision="prompt", justification="May remove user files; inspect and use explicit approval.")
