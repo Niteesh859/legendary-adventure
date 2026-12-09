@@ -1,0 +1,114 @@
+# Phase 1 AWS foundation
+
+The stack creates the dev footprint in Sydney with an Express health endpoint, a scoped Cognito JWT route, private S3, two SQS queues, one Scheduler target and exactly two ARM64 Node.js 26 functions. Both queue mappings start disabled. The Worker accepts a dev maintenance wiring probe and rejects queue deliveries. There is no job settlement or maintenance heartbeat until the durable worker exists. AWS and Neon credentials are unnecessary for local verification.
+
+## Local verification
+
+From the repository root with the pinned Node and pnpm versions:
+
+```sh
+pnpm --dir backend install --frozen-lockfile
+pnpm --dir infra install --frozen-lockfile
+pnpm --dir backend test:lambda
+pnpm --dir infra test
+pnpm --dir infra synth
+```
+
+The CDK CLI writes the assembly under `infra/cdk.out`. Use `pnpm --dir infra synth --output /tmp/film-assets-synth` to write elsewhere. Tests cover the dev defaults and an explicit production configuration with synthetic input values. The production stack uses an explicit account, HTTPS URLs, separate names and bootstrap qualifier, termination protection and retained state. This handoff targets only dev.
+
+## Operator preflight in the dev account
+
+Select your approved sandbox AWS account and an authenticated AWS CLI profile. Commands below assume Bash and a terminal at the repository root. Reply with nonsecret outcomes only. The agent needs explicit approval to run any of these live read-only AWS checks.
+
+```sh
+read -rp 'Dev AWS CLI profile: ' AWS_PROFILE
+read -rp 'Expected 12-digit dev AWS account ID: ' FILM_ASSETS_ACCOUNT
+export AWS_PROFILE FILM_ASSETS_ACCOUNT
+export AWS_REGION=ap-southeast-2 AWS_DEFAULT_REGION=ap-southeast-2 FILM_ASSETS_STAGE=dev
+test "$(aws sts get-caller-identity --query Account --output text)" = "$FILM_ASSETS_ACCOUNT" || exit 1
+aws lambda get-account-settings --query 'AccountLimit.{Total:ConcurrentExecutions,Unreserved:UnreservedConcurrentExecutions}'
+aws cloudformation describe-stacks --stack-name FilmAssetsDevToolkit --query 'Stacks[0].StackStatus'
+```
+
+If the toolkit stack is absent, the last command should report that it does not exist. Confirm unreserved Sydney capacity for the API, two generation slots, two DLQ slots, maintenance and existing consumers. Worker reserved concurrency is omitted by default. Keep that setting for the initial dev deploy. If considering a later reservation, leave the AWS-required 100 units unreserved and measure combined traffic first. [AWS Lambda concurrency configuration](https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html)
+
+Before deploying, create a Sydney estimate in AWS Pricing Calculator for HTTP API, both ARM64 functions, SQS and S3 requests/storage/egress, Cognito Essentials, CloudWatch logs/alarms, SNS, the customer managed KMS key, and Secrets Manager if using Google. Include CDK bootstrap storage and the actual sandbox usage assumptions and review currency/taxes. In **Billing and Cost Management → Budgets → Create budget → Customize → Cost budget**, use the approved monthly amount and recipient, set actual and forecast notifications, and review the budget in the list after creation. Use the dedicated dev account scope. If using a shared account, activate the `Application` and `Environment` cost allocation tags before filtering by them and account separately for untaggable or shared charges. Remove only the newly created budget if reverting this change. An AWS Budget is an alerting threshold. [AWS Pricing Calculator](https://calculator.aws/) · [Creating a budget](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html)
+
+## Bootstrap and deploy dev
+
+The dev synthesizer uses qualifier `filmdev`. Bootstrap once using the separate stack name below. Use your approved CloudFormation execution policy ARN with permissions for the resources in the template. Review that policy with the account owner. Stage-specific qualifiers separate bootstrap resources. Use separate AWS accounts for dev and prod where deployment principals must be isolated. [CDK bootstrap security](https://docs.aws.amazon.com/cdk/v2/guide/best-practices-security.html)
+
+```sh
+read -rp 'Approved CloudFormation execution policy ARN: ' FILM_ASSETS_CFN_POLICY_ARN
+pnpm --dir infra exec cdk bootstrap "aws://$FILM_ASSETS_ACCOUNT/$AWS_REGION" \
+  --qualifier filmdev --toolkit-stack-name FilmAssetsDevToolkit \
+  --cloudformation-execution-policies "$FILM_ASSETS_CFN_POLICY_ARN" --termination-protection
+aws cloudformation describe-stacks --stack-name FilmAssetsDevToolkit --query 'Stacks[0].StackStatus'
+aws ssm get-parameter --name /cdk-bootstrap/filmdev/version --query Parameter.Value --output text
+```
+
+Expect a completed toolkit stack and a bootstrap version. CDK uses the bootstrap file asset bucket and IAM roles to publish and deploy the two bundles. If setup fails, inspect the first failed stack event in CloudFormation and resolve it before retrying. Keep a working toolkit when reverting the app. For a failed, newly created toolkit with no dependents, use CloudFormation to review retained resources, disable its termination protection and delete that toolkit stack only. Never remove a shared toolkit.
+
+Set the approved alert email and optional frontend configuration before synth. The defaults are origin `http://localhost:3000`, callback `http://localhost:3000/auth/callback` and logout `http://localhost:3000`. To use a hosted dev frontend set `FILM_ASSETS_FRONTEND_ORIGIN`, `FILM_ASSETS_CALLBACK_URL`, and `FILM_ASSETS_LOGOUT_URL` to its exact URLs. The default Cognito managed login prefix is `film-assets-dev-<account-id>`. If unavailable, set `FILM_ASSETS_COGNITO_PREFIX` before initial deployment and use the same value with Google.
+
+```sh
+read -rp 'Confirmed dev alarm recipient: ' FILM_ASSETS_ALERT_EMAIL
+export FILM_ASSETS_ALERT_EMAIL
+pnpm --dir infra synth
+pnpm --dir infra exec cdk --app cdk.out diff FilmAssets-dev --toolkit-stack-name FilmAssetsDevToolkit
+pnpm --dir infra exec cdk --app cdk.out deploy FilmAssets-dev \
+  --toolkit-stack-name FilmAssetsDevToolkit --require-approval broadening
+aws cloudformation describe-stacks --stack-name FilmAssets-dev --query 'Stacks[0].{Status:StackStatus,Outputs:Outputs}'
+```
+
+Review change set replacements, IAM, public signup and the exact endpoint origins before confirming. Expect `CREATE_COMPLETE` or `UPDATE_COMPLETE`, followed by an SNS subscription confirmation email. Confirm the subscription and retain the reviewed build inputs and synthesized CDK assembly as the rollback revision. No database or provider secret is required for the wiring smoke.
+
+## Credentials and Google
+
+Use the Neon console to confirm the dev project region and plan, and select the intended development branch, database and roles. Use Neon Connect with pooling on and off to get the runtime and direct URLs. For an operator-only TLS check in a private terminal with `psql`, run `read -rsp 'Neon URL: ' FILM_ASSETS_NEON_URL; printf '\n'` and then `PGDATABASE="$FILM_ASSETS_NEON_URL" PGSSLMODE=verify-full psql -X -v ON_ERROR_STOP=1 -c 'SELECT 1'; unset FILM_ASSETS_NEON_URL` for each URL. Keep credentials out of shared logs. Phase 0 previously verified the pooled dev connection. The schema and first migrations belong to Phase 2.
+
+In **Systems Manager → Parameter Store → Create parameter**, select **Standard** and **SecureString**. Create `/film-assets/dev/secrets/database-url` with the pooled runtime URL and pick the customer managed key in the `RuntimeSecretsKeyArn` stack output. Verify the parameter name, type and key under **Details** without displaying the value. The operator can restore the last known-good value using the same key, then verify the isolated dev connection. Keep the direct URL with the migration operator and provision `/film-assets/dev/secrets/job-digest/<version>` when a digest key exists. Provision `/film-assets/dev/secrets/gemini-api-key` only after the provider work is approved. Both Lambdas carry the runtime parameter path and role permissions, and the Phase 1 handlers make no parameter reads.
+
+For Google federation, create a **Web application** OAuth client in the dev Google Cloud project. In Google Auth Platform → Clients, register the exact redirect `<CognitoDomain>/oauth2/idpresponse`. Keep the OAuth consent screen restricted to approved dev testers during the smoke. In Sydney **Secrets Manager → Store a new secret → Other type of secret → Plaintext**, store the Google client secret as the whole secret string under `film-assets-dev/cognito/google`. Copy its version ID from the secret's versions view. Supply the client ID and version ID via `FILM_ASSETS_GOOGLE_CLIENT_ID` and `FILM_ASSETS_GOOGLE_SECRET_VERSION`, rerun synth/diff/deploy above, then confirm the Cognito public client lists both identity providers. Cognito is outside the Lambda runtime secret path and CloudFormation uses a Secrets Manager dynamic reference for this integration. The execution policy must grant access to that secret. Pinning a version makes Google credential rotation and rollback explicit. Keep the previous Google credential valid through verification, then revoke it. To roll back, restore the previous version ID and redeploy, or unset both inputs and redeploy to remove Google federation while preserving the pool and email/password. [Cognito social sign-in](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-social-idp.html) · [CloudFormation secret reference](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-secretsmanager.html)
+
+Optional for future operator-controlled GitHub deployments. In **IAM → Identity providers**, verify or add the GitHub OIDC provider `https://token.actions.githubusercontent.com` with audience `sts.amazonaws.com`. In the approved GitHub repository create a `dev` environment with deployment protection. Set `FILM_ASSETS_GITHUB_REPO=OWNER/REPO`, synth/diff/deploy, and check the `GitHubDeploymentRoleArn` trust in IAM. Expect exact audience, repository and environment conditions, plus assume-role access to the dev deployment and file publishing bootstrap roles. There is no deployment workflow in Phase 1. Roll back by unsetting `FILM_ASSETS_GITHUB_REPO` and deploying the removal. Keep a shared OIDC provider. [GitHub OIDC on AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
+
+## Verify dev wiring
+
+```sh
+film_output() {
+  aws cloudformation describe-stacks --stack-name FilmAssets-dev \
+    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" --output text
+}
+
+FILM_ASSETS_API="$(film_output ApiUrl)"
+curl -fsS "$FILM_ASSETS_API/health"
+curl -sS -o /dev/null -w '%{http_code}\n' "$FILM_ASSETS_API/v1/me"
+curl -i -X OPTIONS "$FILM_ASSETS_API/v1/me" \
+  -H 'Origin: http://localhost:3000' -H 'Access-Control-Request-Method: GET' \
+  -H 'Access-Control-Request-Headers: authorization'
+aws s3api get-public-access-block --bucket "$(film_output AssetBucket)"
+aws lambda list-event-source-mappings --function-name "$(film_output WorkerName)" \
+  --query 'EventSourceMappings[].[UUID,State,BatchSize,ScalingConfig.MaximumConcurrency,EventSourceArn]'
+aws scheduler get-schedule --group-name film-assets-dev --name film-assets-dev-maintenance \
+  --query '{State:State,Expression:ScheduleExpression,Target:Target.Arn}'
+aws sns list-subscriptions-by-topic --topic-arn "$(film_output AlertsTopicArn)" --query 'Subscriptions[].{Protocol:Protocol,Arn:SubscriptionArn}'
+```
+
+Expect health JSON `{"status":"ok"}`, HTTP 401 without a token on the protected route, the configured CORS origin in the preflight response, four public-access flags set to `true`, two worker mappings in `Disabled` with batch size 1 and cap 2, a disabled 15-minute schedule and a confirmed SNS subscription. Substitute your configured frontend origin in the preflight test. For auth smoke, configure a local OAuth test client for the registered redirect and use Cognito managed login with code flow, PKCE S256, `state`, and scopes `openid email profile film-assets/access`. Set the client’s authorization endpoint to `<CognitoDomain>/oauth2/authorize`, token endpoint to `<CognitoDomain>/oauth2/token`, client ID to the stack’s `CognitoClientId` and client authentication to none. The authorize request sends the S256 challenge and callback URL. The token exchange posts the code, original verifier, same callback URL and client ID. Use dedicated test accounts. Verify email/password signup and recovery, then Google verified-email sign-in when configured. Call `GET /v1/me` with each token from the test client. Expect HTTP 401 without a token, HTTP 403 for a valid ID token lacking the API scope, and HTTP 404 for the scoped access token because Express has no profile handler in Phase 1. Delete only the dedicated test users after the smoke.
+
+For a dev-only scheduler smoke, set `FILM_ASSETS_MAINTENANCE_SMOKE=true`, repeat synth/diff/deploy, wait for one scheduled invocation, and inspect the worker logs safely:
+
+```sh
+FILM_ASSETS_WORKER_LOG="$(aws lambda get-function-configuration --function-name "$(film_output WorkerName)" --query LoggingConfig.LogGroup --output text)"
+aws logs filter-log-events --log-group-name "$FILM_ASSETS_WORKER_LOG" \
+  --filter-pattern '{ $.event = "maintenance_wiring_smoke" }' --query 'events[].message'
+```
+
+Expect the wiring event with `environment=dev`. To restore the baseline, unset `FILM_ASSETS_MAINTENANCE_SMOKE`, rerun synth/diff/deploy and verify the schedule is `DISABLED`. The missing-maintenance alarm's actions are suppressed until the durable handler emits a real maintenance heartbeat. For alert delivery smoke, in the Sydney CloudWatch console find the stack's WorkerErrors alarm, use its exact physical name with `aws cloudwatch set-alarm-state --alarm-name "$ALARM_NAME" --state-value ALARM --state-reason 'Phase 1 dev notification smoke'`, and verify the confirmed SNS recipient receives a message. The alarm evaluates its metric on the next period and returns to its evaluated state. This smoke verifies SNS delivery. Sandbox DLQ metric delivery and durable worker behavior remain separate tests.
+
+## Pause and roll back
+
+For later worker incidents, pause application admission/redispatch when available and record the exact mapping UUIDs from the verification command. The operator can disable a mapping with `aws lambda update-event-source-mapping --uuid "$MAPPING_UUID" --no-enabled` and verify `Disabled` with `aws lambda get-event-source-mapping --uuid "$MAPPING_UUID" --query State`. Pause the DLQ mapping and Scheduler as needed for a shared Worker defect. To pause Scheduler, use **EventBridge → Scheduler → Schedules → film-assets-dev-maintenance → Disable** and confirm `DISABLED`. In-flight invocations can finish. Avoid queue purge or DLQ redrive.
+
+For a failed update, watch CloudFormation for `UPDATE_ROLLBACK_COMPLETE` and inspect the first resource failure. If rollback stalls, correct the cause and use **CloudFormation → Stack actions → Continue update rollback**. For a completed bad update, deploy the previous reviewed assembly through the same bootstrap, confirm the health route and compare the mapping/schedule states with that baseline. Only after durable worker acceptance tests and operator approval, resume sources in scope with `--enabled` for an individual mapping or **Enable** for Scheduler. Keep the bootstrap stack and retained S3 bucket. On a disposable first dev deployment, stack removal also deletes the dev pool, queue contents and log groups and schedules the runtime key for deletion. Review dependencies and outstanding data before deleting `FilmAssets-dev` via CloudFormation. The private bucket and TLS policy are retained for explicit operator disposition; external SSM parameters, the Google secret and budget require separate lifecycle review.

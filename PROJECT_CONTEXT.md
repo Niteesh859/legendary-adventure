@@ -14,7 +14,8 @@ Read this entire file before implementing. It supersedes earlier architecture, p
 - Inspect the actual repository and Git status before making changes. Preserve existing work and check off only verifiably completed tasks in §18.
 - Work in small phases, with functional code, migrations, tests and documentation. Implement only the MVP now; later functionality is explicitly deferred. Start with Phase 0/1; do not build the full frontend or later AI services prematurely.
 - At the end of each implementation session, update this file's checklist and progress log with files changed, commands run, actual test outcomes, blockers and next tasks. An unchecked item remains unchecked when tests cannot be run or when cloud resources are not provisioned.
-- No deployment, live paid AI calls, destructive migrations or chargeable resource creation without appropriate operator authorization. Synthesize and test IaC locally by default; use mock providers for automated tests.
+- During phase development, the operator personally executes all live AWS changes and deployments. The agent needs explicit approval for any live read-only AWS access. Prepare and verify changes locally and provide the operator with the exact steps, target environment, purpose, expected impact, verification and rollback where applicable. See RULES.md R5.
+- Deployments outside AWS, live paid AI calls, destructive migrations and chargeable resource creation require operator authorization. Synthesize IaC without live lookups and use mock providers for automated tests.
 - Pin compatible dependencies and commit lockfiles. Use strict TypeScript, explicit types, short transactions, predictable errors and minimal abstractions. Never hardcode secrets, live model rates or account IDs.
 - Keep the solution a modular monolith with multiple Lambda entry points. No Kubernetes, Redis, Kafka, dedicated EC2, NAT Gateway, Step Functions or separate microservices unless a measured requirement justifies a documented change.
 - If an unresolved decision is needed to continue, use safe disabled/configurable defaults and record the blocker; ask the team before enabling real spending or public production access.
@@ -127,7 +128,7 @@ Illustrative use case: a filmmaker needs dialogue for a scene. The creator opens
 
 ### Configurable initial defaults (recommendations, not measured settings)
 
-Node.js 24 ARM64, Express 5, independent pnpm packages, Zod, Vitest, 1 active generation (ACCEPTED/PROCESSING) per personal org, at most 2 RECONCILING jobs per org, generation event-source maximum concurrency 2, 150-second worker timeout, 180-second lease, 15-minute maintenance scan, 30-minute initial acceptance/dispatch deadline and 15-minute ambiguous TTS reconciliation window, conservative pricing buffer and zero signup credits. Cap customer charge at authorized reservation. For MVP, do not automatically repeat an external generation call after submission, even for transient failures; user may start a fresh job. SQS may retry infrastructure failures before submission. A more nuanced safe provider retry policy can be added later if evidence justifies it.
+Node.js 26 ARM64, Express 5, independent pnpm packages, Zod, Vitest, 1 active generation (ACCEPTED/PROCESSING) per personal org, at most 2 RECONCILING jobs per org, generation event-source maximum concurrency 2, 150-second worker timeout, 180-second lease, 15-minute maintenance scan, 30-minute initial acceptance/dispatch deadline and 15-minute ambiguous TTS reconciliation window, conservative pricing buffer and zero signup credits. Cap customer charge at authorized reservation. For MVP, do not automatically repeat an external generation call after submission, even for transient failures; user may start a fresh job. SQS may retry infrastructure failures before submission. A more nuanced safe provider retry policy can be added later if evidence justifies it.
 
 ### Open decisions / launch blockers
 
@@ -201,7 +202,7 @@ All eleven workspace decisions and seven follow-up decisions are requirements. M
 
 | Layer | Choice |
 |---|---|
-| Language/runtime | Strict TypeScript, Node.js 24 LTS; Lambda ARM64 / Amazon Linux 2023 |
+| Language/runtime | Strict TypeScript, Node.js 26 LTS; Lambda ARM64 / Amazon Linux 2023 |
 | Frontend | Next.js App Router, React, Tailwind CSS, shadcn/ui, TanStack Query, React Hook Form, Zod |
 | Auth frontend | `aws-amplify/auth` or Amplify Auth; Cognito managed login with authorization code + PKCE |
 | Audio processing | Pinned ARM64 / Amazon Linux 2023 FFmpeg or equivalent; native lossless WAV and validated 128 kbps CBR-target MP3; bounded local processing in Worker Lambda |
@@ -606,8 +607,8 @@ Initial values are proposals to validate against actual provider durations/quota
 
 | Resource | Starting configuration |
 |---|---|
-| Lambda API | Node.js 24 ARM64, 256–512 MB, timeout below HTTP integration limit (e.g. 20 sec); no AI generation inline |
-| Generation worker | ARM64 1 GB, 150 sec timeout, 180 sec lease; pinned local encoder, bounded /tmp, provider timeout leaves WAV/MP3/upload/settlement margin; benchmark before live enablement |
+| Lambda API | Node.js 26 ARM64 (`nodejs26.x`), 256–512 MB, timeout below HTTP integration limit (e.g. 20 sec); no AI generation inline |
+| Generation worker | Node.js 26 ARM64 (`nodejs26.x`), 1 GB, 150 sec timeout, 180 sec lease; pinned local encoder, bounded /tmp, provider timeout leaves WAV/MP3/upload/settlement margin; benchmark before live enablement |
 | Worker event routing | Same 1 GB worker for main queue, DLQ and schedule; bounded maintenance batches; no other Lambda |
 | SQS Standard | batch size 1, window 0, visibility 900 sec, retention 4 days, maxReceiveCount 5 |
 | DLQ | retention 14 days, visibility 900 sec (same worker timeout), batch size 1/window 0; same worker consumes; no redrive |
@@ -717,7 +718,7 @@ NEXT_PUBLIC_COGNITO_CLIENT_ID=
 NEXT_PUBLIC_COGNITO_DOMAIN=
 ```
 
-Use Vercel environment configuration for approved origins and production API. Never place provider/DB credentials in NEXT_PUBLIC variables. CI: path filters for `frontend/**` and shared API contract changes; backend changes `backend/**`, `infra/**`, contract and workflow; run lint/typecheck/tests/build, generate/check OpenAPI drift and CDK assertions/synth. GitHub OIDC for AWS deploy roles with environment approval, no static AWS keys. Apply backward-compatible DB migrations as controlled release step; don't migrate on Lambda cold start. Vercel Git integration or CI deployment (choose one to avoid double deploy). Configure root directory `frontend`, appropriate build command and independent lockfile. Preview deployments use dev API/auth or approved callback origins, not production credentials. Run smoke tests against a dev/isolated worker before allowing a new version to consume production messages; keep known-good rollback version, mapping pause/resume runbook and compatible migrations. Run smoke tests after deploy. Keep rollback/runbook; don't revert destructive migrations automatically.
+Use Vercel environment configuration for approved origins and production API. Never place provider/DB credentials in NEXT_PUBLIC variables. CI: path filters for `frontend/**` and shared API contract changes; backend changes `backend/**`, `infra/**`, contract and workflow; run lint/typecheck/tests/build, generate/check OpenAPI drift and CDK assertions/synth. Use GitHub OIDC for AWS deployment roles with environment approval and no static AWS keys. During phase development, the operator personally initiates any AWS deployment workflow. Apply backward-compatible DB migrations as controlled release step; don't migrate on Lambda cold start. Vercel Git integration or CI deployment (choose one to avoid double deploy). Configure root directory `frontend`, appropriate build command and independent lockfile. Preview deployments use dev API/auth or approved callback origins, not production credentials. Run smoke tests against a dev/isolated worker before allowing a new version to consume production messages; keep known-good rollback version, mapping pause/resume runbook and compatible migrations. Run smoke tests after deploy. Keep rollback/runbook; don't revert destructive migrations automatically.
 
 ## 17. Test strategy and definition of done
 
@@ -727,35 +728,41 @@ Definition of done: implemented code (not only files/stubs), migrations, tests p
 
 ## 18. Living implementation checklist
 
-All boxes intentionally unchecked: repository is described as empty; this context document is a plan, not proof of implementation. Check only the specific items completed and verified. Start with Phase 0, then Phase 1 and subsequent backend foundation; stop before implementing full frontend until foundation accepted. A phase is complete only when its gate passes; dependencies and team review may change order. Voice Design is tentative; SFX/BGM later.
+The original planning baseline had all boxes unchecked. Current completion evidence is recorded in §20 and SESSION_LOG.md. Check only the specific items completed and verified. Start with Phase 0, then Phase 1 and subsequent backend foundation; stop before implementing full frontend until foundation accepted. A phase is complete only when its gate passes; dependencies and team review may change order. Voice Design is tentative; SFX/BGM later.
 
 ### Phase 0 — Repository and local foundations
 
-- [ ] Inspect repo, establish root structure and Git ignore/README; preserve actual files.
-- [ ] Initialize independent backend and infra TypeScript/pnpm packages; minimal frontend directory or skeleton only.
-- [ ] Pin runtime/package versions; strict TS, lint, format, scripts and lockfiles.
-- [ ] Configure local PostgreSQL Docker Compose, test env and mock provider mode.
-- [ ] Add env validation, configuration defaults, structured logging and error model.
-- [ ] Create Express app/server separation and health endpoint; Supertest verifies it.
-- [ ] Establish OpenAPI contract generation and CI path filters.
-- [ ] Record decisions, open questions, approved budgets and deployment authorization requirements.
+- [x] Inspect repo, establish root structure and Git ignore/README; preserve actual files.
+- [x] Initialize independent backend and infra TypeScript/pnpm packages; minimal frontend directory or skeleton only.
+- [x] Pin runtime/package versions; strict TS, lint, format, scripts and lockfiles.
+- [x] Configure local PostgreSQL Docker Compose, test env and mock provider mode.
+- [x] Add env validation, configuration defaults, structured logging and error model.
+- [x] Create Express app/server separation and health endpoint; Supertest verifies it.
+- [x] Establish OpenAPI contract generation and CI path filters.
+- [x] Record decisions, open questions, approved budgets and deployment authorization requirements.
 
 **Gate:** clean install, local health endpoint, typecheck/lint/tests/build and reproducible local DB setup.
 
-### Phase 1 — AWS infrastructure and authentication foundation
+### Phase 1A — AWS infrastructure definitions and local infrastructure tests
 
-- [ ] Implement CDK Sydney environment with API Gateway, Lambda entry points, SQS/DLQ, private S3, Scheduler, IAM, SSM references and CloudWatch/SNS.
-- [ ] Ensure handler entry points/bundles compile; use minimal non-production handlers until business modules ready.
+- [x] Implement CDK Sydney environment with API Gateway, Lambda entry points, SQS/DLQ, private S3, Scheduler, IAM, SSM references and CloudWatch/SNS.
+- [x] Ensure handler entry points/bundles compile; use minimal non-production handlers until business modules ready.
 - [ ] Configure Cognito email/password, verification and Google OAuth/PKCE public app client, callbacks and route authorizers.
 - [ ] Configure dev/prod isolation, OIDC deployment roles, data retention policies and account quotas; verify Sydney concurrency and synth with reservation omitted by default.
-- [ ] Add CDK assertions: region, private bucket, no NAT, queue timeout/retention, scoped roles, schedules and alarms.
+- [x] Add CDK assertions: region, private bucket, no NAT, queue timeout/retention, scoped roles, schedules and alarms.
 - [ ] Verify Neon Sydney project/plan, pooled and direct TLS connections, migrate local DB and prepare dev DB credentials.
 - [ ] Set actual regional pricing/budget alerts and live-generation disabled by default.
-- [ ] Synthesize infrastructure successfully; authorized dev deployment and cloud smoke test (if approved).
+- [ ] Synthesize infrastructure successfully. The operator manually executes the dev AWS deployment and any smoke tests that change live AWS state. Live read-only checks by the agent require explicit approval.
 
 **Gate:** CDK synth/tests, known configuration, secure dev infrastructure verified when deployed. No paid inference.
 
-### Phase 2 — Core database, identity and API
+Local Phase 1 synthesis and assertions are verified. Google and exact hosted frontend settings, the regional cost estimate and budget notifications, the direct Neon path, dev deployment and live smoke tests remain open. The operator reported 400 total and 400 unreserved Lambda concurrency, two existing budgets, and an absent dev toolkit stack. See the Phase 1B session record. Both queue mappings and the schedule default to disabled for the wiring-only worker. See the [operator handoff](infra/README.md).
+
+### Phase 1B — Local development environment and emulation
+
+Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. Local acceptance includes isolated startup, repeatable seed/reset, SDK storage/queue probes, signed access tokens, native encoding and bundled handler invocation. The local gate passed on Linux amd64, including the full reset/seed lifecycle and two handler smoke tests in the ARM64 runtime under QEMU. Track service-specific limitations separately. Deferred deployment does not block local milestones. The Phase 1A operator runbook remains the deployment procedure.
+
+### Phase 2 — Database schema and migrations, identity and API
 
 - [ ] Create initial Drizzle schemas, constraints, indexes and migrations; migration rollback/forward strategy documented.
 - [ ] Implement DB transaction abstraction and pooled connection setup; migration role separation.
@@ -942,6 +949,16 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 | 2026-12-07 | Operational safeguards revision | Short ambiguity window, active-job exclusion, optional concurrency reservation, provider pause/rollback and first-DLQ alert; Google-first with SES deferred | Documentation only; no account quota or provider integration tested; all new tasks unchecked | Begin Phase 0/1 |
 
 | 2026-12-07 | Approved project/artifact contract | Integrated supplied §3.1 and aligned model, API, storage/encoding, deletion, workflow and checklist | Documentation only; no code, migrations, provider tests or deployment performed | Implement in existing phases; validate encoder and retention policies |
+
+| 2026-12-08 | Phase 0 local foundations | Three clean frozen installs, format/lint/typecheck/build, OpenAPI drift, 3 unit + 1 local PostgreSQL integration tests and compiled health smoke passed | Phase 0 local gate passed; CI workflows validated locally, hosted run pending | Operator review; stop before Phase 1 |
+
+| 2026-12-08 | Phase 0 development connection | Authorized Neon SELECT 1 and dev:neon startup smoke passed | Existing backend environment used; local CI isolation retained | Operator review |
+
+| 2026-12-08 | Phase 0 runtime update | Node 26.14.0 frozen installs and checks passed across all packages; 3 unit + 1 integration test and contract reproduction passed | Node 26 LTS chosen for both planned Lambdas in ADR 0001; hosted CI and Lambda checks pending | Review runtime upgrade |
+
+| 2026-12-08 | Phase 1 local AWS foundation | Sydney CDK and Lambda bundles, local CI wiring, 7 CDK assertion tests, 2 bundle tests, 3 unit tests and 1 local PostgreSQL test passed | Credential-free strict synth passed. Account quotas, costs, Google/Neon settings, dev deployment and smoke tests remain open | Operator preflight and dev deployment per infra/README.md |
+
+| 2026-12-08 | Phase 1B local-first environment | Compose lifecycle, local SDK/JWT/audio/queue suite, ARM64 bundle smoke, previous CDK assertions and strict synth passed | Deployment deferred. Owner-reported AWS setup is in SESSION_LOG.md | Review before separate Phase 2 assignment |
 
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 

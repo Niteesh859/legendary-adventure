@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export DOCKER_CONFIG="$PWD/.phase1b/docker-config"
+export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
+compose=(docker --context default compose --env-file /dev/null -p filmassets1b -f local/compose.yml)
+state="$PWD/.phase1b"
+prepare() {
+  install -d -m 700 "$state" "$state"/{emulator-home,package}
+  if [[ ! -x "$state/package/opt/aws-emulator/bin/aws-emulator" ]]; then
+    [[ "$(uname -m)" == x86_64 ]] || { echo "Phase 1B emulator package currently qualified on amd64"; exit 1; }
+    curl -fLsS --retry 2 https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_1.0.1111-1_amd64.deb -o "$state/emulator.deb"
+    echo "11245dd2a55de99f19fae28e340f3c33086681998eaf314685110ffb392f85cd  $state/emulator.deb" | sha256sum -c -
+    extract=$(mktemp -d "$state/extract.XXXXXX")
+    dpkg-deb -x "$state/emulator.deb" "$extract"
+    mv "$extract/opt" "$state/package/"
+    rmdir "$extract"
+  fi
+}
+run() {
+  env -i PATH="$PATH" HOME="$state" AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true APP_ENV=dev PROVIDER_MODE=mock LIVE_GENERATION_ENABLED=false NODE_EXTRA_CA_CERTS="$state/emulator-home/.aws/emulator/9297/ca.pem" node backend/local/run.mjs "$1"
+}
+case "${1:-}" in
+  up) prepare; pnpm --dir backend bundle:lambda; "${compose[@]}" up -d --wait
+    for attempt in {1..30}; do
+      if curl -fsS --cacert "$state/emulator-home/.aws/emulator/9297/ca.pem" https://127.0.0.1:9297/__admin/health >/dev/null && curl -fsS http://127.0.0.1:5001/health >/dev/null; then break; fi
+      sleep 1
+    done
+    curl -fsS http://127.0.0.1:5001/health >/dev/null
+    run seed ;;
+  down) "${compose[@]}" down ;;
+  reset)
+    if docker --context default volume inspect filmassets1b_database >/dev/null 2>&1; then
+      owner=$(docker --context default volume inspect -f '{{index .Labels "com.docker.compose.project"}}/{{index .Labels "com.docker.compose.volume"}}' filmassets1b_database)
+      [[ "$owner" == filmassets1b/database ]] || { echo "Unexpected volume owner"; exit 1; }
+    fi
+    "${compose[@]}" down --volumes; exec "$0" up ;;
+  seed|test|tick|poll) run "$1" ;;
+  test-arm64)
+    entry=(--entrypoint /var/lang/bin/node)
+    command=(/backend/tests/lambda.test.mjs)
+    qemu=${LOCAL_QEMU_AARCH64:-$(command -v qemu-aarch64-static || true)}
+    if [[ -n "$qemu" ]]; then
+      [[ -x "$qemu" ]] || { echo "Expected an executable static QEMU binary"; exit 1; }
+      entry=(-v "$qemu:/qemu-aarch64:ro" --entrypoint /qemu-aarch64)
+      command=(/var/lang/bin/node "${command[@]}")
+    fi
+    docker --context default run --rm --platform linux/arm64 --network none \
+      -v "$PWD/backend/build/lambda:/backend/build/lambda:ro" \
+      -v "$PWD/backend/tests/lambda.test.mjs:/backend/tests/lambda.test.mjs:ro" \
+      "${entry[@]}" public.ecr.aws/lambda/nodejs:26@sha256:30dc39f4f95bf1904eae2ab44ec68522960f1bc716116df0694223e498455866 "${command[@]}"
+    ;;
+  *) echo "Usage: scripts/local {up|down|reset|seed|test|tick|poll|test-arm64}"; exit 2 ;;
+esac

@@ -1,0 +1,355 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Match, Template } from "aws-cdk-lib/assertions";
+import { createApp } from "./app.js";
+import { readConfig, region } from "./config.js";
+
+const { stack } = createApp(readConfig({}));
+const template = Template.fromStack(stack);
+const absent = Match.absent();
+
+test("Sydney has exactly two ARM64 Node 26 functions outside a VPC, with spending disabled", () => {
+  assert.equal(stack.region, "ap-southeast-2");
+  for (const resource of [
+    "AWS::Lambda::Function",
+    "AWS::EC2::VPC",
+    "AWS::EC2::NatGateway",
+    "AWS::StepFunctions::StateMachine",
+  ]) {
+    template.resourceCountIs(
+      resource,
+      resource === "AWS::Lambda::Function" ? 2 : 0,
+    );
+  }
+  for (const [name, seconds, memory] of [
+    ["api", 20, 256],
+    ["worker", 150, 1024],
+  ]) {
+    template.hasResourceProperties("AWS::Lambda::Function", {
+      FunctionName: `film-assets-dev-${name}`,
+      Runtime: "nodejs26.x",
+      Architectures: ["arm64"],
+      Handler: "index.handler",
+      Timeout: seconds,
+      MemorySize: memory,
+      ReservedConcurrentExecutions: absent,
+      VpcConfig: absent,
+      Environment: {
+        Variables: {
+          LIVE_GENERATION_ENABLED: "false",
+          PROVIDER_MODE: "mock",
+          DATABASE_URL: absent,
+          GEMINI_API_KEY: absent,
+        },
+      },
+    });
+  }
+  template.hasResourceProperties("AWS::SSM::Parameter", {
+    Name: "/film-assets/dev/config/live-generation-enabled",
+    Value: "false",
+  });
+  template.resourcePropertiesCountIs(
+    "AWS::Logs::LogGroup",
+    { RetentionInDays: 14 },
+    3,
+  );
+});
+
+test("S3 serves private TLS-only audio with scoped origin and no object expiration", () => {
+  template.hasResource("AWS::S3::Bucket", {
+    DeletionPolicy: "Retain",
+    Properties: {
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        IgnorePublicAcls: true,
+        BlockPublicPolicy: true,
+        RestrictPublicBuckets: true,
+      },
+      BucketEncryption: {
+        ServerSideEncryptionConfiguration: [
+          { ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } },
+        ],
+      },
+      OwnershipControls: {
+        Rules: [{ ObjectOwnership: "BucketOwnerEnforced" }],
+      },
+      CorsConfiguration: {
+        CorsRules: [
+          Match.objectLike({
+            AllowedOrigins: ["http://localhost:3000"],
+            AllowedMethods: ["GET", "HEAD"],
+            AllowedHeaders: ["Range"],
+          }),
+        ],
+      },
+      LifecycleConfiguration: {
+        Rules: [
+          Match.objectLike({
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
+            ExpirationInDays: absent,
+          }),
+        ],
+      },
+    },
+  });
+  template.hasResourceProperties("AWS::S3::BucketPolicy", {
+    PolicyDocument: {
+      Statement: Match.arrayWith([
+        Match.objectLike({
+          Effect: "Deny",
+          Action: "s3:*",
+          Condition: { Bool: { "aws:SecureTransport": "false" } },
+        }),
+      ]),
+    },
+  });
+});
+
+test("only the main queue redrives and both disabled mappings target the same worker", () => {
+  const worker = template.getResourceId("AWS::Lambda::Function", {
+    Properties: { FunctionName: "film-assets-dev-worker" },
+  });
+  const dlq = template.getResourceId("AWS::SQS::Queue", {
+    Properties: { QueueName: "film-assets-dev-generation-dlq" },
+  });
+  const queue = template.getResourceId("AWS::SQS::Queue", {
+    Properties: { QueueName: "film-assets-dev-generation" },
+  });
+  template.resourceCountIs("AWS::SQS::Queue", 2);
+  template.hasResourceProperties("AWS::SQS::Queue", {
+    QueueName: "film-assets-dev-generation",
+    VisibilityTimeout: 900,
+    MessageRetentionPeriod: 345600,
+    SqsManagedSseEnabled: true,
+    RedrivePolicy: {
+      deadLetterTargetArn: { "Fn::GetAtt": [dlq, "Arn"] },
+      maxReceiveCount: 5,
+    },
+  });
+  template.hasResourceProperties("AWS::SQS::Queue", {
+    QueueName: "film-assets-dev-generation-dlq",
+    VisibilityTimeout: 900,
+    MessageRetentionPeriod: 1209600,
+    SqsManagedSseEnabled: true,
+    RedrivePolicy: absent,
+    RedriveAllowPolicy: {
+      redrivePermission: "byQueue",
+      sourceQueueArns: [Match.anyValue()],
+    },
+  });
+  template.resourceCountIs("AWS::Lambda::EventSourceMapping", 2);
+  for (const source of [queue, dlq]) {
+    template.hasResourceProperties("AWS::Lambda::EventSourceMapping", {
+      BatchSize: 1,
+      MaximumBatchingWindowInSeconds: absent,
+      Enabled: false,
+      ScalingConfig: { MaximumConcurrency: 2 },
+      FunctionName: { Ref: worker },
+      EventSourceArn: { "Fn::GetAtt": [source, "Arn"] },
+    });
+  }
+});
+
+test("roles scope S3, queue and runtime secret access by operation", () => {
+  const policyFor = (name: string) => {
+    const fn = template.getResourceId("AWS::Lambda::Function", {
+      Properties: { FunctionName: `film-assets-dev-${name}` },
+    });
+    const role =
+      template.toJSON().Resources[fn].Properties.Role["Fn::GetAtt"][0];
+    const policy = template.getResourceId("AWS::IAM::Policy", {
+      Properties: { Roles: [{ Ref: role }] },
+    });
+    return template.toJSON().Resources[policy].Properties.PolicyDocument
+      .Statement as {
+      Action: string | string[];
+      Resource: unknown;
+      Condition?: unknown;
+    }[];
+  };
+  const api = policyFor("api");
+  const worker = policyFor("worker");
+  const actions = (policy: ReturnType<typeof policyFor>) =>
+    policy.flatMap(({ Action }) => Action);
+  for (const action of [
+    "sqs:SendMessage",
+    "s3:GetObject",
+    "ssm:GetParameter",
+    "kms:Decrypt",
+  ]) {
+    assert.ok(actions(api).includes(action));
+    assert.ok(actions(worker).includes(action));
+  }
+  for (const action of [
+    "sqs:ReceiveMessage",
+    "sqs:DeleteMessage",
+    "s3:PutObject",
+    "s3:DeleteObject",
+    "s3:ListBucket",
+    "sns:Publish",
+  ]) {
+    assert.ok(!actions(api).includes(action));
+    assert.ok(actions(worker).includes(action));
+  }
+  for (const policy of [api, worker]) {
+    assert.ok(policy.every(({ Resource }) => ![Resource].flat().includes("*")));
+    assert.ok(policy.find(({ Action }) => Action === "kms:Decrypt")?.Condition);
+  }
+  const ssmResources = (policy: typeof api) =>
+    JSON.stringify(
+      policy.find(({ Action }) => Action === "ssm:GetParameter")?.Resource,
+    );
+  assert.match(ssmResources(api), /secrets\/job-digest\/\*/);
+  assert.doesNotMatch(ssmResources(api), /gemini-api-key/);
+  assert.match(ssmResources(worker), /secrets\/gemini-api-key/);
+  assert.doesNotMatch(ssmResources(worker), /job-digest/);
+  assert.match(
+    JSON.stringify(api.find(({ Action }) => Action === "s3:GetObject")),
+    /original.wav.*playback.mp3/,
+  );
+});
+
+test("Cognito and HTTP API require a custom OAuth scope on the v1 routes", () => {
+  template.hasResourceProperties("AWS::Cognito::UserPool", {
+    UserPoolTier: "ESSENTIALS",
+    AutoVerifiedAttributes: ["email"],
+    EmailConfiguration: { EmailSendingAccount: "COGNITO_DEFAULT" },
+    AdminCreateUserConfig: { AllowAdminCreateUserOnly: false },
+    AccountRecoverySetting: {
+      RecoveryMechanisms: [{ Name: "verified_email", Priority: 1 }],
+    },
+  });
+  const resource = template.getResourceId(
+    "AWS::Cognito::UserPoolResourceServer",
+    {
+      Properties: {
+        Identifier: "film-assets",
+        Scopes: [Match.objectLike({ ScopeName: "access" })],
+      },
+    },
+  );
+  template.hasResourceProperties("AWS::Cognito::UserPoolClient", {
+    GenerateSecret: false,
+    AllowedOAuthFlows: ["code"],
+    AllowedOAuthFlowsUserPoolClient: true,
+    ExplicitAuthFlows: ["ALLOW_REFRESH_TOKEN_AUTH"],
+    AllowedOAuthScopes: Match.arrayWith([
+      { "Fn::Join": ["", [{ Ref: resource }, "/access"]] },
+    ]),
+    CallbackURLs: ["http://localhost:3000/auth/callback"],
+    LogoutURLs: ["http://localhost:3000"],
+  });
+  template.resourceCountIs("AWS::Cognito::ManagedLoginBranding", 1);
+  template.hasResourceProperties("AWS::ApiGatewayV2::Authorizer", {
+    AuthorizerType: "JWT",
+    JwtConfiguration: {
+      Audience: [Match.anyValue()],
+      Issuer: Match.anyValue(),
+    },
+  });
+  template.hasResourceProperties("AWS::ApiGatewayV2::Route", {
+    RouteKey: "ANY /v1/{proxy+}",
+    AuthorizationType: "JWT",
+    AuthorizationScopes: ["film-assets/access"],
+  });
+  template.hasResourceProperties("AWS::ApiGatewayV2::Route", {
+    RouteKey: "GET /health",
+    AuthorizationType: "NONE",
+  });
+  template.hasResourceProperties("AWS::ApiGatewayV2::Stage", {
+    DefaultRouteSettings: { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 20 },
+    AccessLogSettings: {
+      Format:
+        '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":"$context.status","latency":"$context.responseLatency"}',
+    },
+  });
+});
+
+test("scheduler targets worker only with bounded retries and alarms reach SNS", () => {
+  const worker = template.getResourceId("AWS::Lambda::Function", {
+    Properties: { FunctionName: "film-assets-dev-worker" },
+  });
+  template.hasResourceProperties("AWS::Scheduler::Schedule", {
+    State: "DISABLED",
+    ScheduleExpression: "rate(15 minutes)",
+    FlexibleTimeWindow: { Mode: "OFF" },
+    Target: {
+      Arn: { "Fn::GetAtt": [worker, "Arn"] },
+      RetryPolicy: { MaximumEventAgeInSeconds: 300, MaximumRetryAttempts: 1 },
+      Input:
+        '{"source":"film-assets.scheduler","schema_version":1,"environment":"dev"}',
+    },
+  });
+  for (const metric of [
+    "Errors",
+    "ApproximateNumberOfMessagesVisible",
+    "JobDeadLettered",
+    "DlqHandlerErrors",
+    "TargetErrorCount",
+    "InvocationDroppedCount",
+  ]) {
+    template.hasResourceProperties("AWS::CloudWatch::Alarm", {
+      MetricName: metric,
+      Threshold: 1,
+      AlarmActions: [Match.anyValue()],
+    });
+  }
+  template.hasResourceProperties("AWS::CloudWatch::Alarm", {
+    MetricName: "MaintenanceSucceeded",
+    ActionsEnabled: false,
+    TreatMissingData: "breaching",
+    EvaluationPeriods: 2,
+  });
+});
+
+test("production has retained data and an explicit account and optional environment-bound OIDC and Google", () => {
+  assert.throws(() => readConfig({ FILM_ASSETS_STAGE: "prod" }));
+  assert.throws(() =>
+    readConfig({ FILM_ASSETS_WORKER_RESERVED_CONCURRENCY: "5" }),
+  );
+  const { stack: prod } = createApp(
+    readConfig({
+      FILM_ASSETS_STAGE: "prod",
+      FILM_ASSETS_ACCOUNT: "111111111111",
+      FILM_ASSETS_FRONTEND_ORIGIN: "https://film.example.com",
+      FILM_ASSETS_CALLBACK_URL: "https://film.example.com/auth/callback",
+      FILM_ASSETS_LOGOUT_URL: "https://film.example.com",
+      FILM_ASSETS_GITHUB_REPO: "example/films",
+      FILM_ASSETS_GOOGLE_CLIENT_ID: "example.apps.googleusercontent.com",
+      FILM_ASSETS_GOOGLE_SECRET_VERSION: "a".repeat(32),
+    }),
+  );
+  assert.equal(prod.region, region);
+  assert.equal(prod.terminationProtection, true);
+  const prodTemplate = Template.fromStack(prod);
+  prodTemplate.hasResource("AWS::Cognito::UserPool", {
+    DeletionPolicy: "Retain",
+    Properties: { DeletionProtection: "ACTIVE" },
+  });
+  prodTemplate.hasResourceProperties("AWS::Cognito::UserPoolIdentityProvider", {
+    ProviderName: "Google",
+    AttributeMapping: { email: "email", email_verified: "email_verified" },
+    ProviderDetails: {
+      client_secret: Match.stringLikeRegexp(
+        "\\{\\{resolve:secretsmanager:film-assets-prod/cognito/google:SecretString:::",
+      ),
+      client_id: "example.apps.googleusercontent.com",
+    },
+  });
+  prodTemplate.hasResourceProperties("AWS::IAM::Role", {
+    AssumeRolePolicyDocument: {
+      Statement: [
+        Match.objectLike({
+          Action: "sts:AssumeRoleWithWebIdentity",
+          Condition: {
+            StringEquals: {
+              "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+              "token.actions.githubusercontent.com:sub":
+                "repo:example/films:environment:prod",
+            },
+          },
+        }),
+      ],
+    },
+  });
+});

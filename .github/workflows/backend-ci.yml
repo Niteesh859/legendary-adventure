@@ -1,0 +1,45 @@
+name: Backend and infra
+on:
+  pull_request:
+    paths: &paths
+      - 'backend/**'
+      - 'infra/**'
+      - 'local/**'
+      - 'scripts/local'
+      - 'docs/openapi.yaml'
+      - 'docker-compose.yml'
+      - '.github/workflows/backend-ci.yml'
+      - '.nvmrc'
+      - '.editorconfig'
+  push:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --global pnpm@11.25.0
+      - run: |
+          for pkg in backend infra; do
+            pnpm --dir "$pkg" install --frozen-lockfile
+            pnpm --dir "$pkg" format:check
+            pnpm --dir "$pkg" lint
+            pnpm --dir "$pkg" typecheck
+            pnpm --dir "$pkg" build
+          done
+      - run: pnpm --dir backend openapi && git diff --exit-code -- docs/openapi.yaml
+      - run: pnpm --dir backend test
+      - run: pnpm --dir backend test:lambda
+      - run: pnpm --dir infra test
+      - run: pnpm --dir infra synth
+      - run: docker compose up -d --wait postgres
+      - run: pnpm --dir backend test:integration
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: scripts/local up && scripts/local seed && scripts/local test
+      - if: always()
+        run: scripts/local down

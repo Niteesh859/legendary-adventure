@@ -1,0 +1,152 @@
+# Local development
+
+Use this guide from the repository root. Phase 1B provides a local development and integration environment for the API and Worker Lambda bundles, with real PostgreSQL, the official AWS Emulator, and a synthetic JWT issuer. The frontend is a separate Next.js starter. The application schema and business routes are future work.
+
+## Start here
+
+Use Linux x86-64, Docker Engine with Compose v2, Node 26.14.0, and pnpm 11.25.0. The launcher needs Bash, curl, `dpkg-deb`, and `sha256sum`. The integration suite also needs FFmpeg with `libmp3lame` and `ffprobe`. Allow approximately 2 GB of disk for the emulator and additional space for container images. The initial setup downloads packages and images from public distribution endpoints.
+
+```bash
+nvm use
+pnpm --dir backend install --frozen-lockfile
+scripts/local up
+docker --context default ps --filter label=com.docker.compose.project=filmassets1b
+curl -fsS http://127.0.0.1:5001/health
+```
+
+Expect four containers and `{"status":"ok"}`. The last verification ended with `scripts/local down`, which removes the containers from the running list. The launcher uses the Docker `default` context. If Docker Desktop shows a different engine, use the CLI command above to see the same project the script started.
+
+## What runs in Docker
+
+| Compose service | Image | Process and purpose | Host endpoint |
+|---|---|---|---|
+| `postgres` | `postgres:17.7` | PostgreSQL server with a dedicated named volume | `127.0.0.1:55433` |
+| `emulator` | `postgres:17.7` | Official AWS Emulator executable mounted at `/opt/emulator` and run directly as the container entrypoint | `https://127.0.0.1:9297` |
+| `api` | `node:26.14.0-bookworm-slim` | Local HTTP and JWT gateway that invokes the built API Lambda handler | `http://127.0.0.1:5001` |
+| `loopback` | `haproxy:3.2.6-alpine` | TCP proxy that publishes those three endpoints on loopback | Ports 55433, 9297 and 5001 |
+
+An image provides a filesystem and a default startup command. Compose overrides the emulator container’s entrypoint with `/opt/emulator`, so the executable, its mounted configuration and its generated state determine what the container does. The Postgres image serves as a Linux base for that executable. **Only the `postgres` service launches a database.** The root Compose file also defines a separate Phase 0 PostgreSQL service. If both projects are running, that extra database can account for a third container displaying `postgres:17.7`.
+
+Check the configured process as well as the image when inspecting the containers.
+
+```bash
+docker --context default ps --filter label=com.docker.compose.project=filmassets1b \
+  --format 'table {{.Names}}\t{{.Image}}\t{{.Command}}'
+docker --context default inspect filmassets1b-emulator-1 \
+  --format '{{json .Config.Entrypoint}}'
+```
+
+## How the pieces work together
+
+```mermaid
+flowchart LR
+  Browser["Browser or curl"] --> Proxy["Loopback proxy"]
+  SQL["psql or database client"] --> Proxy
+  Proxy --> Gateway["Local HTTP and JWT gateway"]
+  Proxy --> DB["PostgreSQL 17.7"]
+  Gateway --> API["Bundled API handler / Express"]
+  Harness["Local seed, poll and integration tests"] --> Proxy
+  Proxy --> Emulator["Official AWS Emulator"]
+  Harness --> Worker["Bundled Worker handler"]
+```
+
+1. **Startup.** `scripts/local up` verifies the pinned emulator package checksum, extracts it into ignored `.phase1b/`, builds both Lambda bundles, starts Compose project `filmassets1b`, waits for services and seeds local AWS resources. The API, emulator and database share an internal network. The proxy exposes their endpoints only on the host loopback address.
+2. **HTTP requests.** The local gateway validates protected requests with an ephemeral signing key and wraps them in HTTP API v2 events. It invokes the same bundled API handler used for deployment, which calls Express. `GET /health` works out of the box. A valid local token reaches Express on `/v1/me` and currently receives `404` because that route has yet to be implemented. The local gateway currently passes the method, path, and verified claims. Request bodies, arbitrary headers, and query strings should be exercised directly through Express until the gateway supports forwarding them.
+3. **AWS requests.** The test harness uses AWS SDK clients with explicit emulator credentials, the pinned loopback HTTPS endpoint and the emulator's local CA. It starts with an isolated environment and home, with AWS config and credential file lookup disabled. The emulator implements the S3, SQS, SNS, SSM and Secrets Manager APIs used by the tests. Seed creates queues, a bucket, a dummy parameter and secret, and a topic. This stack uses synthetic local credentials.
+4. **Worker requests.** `scripts/local poll` reads at most one message from each seeded queue and invokes the bundled Worker with an SQS event. It deletes a message only after a successful invocation. The current main and DLQ handlers deliberately throw, which allows retry and DLQ tests to prove failed deliveries stay available. The test profile shortens visibility to one second and routes to the DLQ after two receives. `scripts/local tick` directly invokes the scheduled maintenance event. Both commands run once and exit.
+5. **Storage and audio checks.** The integration suite uses an original half-second 440 Hz mono WAV fixture, encodes it locally with FFmpeg to 128 kbps MP3, and checks its metadata with `ffprobe`. It separately exercises conditional S3 writes, checksums, signed ranged reads, listing and deletion. The two checks run through the local harness. End-to-end generation, database settlement and asset publication come in later phases.
+
+## Inspect and experiment with PostgreSQL
+
+```bash
+docker --context default exec -it filmassets1b-postgres-1 \
+  psql -U film_local -d film_local
+```
+
+```sql
+SELECT current_database(), version();
+\dt
+BEGIN;
+CREATE TEMP TABLE scratch (name text);
+INSERT INTO scratch VALUES ('local experiment');
+SELECT * FROM scratch;
+ROLLBACK;
+\q
+```
+
+If you use a GUI or host `psql`, connect to `127.0.0.1:55433`. Database, username and password are all `film_local`. The Phase 0 database uses port `55432` and a different volume. Seeing no application tables in Phase 1B is expected before migrations. The scratch example rolls back its changes. Any persistent tables you create in the Phase 1B database survive `down` and are erased by `reset`.
+
+## Pick a development loop
+
+| Work | Start or run | Where to edit |
+|---|---|---|
+| Express routes and response handling | `pnpm --dir backend dev`, then call `http://127.0.0.1:5000` | `backend/src/app.ts` and the relevant backend source |
+| Local JWT or bundled Lambda integration | `scripts/local up`, then call `http://127.0.0.1:5001` | `backend/src/handlers/` for Lambda entrypoints and `backend/local/` for the local harness |
+| SQL experiments | Start the Compose stack and connect to port `55433` | Use a scratch transaction in PostgreSQL |
+| Frontend experiments | `pnpm --dir frontend install --frozen-lockfile`, then `pnpm --dir frontend dev` at `http://localhost:3000` | `frontend/app/` |
+| CDK assertions and synthesis | `pnpm --dir infra install --frozen-lockfile`, then `pnpm --dir infra test` and `pnpm --dir infra synth` | `infra/src/` |
+
+For a first edit, change the health handler or temporarily add a GET route before the fallback handler in `backend/src/app.ts`. Try the route on port 5000 using the watch server. The direct Express server opens a loopback listener and does not connect to PostgreSQL by itself. Use that loop for rapid request and response experiments.
+
+The bundled gateway process caches its imported modules. To check an edit on port 5001 while Compose is already running, rebuild the bundles and explicitly restart the API container.
+
+```bash
+pnpm --dir backend bundle:lambda
+docker --context default restart filmassets1b-api-1
+curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:5001/health
+```
+
+Use the exact frontend origin `http://localhost:3000` for the gateway's current CORS rules. The frontend is a starter, so opening it does not automatically show health, account or project data.
+
+### Try the local authentication boundary
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5001/v1/me
+(
+  token=$(curl -fsS -X POST -H 'X-Local-Test: 1' http://127.0.0.1:5001/local/token)
+  curl -sS -o /dev/null -w '%{http_code}\n' \
+    -H "Authorization: Bearer $token" http://127.0.0.1:5001/v1/me
+)
+```
+
+Expect `401` first and `404` with the valid token. The local gateway serves its public key at `/.well-known/jwks.json` and issues a five-minute access token for the synthetic owner. The issuer is `http://127.0.0.1:5001`, client ID is `film-local`, and required scope is `film-assets/access`. Restarting the API rotates its signing key.
+
+## Commands and state
+
+| Command | What it does |
+|---|---|
+| `scripts/local up` | Builds the bundles, starts Docker services and runs the local seed. |
+| `scripts/local seed` | Repeats emulator resource setup without adding application database records. |
+| `scripts/local test` | Checks a running stack, including health, JWTs and CORS, PostgreSQL, S3, retries and DLQ, SNS, dummy secrets and real local audio encoding. |
+| `scripts/local poll` | Invokes the Worker for up to one message per local queue, then exits. |
+| `scripts/local tick` | Invokes one synthetic scheduled event, then exits. |
+| `scripts/local down` | Removes the Compose containers and network. PostgreSQL data persists. Emulator resources are in memory and are recreated by the next startup. |
+| `scripts/local reset` | **Deletes the Phase 1B database volume** after checking its labels, then brings up a fresh stack and reseeds it. The downloaded emulator package stays cached. |
+| `scripts/local test-arm64` | Runs both built handler tests in the pinned Linux ARM64 Lambda Node 26 runtime image with networking disabled during execution. |
+
+If health fails, look at the relevant process logs.
+
+```bash
+docker --context default ps -a --filter label=com.docker.compose.project=filmassets1b
+docker --context default logs --tail 60 filmassets1b-api-1
+docker --context default logs --tail 60 filmassets1b-emulator-1
+```
+
+If startup reports a port conflict, check which process owns port 5001, 55433 or 9297. If a source edit appears on 5000 and not on 5001, rebuild and restart the API. If a previously valid token returns 401 after a restart, request a fresh token. If `\dt` shows unexpected data, confirm the port and volume before using `reset`.
+
+## What the tests establish
+
+- Native local verification passed with PostgreSQL 17.7, the pinned AWS Emulator, actual API and Worker bundles, signed JWTs, FFmpeg and the full start, seed, reset and shutdown lifecycle.
+- The ARM64 probe passed both handler tests under QEMU using the pinned Lambda image. On x86 without binfmt support, point `LOCAL_QEMU_AARCH64` at an executable statically linked `qemu-aarch64` binary. The script also detects `qemu-aarch64-static` on PATH. On the verified Ubuntu 26.04 host, a distro binary can be extracted in a temporary directory.
+
+  ```bash
+  qemu_dir=$(mktemp -d)
+  (cd "$qemu_dir" && apt-get download qemu-user && dpkg-deb --fsys-tarfile qemu-user*.deb | tar -x ./usr/bin/qemu-aarch64)
+  LOCAL_QEMU_AARCH64="$qemu_dir/usr/bin/qemu-aarch64" scripts/local test-arm64
+  ```
+
+- CDK assertions and strict synth cover the AWS definitions independently. Managed Cognito and Google sign-in, production IAM and KMS enforcement, Lambda event-source scaling and timing, Scheduler delivery, CloudWatch alerts, Neon TLS and pooling, and production encoder timing still require their own verification under the approved deployment workflow.
+
+The next application milestone is Phase 2, which covers database schema and migrations, identity, tenant authorization and private APIs. The accounting and durable worker milestones follow, then TTS and the frontend workflow. Use this environment to exercise each piece locally as it is built.
+
+Repository references for deeper work include [project specification](PROJECT_CONTEXT.md), [roadmap](PLANS.md), [verification record](SESSION_LOG.md), [local-first decision](docs/adr/0002-local-first.md), [Compose configuration](local/compose.yml), [local command runner](scripts/local) and [AWS operator handoff](infra/README.md).

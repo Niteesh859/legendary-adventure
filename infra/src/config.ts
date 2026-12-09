@@ -1,0 +1,131 @@
+import { z } from "zod";
+
+export const region = "ap-southeast-2" as const;
+
+const exactUrl = z.url().refine((value) => {
+  const url = new URL(value);
+  return (
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    !url.search &&
+    (url.protocol === "https:" ||
+      (url.protocol === "http:" && url.hostname === "localhost"))
+  );
+});
+
+const configSchema = z
+  .object({
+    stage: z.enum(["dev", "prod"]).default("dev"),
+    account: z
+      .string()
+      .regex(/^\d{12}$/)
+      .optional(),
+    frontendOrigin: exactUrl
+      .refine((value) => URL.parse(value)?.origin === value)
+      .optional(),
+    callbackUrl: exactUrl.optional(),
+    logoutUrl: exactUrl.optional(),
+    domainPrefix: z
+      .string()
+      .regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/)
+      .optional(),
+    googleClientId: z
+      .string()
+      .regex(/^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/)
+      .optional(),
+    googleSecretVersion: z
+      .string()
+      .regex(/^[a-zA-Z0-9-]{32,64}$/)
+      .optional(),
+    alertEmail: z.email().optional(),
+    githubRepo: z
+      .string()
+      .regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/)
+      .optional(),
+    maintenanceSmoke: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    workerReservedConcurrency: z.coerce.number().int().min(6).optional(),
+  })
+  .superRefine((config, ctx) => {
+    if (!!config.googleClientId !== !!config.googleSecretVersion) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["googleSecretVersion"],
+        message: "Google client ID and secret version are required together",
+      });
+    }
+    if (config.githubRepo && !config.account) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["account"],
+        message: "GitHub deployment requires an explicit account",
+      });
+    }
+    if (config.stage === "prod") {
+      if (!config.account || config.maintenanceSmoke) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["stage"],
+          message:
+            "Production needs an explicit account and forbids the maintenance wiring smoke",
+        });
+      }
+      for (const field of [
+        "frontendOrigin",
+        "callbackUrl",
+        "logoutUrl",
+      ] as const) {
+        if (!config[field]?.startsWith("https://")) {
+          ctx.addIssue({
+            code: "custom",
+            path: [field],
+            message: "Production requires an explicit HTTPS URL",
+          });
+        }
+      }
+    }
+    {
+      const frontendOrigin = config.frontendOrigin ?? "http://localhost:3000";
+      for (const field of ["callbackUrl", "logoutUrl"] as const) {
+        if (
+          config[field] &&
+          URL.parse(config[field])?.origin !== frontendOrigin
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: [field],
+            message: "URL must match the frontend origin",
+          });
+        }
+      }
+    }
+  });
+
+export function readConfig(env: NodeJS.ProcessEnv) {
+  const config = configSchema.parse({
+    stage: env.FILM_ASSETS_STAGE,
+    account: env.FILM_ASSETS_ACCOUNT,
+    frontendOrigin: env.FILM_ASSETS_FRONTEND_ORIGIN,
+    callbackUrl: env.FILM_ASSETS_CALLBACK_URL,
+    logoutUrl: env.FILM_ASSETS_LOGOUT_URL,
+    domainPrefix: env.FILM_ASSETS_COGNITO_PREFIX,
+    googleClientId: env.FILM_ASSETS_GOOGLE_CLIENT_ID,
+    googleSecretVersion: env.FILM_ASSETS_GOOGLE_SECRET_VERSION,
+    alertEmail: env.FILM_ASSETS_ALERT_EMAIL,
+    githubRepo: env.FILM_ASSETS_GITHUB_REPO,
+    maintenanceSmoke: env.FILM_ASSETS_MAINTENANCE_SMOKE,
+    workerReservedConcurrency: env.FILM_ASSETS_WORKER_RESERVED_CONCURRENCY,
+  });
+  const frontendOrigin = config.frontendOrigin ?? "http://localhost:3000";
+  return {
+    ...config,
+    frontendOrigin,
+    callbackUrl: config.callbackUrl ?? `${frontendOrigin}/auth/callback`,
+    logoutUrl: config.logoutUrl ?? frontendOrigin,
+  };
+}
+
+export type Config = ReturnType<typeof readConfig>;

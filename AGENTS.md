@@ -15,7 +15,7 @@ Build a credit-based AI media asset workspace for filmmaking businesses and crea
 
 ## Repository architecture
 
-One Git repository; independent pnpm packages in `frontend/`, `backend/`, `infra/`. Next.js/React/TypeScript on Vercel; Express 5/Node.js 24 on API Lambda; native Worker Lambda for SQS generation, DLQ and EventBridge maintenance. AWS Sydney (`ap-southeast-2`), private S3, Cognito Google OAuth preferred + email/password, Neon PostgreSQL with Drizzle and `pg`, AWS CDK v2. No extra Lambda, NAT, Redis, generic outbox, Step Functions or microservice split without approval. Use shared backend business logic, not Express in worker events. Frontend never directly accesses DB or provider APIs.
+One Git repository; independent pnpm packages in `frontend/`, `backend/`, `infra/`. Next.js/React/TypeScript on Vercel; Express 5/Node.js 26 on API Lambda; native Worker Lambda for SQS generation, DLQ and EventBridge maintenance. AWS Sydney (`ap-southeast-2`), private S3, Cognito Google OAuth preferred + email/password, Neon PostgreSQL with Drizzle and `pg`, AWS CDK v2. No extra Lambda, NAT, Redis, generic outbox, Step Functions or microservice split without approval. Use shared backend business logic, not Express in worker events. Frontend never directly accesses DB or provider APIs.
 
 ## Non-negotiable correctness
 
@@ -24,7 +24,8 @@ One Git repository; independent pnpm packages in `frontend/`, `backend/`, `infra
 - Integer credits, micro-USD and bytes; no floating-point money. Append-only ledger, immutable pricing snapshot, atomic reservation/finalization, one terminal settlement/release, no negative balances. Provider spending and customer credits are independent. Unknown expense is not zero. No automatic paid regeneration after submission.
 - One logical TTS asset with both immutable WAV and MP3 variants; verified checkpoints, manifests and bounded local encoding. No partial visibility. Default decimal 5 GB quota per org. Release used bytes only after physical deletion confirmed; preserve financial tombstones and versioned HMAC idempotency evidence while erasing creative data.
 - Verified access tokens and memberships; platform-admin permissions separate. Private S3; sign selected object locally after authorization, browser fetches directly from S3. Secrets server-only; no prompt, signed URL, token or key in logs, queues or client bundles.
-- Do not deploy, create billable resources, call live paid AI, modify production data, push or commit without operator approval. Do not disable sandbox/approval controls. Never bypass an explicit approval gate by using a different tool or script.
+- During phase development, the operator personally executes all AWS deployments and mutations. Obtain explicit approval before any live AWS access, including read-only checks. Prepare and verify infrastructure locally, then provide the operator handoff defined in RULES.md R5.
+- Do not deploy to other services, create billable resources, call live paid AI, modify production data, push or commit without operator approval. Do not disable sandbox/approval controls. Never bypass an explicit approval gate by using a different tool or script.
 
 ## Implementation standards
 
@@ -37,3 +38,6 @@ Run applicable lint, typecheck, unit tests, integration tests and builds using a
 ## Code Review Rules
 
 Flag tenant bypass, credit/storage double settlement, missing fences or idempotency, paid-call retries, premature publication/deletion/quota release, unknown provider expense treated as zero, secrets/creative data leakage, incompatible schema changes, and unauthorized cloud operations. Require a concrete repro or failure scenario and a test for material findings. Formatting belongs in lint, not review noise.
+
+## Local-first development
+Use the approved Phase 1B environment in LOCAL_DEVELOPMENT.md for local AWS integration. Run local clients with isolated emulator credentials, explicit loopback endpoints and mock AI. Phase 1A remains the deployment contract. Cloud acceptance is deferred until specific operator approval.

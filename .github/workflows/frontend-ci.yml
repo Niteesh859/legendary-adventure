@@ -1,0 +1,30 @@
+name: Frontend
+on:
+  pull_request:
+    paths: &paths
+      - 'frontend/**'
+      - 'docs/openapi.yaml'
+      - '.github/workflows/frontend-ci.yml'
+      - '.nvmrc'
+      - '.editorconfig'
+  push:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: pnpm --dir frontend openapi && git diff --exit-code -- frontend/src/api/generated/schema.ts
+      - run: pnpm --dir frontend format:check
+      - run: pnpm --dir frontend lint
+      - run: pnpm --dir frontend typecheck
+      - run: pnpm --dir frontend build

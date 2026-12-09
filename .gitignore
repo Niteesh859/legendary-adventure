@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.aws/
+node_modules/
+.next/
+build/
+dist/
+coverage/
+*.tsbuildinfo
+cdk.out/
+
+.phase1b/

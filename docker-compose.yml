@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:17.7
+    environment:
+      POSTGRES_USER: film_local
+      POSTGRES_PASSWORD: film_local
+      POSTGRES_DB: film_local
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - film_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U film_local -d film_local"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  film_pgdata:

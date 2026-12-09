@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:17.7
+    environment:
+      POSTGRES_DB: film_local
+      POSTGRES_USER: film_local
+      POSTGRES_PASSWORD: film_local
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U film_local -d film_local"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  emulator:
+    image: postgres:17.7
+    entrypoint: ["/opt/emulator", "--bind", "0.0.0.0", "--port", "9297", "--telemetry", "off"]
+    user: "${LOCAL_UID}:${LOCAL_GID}"
+    environment:
+      HOME: /local-home
+    volumes:
+      - ../.phase1b/package/opt/aws-emulator/bin/aws-emulator:/opt/emulator:ro
+      - ../.phase1b/emulator-home:/local-home
+    mem_limit: 2g
+  api:
+    image: node:26.14.0-bookworm-slim
+    working_dir: /backend
+    command: ["node", "--input-type=module", "-e", "import {gateway} from './local/gateway.mjs'; await gateway(5001, '0.0.0.0')"]
+    read_only: true
+    user: node
+    volumes:
+      - ../backend/local:/backend/local:ro
+      - ../backend/build/lambda:/backend/build/lambda:ro
+      - ../backend/node_modules:/backend/node_modules:ro
+  loopback:
+    image: haproxy:3.2.6-alpine
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks: [default, ingress]
+    ports: ["127.0.0.1:9297:9297", "127.0.0.1:55433:5432", "127.0.0.1:5001:5001"]
+    depends_on: [emulator, postgres, api]
+networks:
+  ingress: {}
+  default:
+    internal: true
+volumes:
+  database:
