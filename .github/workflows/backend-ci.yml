@@ -40,6 +40,8 @@ jobs:
       - run: docker compose up -d --wait postgres
       - run: pnpm --dir backend test:integration
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: scripts/local up && scripts/local seed && scripts/local test
+      - run: scripts/local up && scripts/local seed-scenarios && scripts/local seed && scripts/local test
+      - run: pnpm --dir backend test:phase2
+      - run: pnpm --dir backend test:phase3
       - if: always()
         run: scripts/local down

@@ -181,15 +181,15 @@ export class PlatformStack extends Stack {
     api.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["s3:GetObject"],
-        resources: ["original.wav", "playback.mp3"].map((file) =>
-          bucket.arnForObjects(`org/*/projects/*/jobs/*/attempts/*/${file}`),
-        ),
+        resources: [
+          bucket.arnForObjects("org/*/jobs/*/attempts/*/original.wav"),
+        ],
       }),
     );
     worker.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-        resources: [bucket.arnForObjects("org/*/projects/*/jobs/*/attempts/*")],
+        resources: [bucket.arnForObjects("org/*/jobs/*/attempts/*")],
       }),
     );
     worker.addToRolePolicy(

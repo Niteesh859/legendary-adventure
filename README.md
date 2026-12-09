@@ -8,6 +8,8 @@ With your development credentials in backend/.env, run `pnpm --dir backend dev:n
 
 ## Run locally
 
+For authenticated API requests, mock job admission, and manual verification, start with the [API developer guide](docs/api-developer-guide.md).
+
 Use Node 26.14.0 (run `nvm use` from the root if using nvm), pnpm 11.25.0 and a running Docker engine with Compose. Install pnpm with `npm install --global pnpm@11.25.0` if needed. Run from the repository root:
 
 ```sh

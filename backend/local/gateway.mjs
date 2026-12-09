@@ -36,14 +36,18 @@ export async function gateway(port = 0, bind = "127.0.0.1") {
       .sign(keys.privateKey);
   const server = createServer(async (req, res) => {
     try {
-      const path = new URL(req.url, issuer).pathname;
+      const url = new URL(req.url, issuer);
+      const path = url.pathname;
       if (req.headers.origin === "http://localhost:3000") {
         res.setHeader("access-control-allow-origin", req.headers.origin);
         res.setHeader(
           "access-control-allow-headers",
-          "Authorization, Content-Type",
+          "Authorization, Content-Type, Idempotency-Key",
         );
-        res.setHeader("access-control-allow-methods", "GET, OPTIONS");
+        res.setHeader(
+          "access-control-allow-methods",
+          "GET, POST, PATCH, DELETE, OPTIONS",
+        );
       }
       if (req.method === "OPTIONS") {
         res.writeHead(204).end();
@@ -88,13 +92,33 @@ export async function gateway(port = 0, bind = "127.0.0.1") {
           return;
         }
       }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 16 * 1024) {
+          res.writeHead(413).end();
+          return;
+        }
+        chunks.push(chunk);
+      }
       const result = await handler(
         {
           version: "2.0",
           routeKey: req.method + " " + path,
           rawPath: path,
-          rawQueryString: "",
-          headers: {},
+          rawQueryString: url.search.slice(1),
+          queryStringParameters: Object.fromEntries(url.searchParams),
+          headers: Object.fromEntries(
+            Object.entries(req.headers).map(([name, value]) => [
+              name,
+              Array.isArray(value) ? value.join(",") : value,
+            ]),
+          ),
+          body: chunks.length
+            ? Buffer.concat(chunks).toString("utf8")
+            : undefined,
+          isBase64Encoded: false,
           requestContext: {
             http: { method: req.method, path, sourceIp: "127.0.0.1" },
             authorizer: claims ? { jwt: { claims } } : undefined,

@@ -6,10 +6,10 @@ The canonical task checklist is PROJECT_CONTEXT.md §18–19. Do not maintain a 
 |---|---|
 | 0 | Independent packages, local Postgres, strict TS, Express health, mock mode, reproducible scripts and CI foundation |
 | 1 | Two-function AWS CDK Sydney synth/assertions, Cognito configuration, SQS/DLQ/S3/Scheduler/IAM/SSM/monitoring; live AWS changes executed manually by the operator |
-| 2 | Identity, org membership, personal org/storage provisioning, private project APIs and tenant constraints |
-| 3 | Credits, storage reservations, pricing, HMAC idempotency, platform spend, job claim/dispatch/recovery, admin grants and failure paths |
-| 4 | Gemini TTS adapter and WAV/MP3 checkpoint/encoding/asset settlement vertical slice; mocked end-to-end first, live tests only approved |
-| 5 | Customer and admin frontend, project library, variant access/deletion, credit/usage, controlled beta |
+| 2 | Identity, org membership, personal org provisioning, private project/library APIs and recycle bin and tenant constraints |
+| 3 | Credits, 15-day automatic purge, pricing, HMAC idempotency, platform spend, job claim/dispatch/recovery, admin grants and failure paths |
+| 4 | Gemini TTS adapter and WAV manifest and asset settlement vertical slice; mocked end-to-end first, live tests only approved |
+| 5 | Customer and admin frontend, unified library, WAV and feasibility-gated browser MP3, credit/usage, controlled beta |
 | 6 | Tentative Voice Design, separate org-owned voice identity; only after provider validation and TTS gate |
 | 7 | Launch hardening, privacy/retention, restore, real AWS verification, email capacity review and operational readiness |
 | 8–9 | Later SFX/BGM, teams, scale and future business capabilities; not MVP |

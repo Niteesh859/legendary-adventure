@@ -1,9 +1,13 @@
 import express, { type ErrorRequestHandler } from "express";
 import { randomUUID } from "node:crypto";
 import { healthResponse } from "./health.js";
+import { ZodError } from "zod";
+import { phase2, type Phase2Dependencies } from "./phase2/api.js";
+import { ApiError } from "./common/api-error.js";
 
 export function createApp(
   log: (entry: object) => void = (entry) => console.log(JSON.stringify(entry)),
+  phase2Dependencies?: Phase2Dependencies,
 ) {
   const app = express();
   app.disable("x-powered-by");
@@ -19,6 +23,7 @@ export function createApp(
   app.use(express.json({ limit: "16kb" }));
   app.get("/", (_req, res) => res.send("Hello World!"));
   app.get("/health", (_req, res) => res.json(healthResponse));
+  if (phase2Dependencies) app.use("/v1", phase2(phase2Dependencies));
   app.use((_req, res) =>
     res.status(404).json({
       error: {
@@ -29,6 +34,31 @@ export function createApp(
     }),
   );
   const onError: ErrorRequestHandler = (err, _req, res, _next) => {
+    if (
+      err instanceof ApiError ||
+      err instanceof ZodError ||
+      err.constraint === "projects_active_name_uq"
+    ) {
+      const safe =
+        err instanceof ApiError
+          ? err
+          : err instanceof ZodError
+            ? new ApiError(400, "INVALID_REQUEST", "Invalid request")
+            : new ApiError(
+                409,
+                "PROJECT_NAME_TAKEN",
+                "An active project has that name",
+              );
+      res.status(safe.status).json({
+        error: {
+          ...safe.details,
+          code: safe.code,
+          message: safe.message,
+          request_id: res.locals.requestId,
+        },
+      });
+      return;
+    }
     const status = err.status === 413 ? 413 : err.status === 400 ? 400 : 500;
     res.status(status).json({
       error: {

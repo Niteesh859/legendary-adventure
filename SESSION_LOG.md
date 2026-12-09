@@ -96,3 +96,73 @@ Owner-reported AWS evidence: account access available, operator IAM user and per
 | git diff --check | 0 | Tracked changes pass whitespace check |
 
 Initial internal bridge did not publish host ports, resolved with a loopback HAProxy service. SNS capture needed the topic-scoped queue resource policy. Native cross-architecture Docker execution initially failed with exec format error; explicit static QEMU worked without host registration. Hosted CI, real IAM/KMS behavior, managed scheduling/auth/notification delivery, actual Neon settings and production encoder benchmarks remain unverified. No commits or pushes. Next is review before a separate Phase 2 assignment.
+
+### 2026-12-09 — Phase 2 input audit
+
+Reviewed the task map text and three embedded diagrams, the SQL baseline, the Drizzle representation and the scenario seed supplied under assets/. Compared against §3.1, the identity and data model, and the Phase 2 and later acceptance gates. The task map and schemas use an earlier optional-project, single-file model. The approved Phase 2 foundation needs required project relationships, deletion lifecycle and tombstones, variant records, storage-account provisioning and quota constraints, and verified local issuer/subject identity. The task map also needs later-phase corrections for storage reservations, versioned HMAC, one active job per org, provider pause, fixed reconciliation deadlines and fenced recovery. The seed includes destructive TRUNCATE, stale scenario assumptions, and imports for an application DB shape the checkout has yet to implement.
+
+| Check | Exit | Evidence |
+|---|---:|---|
+| psql -X -v ON_ERROR_STOP=1 against fresh PostgreSQL 17.7 with assets/schema_final.sql | 0 | All 14 tables applied in a disposable Docker container without networking |
+| Same psql check with synthetic transaction and rollback | 0 | Reproduced four active jobs with no project and one asset whose project differed from its job within the same org |
+| Backend TypeScript compiler, strict NodeNext, temporary inputs | 0 for schema.ts, 2 for seed.ts | Seed has extensionless relative imports and unresolved application wiring |
+| drizzle-kit generate --dialect=postgresql --schema=./schema.ts --out=./migrations in temporary workspace | 0 | Generated DDL omitted the SQL-only triggers and key FKs and emitted incorrectly typed index operator classes |
+| psql -X -v ON_ERROR_STOP=1 against the generated DDL in fresh PostgreSQL 17.7 | 3 | Rounded bigint identity maximum 9223372036854776000 rejected at line 11 |
+| git diff --check | 0 | Whitespace validation |
+
+Audit only. Supplied assets were preserved. Scenario seed was never executed. No live AWS or Neon access and no Phase 2 implementation. Next step is to reconcile the Phase 2 schema, API descriptors and local fixture plan with the approved specification before creating migrations.
+
+### 2026-12-09 — Phase 2 and approved 15-day recycle bin
+
+Reconciled the specification, local guide, rules and task map. ADR 0003 records optional projects, current asset placement distinct from original job project, WAV-only storage, four-record onboarding, and the 15-day recycle-bin deadline. The supplied assets remain available as historical references. Phase 2 records trash, independent and parent provenance, restoration and durable irreversible purge requests. Automatic expiration and physical purge execution are Phase 3 Worker work. Browser MP3 feasibility stays in Phase 5.
+
+Changed the backend schema, generated and custom Drizzle migrations, restricted local database tools, adapted scenario seed, identity and organization/private library API, gateway and integration probes. Added the generated API definitions and client types, updated CDK object ARN patterns for immutable WAV keys, and extended backend CI. Local fixtures use synthetic prices and disabled deferred models. Seed preserves wallet/budget reconstruction, open-hold and designed-voice ownership checks. Destructive truncate was removed from the seed, with the separately verified Compose reset providing a clean target.
+
+| Command or probe | Exit | Evidence |
+|---|---:|---|
+| drizzle-kit generate, generate --custom, check | 0 each on final configuration | Generated 15-table migration and tracked the custom integrity migration. Resolved the generator's bigint-default serialization failure with SQL literal defaults. |
+| psql -X -v ON_ERROR_STOP=1 on fresh network-isolated PostgreSQL 17.7 | 0 | Both migrations applied. Counted 15 public tables and 22 non-internal triggers. |
+| scripts/local up and scripts/local seed-scenarios | 0 each | Drizzle migration on the verified Phase 1B target, 14 historical mock jobs and preserved scenario self-checks. |
+| pnpm --dir backend format:check, lint, typecheck, build | 0 each | Strict TS and normal backend scripts. |
+| pnpm --dir backend test, test:lambda, test:integration, test:phase2 | 0 each | 3 unit, 2 bundle, 1 Phase 0 PostgreSQL, 2 Phase 2 PostgreSQL tests. The Phase 0 DB needed to be started after the first integration attempt returned connection refused. |
+| scripts/local test | 0 | Emulator checks, authenticated bundled profile and project creation, and query forwarding. |
+| scripts/local bootstrap-admin twice and signed original WAV probe | 0 | Bootstrap replay completed after correcting PostgreSQL's UUID/text inference. Local signed Range GET returned RIFF bytes. Synthetic probe object cleaned up. |
+| LOCAL_QEMU_AARCH64 with scripts/local test-arm64 | 0 | 2 updated bundle tests passed in the pinned ARM64 Lambda image without networking. |
+| pnpm --dir backend openapi, pnpm --dir frontend openapi, pnpm --dir frontend typecheck | 0 each | Generated YAML and frontend types. |
+| pnpm --dir infra format:check, lint, typecheck, test, synth | 0 each | 7 assertions and credential-free strict Sydney synth. |
+
+Cloud authentication, Neon and deployed IAM remain unverified. No live AWS calls or deployments. The approved local gate passes. Stop before implementing the revised Phase 3 plan.
+
+Frontend auxiliary checks: lint, format:check and typecheck exited 0. The default frontend build exited 1 with Turbopack's local port permission error, including the elevated retry. The separate webpack probe exited 1 while parsing TypeScript showConfig. No frontend implementation changes were needed, and production frontend build evidence remains open.
+
+Checklist correction after Phase 2 review. Marked the authentication implementation complete based on the recorded local signed JWT, adapter, authorization, request ID and CDK assertion evidence. Added a separate open acceptance item for live Cognito and API Gateway claim propagation. Aligned the authentication section with the approved Phase 1B gateway and its use of `jose`. Documentation only.
+
+### 2026-12-09 — Phase 3 admission review
+
+Started with the Phase 2 implementation and supplied references already modified or untracked. Preserved them and the existing local volumes. The [Phase 3 plan](docs/plans/phase-3.md) covers admission and the later dispatch, fenced execution and provider expense, WAV settlement and DLQ, and purge gates. Corrected three stale specification references to storage reservations, charged storage release and a mandatory stored MP3 to match §3.1 and ADR 0003.
+
+Added the price policy, reservation table, compatible backfill, and immutable job admission guard in Drizzle migrations 0002–0003. The SQL functions commit the wallet, ledger and dependent rows together while keeping raw wallet updates out of the local runtime role. The routes reuse verified identity and the organization lock. The mock fixture estimates with UTF-8 input units and integer rounding. The job snapshot retains the chosen pricing version, all rates, units and the authorized hold. The local HMAC keyring records key versions across restarts. The historical scenario seed preserves existing fixture behavior and supplies matching reservation rows. Updated backend CI, the OpenAPI contract and generated client types.
+
+| Command or probe | Exit | Evidence |
+|---|---:|---|
+| `scripts/local up` and `scripts/local test` | 0 each | Upgraded marked Phase 1B DB, started the mock fixture, tested the signed estimate and ineligible-job routes and passed the existing emulator, Worker wiring and audio probes |
+| Isolated PostgreSQL 17.7 with `local-migrate.ts`, `local-pricing.ts` and `seed.ts` | 0 | Four tracked migrations applied to an empty DB and the scenario seed produced 14 jobs and 14 reservations |
+| `pnpm --dir backend test` | 0 | 6 unit tests including integer rounding above JS safe-number range, normalized HMAC, and validation |
+| `pnpm --dir backend test:phase3` | 0 | 6 real PostgreSQL 17.7 API/transaction tests, including grant and job rollback, concurrent replay, project and tenant checks, active and reconciliation caps, and key rotation after simulated erasure |
+| `pnpm --dir backend test:phase2`, `test:integration`, `test:lambda` | 0 each | 2 Phase 2 and 1 baseline PostgreSQL tests, plus 2 native Lambda bundle smoke tests |
+| `pnpm --dir backend format:check`, `lint`, `typecheck`, `build`, `exec drizzle-kit check` | 0 each | Backend source, tests and migration metadata checked |
+| `pnpm --dir backend openapi`, `pnpm --dir frontend openapi`, `pnpm --dir frontend typecheck` | 0 each | Versioned API and generated client types verified |
+| `pnpm --dir infra test`, `pnpm --dir infra synth` with a clean environment and AWS credential sources disabled | 0 each | 7 CDK assertions including exactly two Lambdas and strict no-lookup synthesis |
+| `git diff --check` | 0 | Tracked diff whitespace check |
+
+Initial local socket and listener attempts required scoped sandbox approval. Corrected the OpenAPI generator's header schema creation order and a missing import in the grant rollback test before rerunning. The existing tsx loader deprecation and CDK feature flag advisory still appear. The separate ARM64 execution probe and hosted CI were not rerun. The signed gateway smoke covered estimation and rejection, and successful financial writes were verified through Express using trusted claims and the separate runtime database role.
+
+The local fixture is the only admission configuration used. Production financial role grants, SSM digest retrieval and deployment acceptance remain open. No cloud access, Neon mutations, paid inference, commits or pushes. The local DB and emulator remain running. Stop at admission for review before implementing post-commit dispatch.
+
+### 2026-12-09 — Developer API guide
+
+Added [the developer API guide](docs/api-developer-guide.md) and linked it from README.md, LOCAL_DEVELOPMENT.md, and the Phase 3 plan. The guide documents the implemented methods, authentication and pagination, request bodies and status codes, curl verification, and read-only SQL evidence. The scratch gateway uses a fresh local issuer so an existing accepted job in the seeded account cannot block the walkthrough.
+
+- Extracted the Bash walkthrough from the guide, checked it with `bash -n`, and ran it on a fresh scratch issuer at port 5021 against the running local stack. Exit 0. Verified the zero-credit wallet, project archive and restore, stale authorization and insufficient credits, admin denial and grant replay, admission and job replay, cross-tenant denial, and the one-active-job limit. PostgreSQL showed one grant audit, one reserve ledger entry, one reservation, and the expected immutable evidence fields.
+- Ran the guide's WAV probe with the existing historical fixture and local emulator. Exit 0. The signed range returned `RIFF`. The probe conditionally uploads the synthetic WAV and cleans up objects it creates.
+- Checked the guide's relative links and ran `git diff --check`. Exit 0. The existing stack already supplied the documented prerequisites, so dependency installation and a fresh stack startup were not repeated. Source code, generated contract, and acceptance gates remain as recorded in the prior entry.

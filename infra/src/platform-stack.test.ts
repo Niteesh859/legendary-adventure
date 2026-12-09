@@ -205,7 +205,7 @@ test("roles scope S3, queue and runtime secret access by operation", () => {
   assert.doesNotMatch(ssmResources(worker), /job-digest/);
   assert.match(
     JSON.stringify(api.find(({ Action }) => Action === "s3:GetObject")),
-    /original.wav.*playback.mp3/,
+    /org\/\*\/jobs\/\*\/attempts\/\*\/original\.wav/,
   );
 });
 

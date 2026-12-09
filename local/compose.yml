@@ -25,10 +25,18 @@ services:
   api:
     image: node:26.14.0-bookworm-slim
     working_dir: /backend
+    environment:
+      LOCAL_PHASE2: "true"
+      COGNITO_ISSUER: http://127.0.0.1:5001
+      COGNITO_CLIENT_ID: film-local
+      JOB_DISPATCH_DEADLINE_MINUTES: "${JOB_DISPATCH_DEADLINE_MINUTES:-30}"
+      MAX_RECONCILING_JOBS_PER_ORG: "${MAX_RECONCILING_JOBS_PER_ORG:-2}"
     command: ["node", "--input-type=module", "-e", "import {gateway} from './local/gateway.mjs'; await gateway(5001, '0.0.0.0')"]
     read_only: true
-    user: node
+    user: "${LOCAL_UID}:${LOCAL_GID}"
     volumes:
+      - ../.phase1b/emulator-home:/emulator-home:ro
+      - ../.phase1b/job-digests.json:/local-job-digests.json:ro
       - ../backend/local:/backend/local:ro
       - ../backend/build/lambda:/backend/build/lambda:ro
       - ../backend/node_modules:/backend/node_modules:ro

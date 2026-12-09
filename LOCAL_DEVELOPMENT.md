@@ -1,6 +1,6 @@
 # Local development
 
-Use this guide from the repository root. Phase 1B provides a local development and integration environment for the API and Worker Lambda bundles, with real PostgreSQL, the official AWS Emulator, and a synthetic JWT issuer. The frontend is a separate Next.js starter. The application schema and business routes are future work.
+Use this guide from the repository root. Phase 1B provides a local development and integration environment for the API and Worker Lambda bundles, with real PostgreSQL, the official AWS Emulator, and a synthetic JWT issuer. The frontend is a separate Next.js starter. Phase 2 adds the local Drizzle migration history, verified onboarding, private library and project APIs, and recycle-bin state.
 
 ## Start here
 
@@ -51,7 +51,7 @@ flowchart LR
 ```
 
 1. **Startup.** `scripts/local up` verifies the pinned emulator package checksum, extracts it into ignored `.phase1b/`, builds both Lambda bundles, starts Compose project `filmassets1b`, waits for services and seeds local AWS resources. The API, emulator and database share an internal network. The proxy exposes their endpoints only on the host loopback address.
-2. **HTTP requests.** The local gateway validates protected requests with an ephemeral signing key and wraps them in HTTP API v2 events. It invokes the same bundled API handler used for deployment, which calls Express. `GET /health` works out of the box. A valid local token reaches Express on `/v1/me` and currently receives `404` because that route has yet to be implemented. The local gateway currently passes the method, path, and verified claims. Request bodies, arbitrary headers, and query strings should be exercised directly through Express until the gateway supports forwarding them.
+2. **HTTP requests.** The local gateway validates protected requests with an ephemeral signing key and wraps them in HTTP API v2 events. It invokes the same bundled API handler used for deployment, which calls Express. `GET /health` works out of the box. A valid local token reaches `/v1/me` and bootstraps the four Phase 2 records. The gateway forwards request headers, query strings and bounded JSON bodies alongside the verified claims.
 3. **AWS requests.** The test harness uses AWS SDK clients with explicit emulator credentials, the pinned loopback HTTPS endpoint and the emulator's local CA. It starts with an isolated environment and home, with AWS config and credential file lookup disabled. The emulator implements the S3, SQS, SNS, SSM and Secrets Manager APIs used by the tests. Seed creates queues, a bucket, a dummy parameter and secret, and a topic. This stack uses synthetic local credentials.
 4. **Worker requests.** `scripts/local poll` reads at most one message from each seeded queue and invokes the bundled Worker with an SQS event. It deletes a message only after a successful invocation. The current main and DLQ handlers deliberately throw, which allows retry and DLQ tests to prove failed deliveries stay available. The test profile shortens visibility to one second and routes to the DLQ after two receives. `scripts/local tick` directly invokes the scheduled maintenance event. Both commands run once and exit.
 5. **Storage and audio checks.** The integration suite uses an original half-second 440 Hz mono WAV fixture, encodes it locally with FFmpeg to 128 kbps MP3, and checks its metadata with `ffprobe`. It separately exercises conditional S3 writes, checksums, signed ranged reads, listing and deletion. The two checks run through the local harness. End-to-end generation, database settlement and asset publication come in later phases.
@@ -74,7 +74,7 @@ ROLLBACK;
 \q
 ```
 
-If you use a GUI or host `psql`, connect to `127.0.0.1:55433`. Database, username and password are all `film_local`. The Phase 0 database uses port `55432` and a different volume. Seeing no application tables in Phase 1B is expected before migrations. The scratch example rolls back its changes. Any persistent tables you create in the Phase 1B database survive `down` and are erased by `reset`.
+If you use a GUI or host `psql`, connect to `127.0.0.1:55433`. Database, username and password are all `film_local`. The Phase 0 database uses port `55432` and a different volume. The Phase 2 tables appear after `scripts/local up` applies migrations. The scratch example rolls back its changes. Any persistent tables you create in the Phase 1B database survive `down` and are erased by `reset`.
 
 ## Pick a development loop
 
@@ -109,13 +109,17 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5001/v1/me
 )
 ```
 
-Expect `401` first and `404` with the valid token. The local gateway serves its public key at `/.well-known/jwks.json` and issues a five-minute access token for the synthetic owner. The issuer is `http://127.0.0.1:5001`, client ID is `film-local`, and required scope is `film-assets/access`. Restarting the API rotates its signing key.
+Expect `401` first and `200` with the valid token. The local gateway serves its public key at `/.well-known/jwks.json` and issues a five-minute access token for the synthetic owner. The issuer is `http://127.0.0.1:5001`, client ID is `film-local`, and required scope is `film-assets/access`. Restarting the API rotates its signing key.
 
 ## Commands and state
 
 | Command | What it does |
 |---|---|
 | `scripts/local up` | Builds the bundles, starts Docker services and runs the local seed. |
+| `scripts/local migrate` | Check the Compose volume and database marker, then apply the tracked Drizzle history. |
+| `scripts/local seed-scenarios` | Populate an empty, marked Phase 1B application database with historical mock scenarios. |
+| `scripts/local bootstrap-admin USER_ID` | Bootstrap an active local user through the database operator role. |
+| `scripts/local seed-pricing` | Initializes the local mock TTS pricing fixture on the marked database. Startup also runs it. |
 | `scripts/local seed` | Repeats emulator resource setup without adding application database records. |
 | `scripts/local test` | Checks a running stack, including health, JWTs and CORS, PostgreSQL, S3, retries and DLQ, SNS, dummy secrets and real local audio encoding. |
 | `scripts/local poll` | Invokes the Worker for up to one message per local queue, then exits. |
@@ -134,6 +138,35 @@ docker --context default logs --tail 60 filmassets1b-emulator-1
 
 If startup reports a port conflict, check which process owns port 5001, 55433 or 9297. If a source edit appears on 5000 and not on 5001, rebuild and restart the API. If a previously valid token returns 401 after a restart, request a fresh token. If `\dt` shows unexpected data, confirm the port and volume before using `reset`.
 
+## Phase 2 database and API checks
+
+```bash
+scripts/local up
+pnpm --dir backend test:phase2
+```
+
+The migration process uses the disposable-volume owner. The gateway connects with a separate runtime role. Drizzle generates migrations from `backend/src/database/schema.ts`. SQL-only protections live in the custom migration. For a new change, run `pnpm --dir backend exec drizzle-kit generate --name <description>`, inspect the SQL and run `scripts/local migrate`. The runtime never migrates during startup. Roll forward with a new reviewed migration. For a disposable local rebuild, reset only after saving any scratch data you need.
+
+Run `scripts/local seed-scenarios` before making API calls if you want the sample histories. On occupied databases it stops before inserting. The historical scenarios include mock reference metadata. They do not upload those seeded WAVs. The signed local token corresponds to the sample Ravi account once seeded. The separate `scripts/local seed` initializes emulator resources only.
+
+The API uses organization-scoped project, asset and job reads, with separate archive, restore and purge-request routes. Test calls and types follow [the generated API contract](docs/openapi.yaml). Assets in the recycle bin cannot receive a new ordinary WAV URL.
+
+## Phase 3 admission checks
+
+Follow the [API developer guide](docs/api-developer-guide.md) for the signed curl walkthrough, expected responses, and PostgreSQL verification.
+
+```bash
+scripts/local up
+pnpm --dir backend test:phase3
+scripts/local test
+```
+
+The fixture model is `mock-tts-v1` with voice `mock-narrator`. Send estimates and jobs to `/v1/orgs/{orgId}/estimates` and `/v1/orgs/{orgId}/jobs`. Omit `project_id` for an unfiled job. Job requests include a decimal-string `max_authorized_credits` and an `Idempotency-Key`. The admin grant route takes decimal-string `credits`, a reason and its own idempotency key. The local operator bootstrap command enables the platform-admin role for the selected local user.
+
+The estimator uses one synthetic input unit per normalized UTF-8 byte of text and style. The versioned fixture supplies the output duration multiplier, both rate schedules, fixed fees, bounds, voice IDs and the credit buffer. Each meter and the buffer round up with integer arithmetic. The resulting provider estimate is in micro-USD. Admission persists the exact pricing snapshot alongside the credit hold. An accepted job occupies its organization's active slot until a later Worker milestone transitions it. The defaults are a 30-minute dispatch deadline and at most two separately counted reconciling jobs. Override the local Compose environment using `JOB_DISPATCH_DEADLINE_MINUTES` and `MAX_RECONCILING_JOBS_PER_ORG` if needed.
+
+Startup generates an ignored, mode-0600 mock keyring in `.phase1b/job-digests.json` and mounts it read-only. Keep its historical keys while local job replay evidence remains. To rotate a local key, retain existing entries, add a new version with fresh random key material, and set `current` to that version. A missing historical key returns a safe 503 with no new admission. The local keyring survives Compose restarts, including JWT signing-key rotation. Production SSM key setup has its own acceptance gate.
+
 ## What the tests establish
 
 - Native local verification passed with PostgreSQL 17.7, the pinned AWS Emulator, actual API and Worker bundles, signed JWTs, FFmpeg and the full start, seed, reset and shutdown lifecycle.
@@ -147,6 +180,6 @@ If startup reports a port conflict, check which process owns port 5001, 55433 or
 
 - CDK assertions and strict synth cover the AWS definitions independently. Managed Cognito and Google sign-in, production IAM and KMS enforcement, Lambda event-source scaling and timing, Scheduler delivery, CloudWatch alerts, Neon TLS and pooling, and production encoder timing still require their own verification under the approved deployment workflow.
 
-The next application milestone is Phase 2, which covers database schema and migrations, identity, tenant authorization and private APIs. The accounting and durable worker milestones follow, then TTS and the frontend workflow. Use this environment to exercise each piece locally as it is built.
+The remaining Phase 3 milestones cover dispatch, Worker execution and settlement, physical purge and automatic expiration. Trashed rows become due after 15 days. Phase 5 will evaluate browser MP3. Native FFmpeg in the local probe is a developer tool and plays no role in deployed WAV handling.
 
 Repository references for deeper work include [project specification](PROJECT_CONTEXT.md), [roadmap](PLANS.md), [verification record](SESSION_LOG.md), [local-first decision](docs/adr/0002-local-first.md), [Compose configuration](local/compose.yml), [local command runner](scripts/local) and [AWS operator handoff](infra/README.md).

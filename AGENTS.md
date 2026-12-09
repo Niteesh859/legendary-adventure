@@ -2,7 +2,7 @@
 
 ## Mission and authority
 
-Build a credit-based AI media asset workspace for filmmaking businesses and creators. MVP: personal organizations, private explicit projects, Gemini TTS, original WAV + playback MP3, manual credit grants. Keep team-ready ownership and provider abstractions; defer team features, Voice Design until validated after TTS, OpenRouter SFX/BGM, payments and non-audio services.
+Build a credit-based AI media asset workspace for filmmaking businesses and creators. MVP: personal organizations, optional private projects, Gemini TTS, original WAV, manual credit grants. Keep team-ready ownership and provider abstractions; defer team features, Voice Design until validated after TTS, OpenRouter SFX/BGM, payments and non-audio services.
 
 `PROJECT_CONTEXT.md` is the authoritative product and technical specification. Read it in full at the start of a new implementation session, especially §3.1 (approved project/artifact contract), §18–19 (checklists), §20 (progress). It is intentionally not pasted into this file. Earlier PDFs and handoff documents predate §3.1 and must not override it. `RULES.md` describes implementation safeguards, `PLANS.md` describes how to plan work, `SESSION_LOG.md` records detailed evidence, and `PROMPT.md` provides reusable task entry points. Read the relevant rules and current plan before editing. If instructions or observed code conflict with approved requirements, report the discrepancy and resolve it explicitly; do not silently rewrite the architecture. User-approved changes must be reflected in the specification and, when material, an ADR.
 
@@ -19,10 +19,10 @@ One Git repository; independent pnpm packages in `frontend/`, `backend/`, `infra
 
 ## Non-negotiable correctness
 
-- Explicit authorized ACTIVE project on generation; organization is the tenant boundary. Scope every resource by authorized organization/project and enforce database relationships. No implicit project, public links or cross-project moves.
-- PostgreSQL is authoritative; SQS at-least-once delivery is only a wake-up. Commit durable job + credit/storage reservations first, then dispatch. Maintenance repairs missed dispatch. Atomic claim and execution token fence stale writes. Never perform a network call inside a DB transaction.
+- Organization is the tenant boundary. Validate an explicitly supplied project as ACTIVE for generation. Keep job project history and independently authorized current asset placement. No default project, public links or cross-organization moves.
+- PostgreSQL is authoritative; SQS at-least-once delivery is only a wake-up. Commit durable job + credit reservation first, then dispatch. Maintenance repairs missed dispatch. Atomic claim and execution token fence stale writes. Never perform a network call inside a DB transaction.
 - Integer credits, micro-USD and bytes; no floating-point money. Append-only ledger, immutable pricing snapshot, atomic reservation/finalization, one terminal settlement/release, no negative balances. Provider spending and customer credits are independent. Unknown expense is not zero. No automatic paid regeneration after submission.
-- One logical TTS asset with both immutable WAV and MP3 variants; verified checkpoints, manifests and bounded local encoding. No partial visibility. Default decimal 5 GB quota per org. Release used bytes only after physical deletion confirmed; preserve financial tombstones and versioned HMAC idempotency evidence while erasing creative data.
+- One logical TTS asset with one immutable verified WAV and manifest. Bound output and monitor storage. Trash is recoverable before purge; automatic purge becomes due after 15 days and uses the existing Worker. Confirm physical deletion before erasing creative data and preserve required financial and versioned HMAC evidence.
 - Verified access tokens and memberships; platform-admin permissions separate. Private S3; sign selected object locally after authorization, browser fetches directly from S3. Secrets server-only; no prompt, signed URL, token or key in logs, queues or client bundles.
 - During phase development, the operator personally executes all AWS deployments and mutations. Obtain explicit approval before any live AWS access, including read-only checks. Prepare and verify infrastructure locally, then provide the operator handoff defined in RULES.md R5.
 - Do not deploy to other services, create billable resources, call live paid AI, modify production data, push or commit without operator approval. Do not disable sandbox/approval controls. Never bypass an explicit approval gate by using a different tool or script.
@@ -37,7 +37,7 @@ Run applicable lint, typecheck, unit tests, integration tests and builds using a
 
 ## Code Review Rules
 
-Flag tenant bypass, credit/storage double settlement, missing fences or idempotency, paid-call retries, premature publication/deletion/quota release, unknown provider expense treated as zero, secrets/creative data leakage, incompatible schema changes, and unauthorized cloud operations. Require a concrete repro or failure scenario and a test for material findings. Formatting belongs in lint, not review noise.
+Flag tenant bypass, credit double settlement, missing fences or idempotency, paid-call retries, premature publication or deletion, unknown provider expense treated as zero, secrets/creative data leakage, incompatible schema changes, and unauthorized cloud operations. Require a concrete repro or failure scenario and a test for material findings. Formatting belongs in lint, not review noise.
 
 ## Local-first development
 Use the approved Phase 1B environment in LOCAL_DEVELOPMENT.md for local AWS integration. Run local clients with isolated emulator credentials, explicit loopback endpoints and mock AI. Phase 1A remains the deployment contract. Cloud acceptance is deferred until specific operator approval.

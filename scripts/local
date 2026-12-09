@@ -7,6 +7,9 @@ compose=(docker --context default compose --env-file /dev/null -p filmassets1b -
 state="$PWD/.phase1b"
 prepare() {
   install -d -m 700 "$state" "$state"/{emulator-home,package}
+  if [[ ! -f "$state/job-digests.json" ]]; then
+    node -e 'const {randomBytes}=require("node:crypto"); require("node:fs").writeFileSync(process.argv[1], JSON.stringify({current:1,keys:{1:randomBytes(32).toString("hex")}}), {flag:"wx",mode:0o600})' "$state/job-digests.json"
+  fi
   if [[ ! -x "$state/package/opt/aws-emulator/bin/aws-emulator" ]]; then
     [[ "$(uname -m)" == x86_64 ]] || { echo "Phase 1B emulator package currently qualified on amd64"; exit 1; }
     curl -fLsS --retry 2 https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_1.0.1111-1_amd64.deb -o "$state/emulator.deb"
@@ -20,6 +23,19 @@ prepare() {
 run() {
   env -i PATH="$PATH" HOME="$state" AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true APP_ENV=dev PROVIDER_MODE=mock LIVE_GENERATION_ENABLED=false NODE_EXTRA_CA_CERTS="$state/emulator-home/.aws/emulator/9297/ca.pem" node backend/local/run.mjs "$1"
 }
+migrate() {
+  owner=$(docker --context default volume inspect -f '{{index .Labels "com.docker.compose.project"}}/{{index .Labels "com.docker.compose.volume"}}' filmassets1b_database)
+  [[ "$owner" == filmassets1b/database ]] || { echo "Unexpected volume owner"; exit 1; }
+  container=$("${compose[@]}" ps -q postgres)
+  [[ -n "$container" ]] || { echo "Start the Phase 1B database first"; exit 1; }
+  mounted=$(docker --context default inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$container")
+  [[ "$mounted" == filmassets1b_database ]] || { echo "Unexpected mounted database volume"; exit 1; }
+  "${compose[@]}" exec -T postgres psql -X -U film_local -d film_local < local/mark-phase2.sql
+  (cd backend && env -i PATH="$PATH" HOME="$state" node --import tsx scripts/local-migrate.ts)
+}
+seed_pricing() {
+  (cd backend && env -i PATH="$PATH" HOME="$state" node --import tsx scripts/local-pricing.ts)
+}
 case "${1:-}" in
   up) prepare; pnpm --dir backend bundle:lambda; "${compose[@]}" up -d --wait
     for attempt in {1..30}; do
@@ -27,7 +43,14 @@ case "${1:-}" in
       sleep 1
     done
     curl -fsS http://127.0.0.1:5001/health >/dev/null
+    migrate
+    seed_pricing
     run seed ;;
+  migrate) migrate ;;
+  seed-pricing) seed_pricing ;;
+  bootstrap-admin)
+    (cd backend && env -i PATH="$PATH" HOME="$state" node --import tsx scripts/local-admin.ts "${2:-}") ;;
+  seed-scenarios) (cd backend && env -i PATH="$PATH" HOME="$state" node --import tsx scripts/seed.ts) ;;
   down) "${compose[@]}" down ;;
   reset)
     if docker --context default volume inspect filmassets1b_database >/dev/null 2>&1; then
@@ -50,5 +73,5 @@ case "${1:-}" in
       -v "$PWD/backend/tests/lambda.test.mjs:/backend/tests/lambda.test.mjs:ro" \
       "${entry[@]}" public.ecr.aws/lambda/nodejs:26@sha256:30dc39f4f95bf1904eae2ab44ec68522960f1bc716116df0694223e498455866 "${command[@]}"
     ;;
-  *) echo "Usage: scripts/local {up|down|reset|seed|test|tick|poll|test-arm64}"; exit 2 ;;
+  *) echo "Usage: scripts/local {up|down|reset|migrate|seed|seed-pricing|seed-scenarios|bootstrap-admin USER_ID|test|tick|poll|test-arm64}"; exit 2 ;;
 esac

@@ -1,0 +1,438 @@
+import { pgTable, check, uuid, text, boolean, timestamp, type AnyPgColumn, foreignKey, unique, index, uniqueIndex, date, bigint, jsonb, integer, primaryKey } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
+
+
+
+export const organizations = pgTable("organizations", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	kind: text().notNull(),
+	name: text().notNull(),
+	isActive: boolean("is_active").default(true).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	check("organizations_kind_check", sql`kind = ANY (ARRAY['PERSONAL'::text, 'TEAM'::text])`),
+	check("organizations_name_check", sql`(length(name) >= 1) AND (length(name) <= 200)`),
+]);
+
+export const users = pgTable("users", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	orgId: uuid("org_id").notNull(),
+	issuer: text().notNull(),
+	authSub: text("auth_sub").notNull(),
+	email: text(),
+	isActive: boolean("is_active").default(true).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.orgId],
+			foreignColumns: [organizations.id],
+			name: "users_org_id_fkey"
+		}),
+	unique("users_org_uq").on(table.orgId),
+	unique("users_identity_uq").on(table.issuer, table.authSub),
+]);
+
+export const platformAdmins = pgTable("platform_admins", {
+	userId: uuid("user_id").primaryKey().notNull(),
+	isActive: boolean("is_active").default(true).notNull(),
+	grantedBy: uuid("granted_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "platform_admins_user_id_fkey"
+		}),
+	foreignKey({
+			columns: [table.grantedBy],
+			foreignColumns: [users.id],
+			name: "platform_admins_granted_by_fkey"
+		}),
+]);
+
+export const pricingRules = pgTable("pricing_rules", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	service: text().notNull(),
+	provider: text().notNull(),
+	model: text().notNull(),
+	billingUnit: text("billing_unit").notNull(),
+	enabled: boolean().default(false).notNull(),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("pricing_rules_provider_idx").using("btree", table.provider.asc().nullsLast().op("text_ops")),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "pricing_rules_created_by_fkey"
+		}),
+	unique("pricing_rules_id_service_uq").on(table.id, table.service),
+	unique("pricing_rules_model_uq").on(table.service, table.model),
+	check("pricing_rules_service_check", sql`service = ANY (ARRAY['tts'::text, 'voice_design'::text, 'sfx'::text, 'bgm'::text])`),
+	check("pricing_rules_provider_check", sql`provider = ANY (ARRAY['mock'::text, 'gemini'::text, 'openrouter'::text])`),
+	check("pricing_rules_billing_unit_check", sql`billing_unit = ANY (ARRAY['PER_OUTPUT_MINUTE'::text, 'PER_ITEM'::text])`),
+	check("pricing_rules_unit_matches_service_ck", sql`((service = ANY (ARRAY['tts'::text, 'sfx'::text, 'bgm'::text])) AND (billing_unit = 'PER_OUTPUT_MINUTE'::text)) OR ((service = 'voice_design'::text) AND (billing_unit = 'PER_ITEM'::text))`),
+]);
+
+export const projects = pgTable("projects", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	orgId: uuid("org_id").notNull(),
+	name: text().notNull(),
+	description: text(),
+	isArchived: boolean("is_archived").default(false).notNull(),
+	createdBy: uuid("created_by").notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	uniqueIndex("projects_active_name_uq").using("btree", sql`org_id`, sql`lower(name)`).where(sql`(NOT is_archived)`),
+	index("projects_org_idx").using("btree", table.orgId.asc().nullsLast().op("uuid_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),
+	foreignKey({
+			columns: [table.orgId],
+			foreignColumns: [organizations.id],
+			name: "projects_org_id_fkey"
+		}),
+	foreignKey({
+			columns: [table.orgId, table.createdBy],
+			foreignColumns: [memberships.orgId, memberships.userId],
+			name: "projects_creator_member_fk"
+		}),
+	unique("projects_id_org_uq").on(table.id, table.orgId),
+	check("projects_name_check", sql`(length(name) >= 1) AND (length(name) <= 200)`),
+	check("projects_description_check", sql`(description IS NULL) OR (length(description) <= 2000)`),
+]);
+
+export const platformBudgets = pgTable("platform_budgets", {
+	month: date().primaryKey().notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	limitMicroUsd: bigint("limit_micro_usd", { mode: "number" }).notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	committedMicroUsd: bigint("committed_micro_usd", { mode: "number" }).default(0).notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	reservedMicroUsd: bigint("reserved_micro_usd", { mode: "number" }).default(0).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	check("platform_budgets_month_check", sql`EXTRACT(day FROM month) = (1)::numeric`),
+	check("platform_budgets_limit_micro_usd_check", sql`limit_micro_usd >= 0`),
+	check("platform_budgets_committed_micro_usd_check", sql`committed_micro_usd >= 0`),
+	check("platform_budgets_reserved_micro_usd_check", sql`reserved_micro_usd >= 0`),
+]);
+
+export const creditAccounts = pgTable("credit_accounts", {
+	orgId: uuid("org_id").primaryKey().notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	available: bigint({ mode: "number" }).default(0).notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	reserved: bigint({ mode: "number" }).default(0).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.orgId],
+			foreignColumns: [organizations.id],
+			name: "credit_accounts_org_id_fkey"
+		}),
+	check("credit_accounts_reserved_check", sql`reserved >= 0`),
+	check("credit_accounts_available_check", sql`available >= 0`),
+]);
+
+export const jobs = pgTable("jobs", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	orgId: uuid("org_id").notNull(),
+	projectId: uuid("project_id"),
+	requestedBy: uuid("requested_by").notNull(),
+	service: text().notNull(),
+	normalizedInput: jsonb("normalized_input").notNull(),
+	requestHash: text("request_hash").notNull(),
+	idempotencyKey: text("idempotency_key").notNull(),
+	pricingRuleId: uuid("pricing_rule_id").notNull(),
+	pricingVersion: integer("pricing_version").notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	reservedCredits: bigint("reserved_credits", { mode: "number" }).notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	chargedCredits: bigint("charged_credits", { mode: "number" }),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	maxAuthorizedCredits: bigint("max_authorized_credits", { mode: "number" }).notNull(),
+	billingDetails: jsonb("billing_details").default({}).notNull(),
+	status: text().default('ACCEPTED').notNull(),
+	currentAttemptId: uuid("current_attempt_id"),
+	executionToken: uuid("execution_token"),
+	leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true, mode: 'string' }),
+	lastDispatchAt: timestamp("last_dispatch_at", { withTimezone: true, mode: 'string' }),
+	dispatchDeadline: timestamp("dispatch_deadline", { withTimezone: true, mode: 'string' }).notNull(),
+	resolutionDeadline: timestamp("resolution_deadline", { withTimezone: true, mode: 'string' }),
+	safeErrorCode: text("safe_error_code"),
+	internalErrorCode: text("internal_error_code"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	finishedAt: timestamp("finished_at", { withTimezone: true, mode: 'string' }),
+}, (table) => [
+	index("jobs_accepted_scan_idx").using("btree", table.dispatchDeadline.asc().nullsLast().op("timestamptz_ops")).where(sql`(status = 'ACCEPTED'::text)`),
+	index("jobs_active_per_org_idx").using("btree", table.orgId.asc().nullsLast().op("uuid_ops")).where(sql`(status = ANY (ARRAY['ACCEPTED'::text, 'PROCESSING'::text]))`),
+	index("jobs_org_history_idx").using("btree", table.orgId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops"), table.id.desc().nullsFirst().op("timestamptz_ops")),
+	index("jobs_processing_scan_idx").using("btree", table.leaseExpiresAt.asc().nullsLast().op("timestamptz_ops")).where(sql`(status = 'PROCESSING'::text)`),
+	index("jobs_project_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops")).where(sql`(project_id IS NOT NULL)`),
+	index("jobs_reconciling_scan_idx").using("btree", table.resolutionDeadline.asc().nullsLast().op("timestamptz_ops")).where(sql`(status = 'RECONCILING'::text)`),
+	foreignKey({
+			columns: [table.orgId],
+			foreignColumns: [organizations.id],
+			name: "jobs_org_id_fkey"
+		}),
+	foreignKey({
+			columns: [table.orgId, table.requestedBy],
+			foreignColumns: [memberships.orgId, memberships.userId],
+			name: "jobs_requester_member_fk"
+		}),
+	foreignKey({
+			columns: [table.orgId, table.projectId],
+			foreignColumns: [projects.id, projects.orgId],
+			name: "jobs_project_fk"
+		}),
+	foreignKey({
+			columns: [table.service, table.pricingRuleId],
+			foreignColumns: [pricingRules.id, pricingRules.service],
+			name: "jobs_pricing_rule_fk"
+		}),
+	foreignKey({
+			columns: [table.pricingRuleId, table.pricingVersion],
+			foreignColumns: [pricingRuleLedger.pricingRuleId, pricingRuleLedger.version],
+			name: "jobs_pricing_version_fk"
+		}),
+	unique("jobs_id_org_uq").on(table.id, table.orgId),
+	unique("jobs_idempotency_uq").on(table.orgId, table.requestedBy, table.idempotencyKey),
+	check("jobs_idempotency_key_check", sql`(length(idempotency_key) >= 1) AND (length(idempotency_key) <= 200)`),
+	check("jobs_reserved_credits_check", sql`reserved_credits > 0`),
+	check("jobs_charged_credits_check", sql`charged_credits >= 0`),
+	check("jobs_max_authorized_credits_check", sql`max_authorized_credits > 0`),
+	check("jobs_billing_details_check", sql`jsonb_typeof(billing_details) = 'object'::text`),
+	check("jobs_status_check", sql`status = ANY (ARRAY['ACCEPTED'::text, 'PROCESSING'::text, 'RECONCILING'::text, 'COMPLETED'::text, 'FAILED'::text])`),
+	check("jobs_safe_error_code_check", sql`safe_error_code ~ '^[A-Z][A-Z0-9_]{1,63}$'::text`),
+	check("jobs_internal_error_code_check", sql`internal_error_code ~ '^[A-Z][A-Z0-9_]{1,63}$'::text`),
+	check("jobs_reserved_within_auth_ck", sql`reserved_credits <= max_authorized_credits`),
+	check("jobs_charge_within_reserved_ck", sql`(charged_credits IS NULL) OR (charged_credits <= reserved_credits)`),
+	check("jobs_charged_iff_completed_ck", sql`(status = 'COMPLETED'::text) = (charged_credits IS NOT NULL)`),
+	check("jobs_processing_has_owner_ck", sql`(status <> 'PROCESSING'::text) OR ((execution_token IS NOT NULL) AND (lease_expires_at IS NOT NULL))`),
+	check("jobs_reconciling_has_deadline_ck", sql`(status <> 'RECONCILING'::text) OR (resolution_deadline IS NOT NULL)`),
+	check("jobs_terminal_finished_ck", sql`(status = ANY (ARRAY['COMPLETED'::text, 'FAILED'::text])) = (finished_at IS NOT NULL)`),
+	check("jobs_failed_has_error_ck", sql`(status <> 'FAILED'::text) OR (safe_error_code IS NOT NULL)`),
+]);
+
+export const jobAttempts = pgTable("job_attempts", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	jobId: uuid("job_id").notNull(),
+	phase: text().default('PREPARED').notNull(),
+	providerRequestId: text("provider_request_id"),
+	resultS3Key: text("result_s3_key"),
+	manifestS3Key: text("manifest_s3_key"),
+	usage: jsonb(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	estimatedCostMicroUsd: bigint("estimated_cost_micro_usd", { mode: "number" }),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	actualCostMicroUsd: bigint("actual_cost_micro_usd", { mode: "number" }),
+	costStatus: text("cost_status").default('NONE').notNull(),
+	budgetMonth: date("budget_month"),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	exposureMicroUsd: bigint("exposure_micro_usd", { mode: "number" }).default(0).notNull(),
+	failureCode: text("failure_code"),
+	submittedAt: timestamp("submitted_at", { withTimezone: true, mode: 'string' }),
+	finishedAt: timestamp("finished_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("job_attempts_job_idx").using("btree", table.jobId.asc().nullsLast().op("uuid_ops")),
+	index("job_attempts_open_cost_idx").using("btree", table.budgetMonth.asc().nullsLast().op("date_ops")).where(sql`(cost_status = ANY (ARRAY['EXPOSED'::text, 'UNKNOWN'::text]))`),
+	foreignKey({
+			columns: [table.jobId],
+			foreignColumns: [jobs.id],
+			name: "job_attempts_job_id_fkey"
+		}),
+	foreignKey({
+			columns: [table.budgetMonth],
+			foreignColumns: [platformBudgets.month],
+			name: "job_attempts_budget_month_fkey"
+		}),
+	unique("job_attempts_id_job_uq").on(table.id, table.jobId),
+	check("job_attempts_phase_check", sql`phase = ANY (ARRAY['PREPARED'::text, 'SUBMITTING'::text, 'SUCCEEDED'::text, 'REJECTED'::text, 'UNKNOWN'::text])`),
+	check("job_attempts_estimated_cost_micro_usd_check", sql`estimated_cost_micro_usd >= 0`),
+	check("job_attempts_actual_cost_micro_usd_check", sql`actual_cost_micro_usd >= 0`),
+	check("job_attempts_cost_status_check", sql`cost_status = ANY (ARRAY['NONE'::text, 'EXPOSED'::text, 'CONFIRMED'::text, 'NOT_BILLABLE'::text, 'UNKNOWN'::text])`),
+	check("job_attempts_exposure_micro_usd_check", sql`exposure_micro_usd >= 0`),
+	check("job_attempts_failure_code_check", sql`failure_code ~ '^[A-Z][A-Z0-9_]{1,63}$'::text`),
+	check("job_attempts_budget_before_submit_ck", sql`(phase = 'PREPARED'::text) OR ((budget_month IS NOT NULL) AND (submitted_at IS NOT NULL))`),
+]);
+
+export const creditLedger = pgTable("credit_ledger", {
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity({ name: "credit_ledger_id_seq", startWith: 1, increment: 1, minValue: 1, maxValue: 9223372036854775807, cache: 1 }),
+	orgId: uuid("org_id").notNull(),
+	jobId: uuid("job_id"),
+	kind: text().notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	availableDelta: bigint("available_delta", { mode: "number" }).notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	reservedDelta: bigint("reserved_delta", { mode: "number" }).notNull(),
+	operationKey: text("operation_key").notNull(),
+	actorType: text("actor_type").notNull(),
+	actorUserId: uuid("actor_user_id"),
+	reasonCode: text("reason_code"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	uniqueIndex("credit_ledger_one_reserve_uq").using("btree", table.jobId.asc().nullsLast().op("uuid_ops")).where(sql`(kind = 'RESERVE'::text)`),
+	uniqueIndex("credit_ledger_one_terminal_uq").using("btree", table.jobId.asc().nullsLast().op("uuid_ops")).where(sql`(kind = ANY (ARRAY['SETTLE'::text, 'RELEASE'::text]))`),
+	index("credit_ledger_org_history_idx").using("btree", table.orgId.asc().nullsLast().op("uuid_ops"), table.id.desc().nullsFirst().op("uuid_ops")),
+	foreignKey({
+			columns: [table.orgId],
+			foreignColumns: [creditAccounts.orgId],
+			name: "credit_ledger_org_id_fkey"
+		}),
+	foreignKey({
+			columns: [table.actorUserId],
+			foreignColumns: [users.id],
+			name: "credit_ledger_actor_user_id_fkey"
+		}),
+	foreignKey({
+			columns: [table.orgId, table.jobId],
+			foreignColumns: [jobs.id, jobs.orgId],
+			name: "credit_ledger_job_fk"
+		}),
+	unique("credit_ledger_operation_uq").on(table.operationKey),
+	check("credit_ledger_kind_check", sql`kind = ANY (ARRAY['GRANT'::text, 'RESERVE'::text, 'SETTLE'::text, 'RELEASE'::text, 'ADJUST'::text])`),
+	check("credit_ledger_actor_type_check", sql`actor_type = ANY (ARRAY['ADMIN'::text, 'USER'::text, 'SYSTEM'::text])`),
+	check("credit_ledger_reason_code_check", sql`reason_code ~ '^[A-Z][A-Z0-9_]{1,63}$'::text`),
+	check("credit_ledger_nonzero_ck", sql`(available_delta <> 0) OR (reserved_delta <> 0)`),
+	check("credit_ledger_shape_ck", sql`((kind = 'GRANT'::text) AND (available_delta > 0) AND (reserved_delta = 0) AND (job_id IS NULL)) OR ((kind = 'RESERVE'::text) AND (available_delta < 0) AND (reserved_delta = (- available_delta)) AND (job_id IS NOT NULL)) OR ((kind = 'SETTLE'::text) AND (reserved_delta < 0) AND (available_delta >= 0) AND (available_delta <= (- reserved_delta)) AND (job_id IS NOT NULL)) OR ((kind = 'RELEASE'::text) AND (reserved_delta < 0) AND (available_delta = (- reserved_delta)) AND (job_id IS NOT NULL)) OR ((kind = 'ADJUST'::text) AND (reserved_delta = 0) AND (job_id IS NULL))`),
+	check("credit_ledger_admin_actions_ck", sql`(kind <> ALL (ARRAY['GRANT'::text, 'ADJUST'::text])) OR ((actor_type = 'ADMIN'::text) AND (actor_user_id IS NOT NULL) AND (reason_code IS NOT NULL))`),
+]);
+
+export const assets = pgTable("assets", {
+	id: uuid().defaultRandom().primaryKey().notNull(),
+	orgId: uuid("org_id").notNull(),
+	jobId: uuid("job_id").notNull(),
+	attemptId: uuid("attempt_id").notNull(),
+	projectId: uuid("project_id"),
+	mediaType: text("media_type").notNull(),
+	s3Key: text("s3_key").notNull(),
+	mimeType: text("mime_type").notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	bytes: bigint({ mode: "number" }).notNull(),
+	checksumSha256: text("checksum_sha256").notNull(),
+	deletionStatus: text("deletion_status").default('ACTIVE').notNull(),
+	deletionRequestedAt: timestamp("deletion_requested_at", { withTimezone: true, mode: 'string' }),
+	deletedAt: timestamp("deleted_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	details: jsonb().default({}).notNull(),
+}, (table) => [
+	index("assets_deletion_pending_idx").using("btree", table.deletionRequestedAt.asc().nullsLast().op("timestamptz_ops")).where(sql`(deletion_status = 'DELETION_PENDING'::text)`),
+	index("assets_library_idx").using("btree", table.orgId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops"), table.id.desc().nullsFirst().op("timestamptz_ops")).where(sql`(deletion_status = 'ACTIVE'::text)`),
+	index("assets_project_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops"), table.id.desc().nullsFirst().op("timestamptz_ops")).where(sql`((project_id IS NOT NULL) AND (deletion_status = 'ACTIVE'::text))`),
+	uniqueIndex("assets_provider_voice_uq").using("btree", sql`((details ->> 'provider_voice_id'::text))`).where(sql`(media_type = 'voice'::text)`),
+	index("assets_voices_idx").using("btree", table.orgId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops"), table.id.desc().nullsFirst().op("uuid_ops")).where(sql`((media_type = 'voice'::text) AND (deletion_status = 'ACTIVE'::text))`),
+	foreignKey({
+			columns: [table.orgId, table.jobId],
+			foreignColumns: [jobs.id, jobs.orgId],
+			name: "assets_job_fk"
+		}),
+	foreignKey({
+			columns: [table.orgId, table.projectId],
+			foreignColumns: [projects.id, projects.orgId],
+			name: "assets_project_fk"
+		}),
+	foreignKey({
+			columns: [table.jobId, table.attemptId],
+			foreignColumns: [jobAttempts.id, jobAttempts.jobId],
+			name: "assets_attempt_fk"
+		}),
+	unique("assets_one_per_job_uq").on(table.jobId),
+	unique("assets_s3_key_uq").on(table.s3Key),
+	check("assets_bytes_check", sql`bytes > 0`),
+	check("assets_deletion_status_check", sql`deletion_status = ANY (ARRAY['ACTIVE'::text, 'DELETION_PENDING'::text, 'DELETED'::text])`),
+	check("assets_deletion_requested_ck", sql`(deletion_status = 'ACTIVE'::text) = (deletion_requested_at IS NULL)`),
+	check("assets_deleted_ck", sql`(deletion_status = 'DELETED'::text) = (deleted_at IS NOT NULL)`),
+	check("assets_details_object_ck", sql`jsonb_typeof(details) = 'object'::text`),
+	check("assets_media_type_ck", sql`media_type = ANY (ARRAY['audio'::text, 'voice'::text])`),
+	check("assets_details_duration_ck", sql`(media_type <> ALL (ARRAY['audio'::text, 'voice'::text])) OR
+CASE
+    WHEN (jsonb_typeof((details -> 'duration_ms'::text)) = 'number'::text) THEN ((((details ->> 'duration_ms'::text))::numeric > (0)::numeric) AND (((details ->> 'duration_ms'::text))::numeric = trunc(((details ->> 'duration_ms'::text))::numeric)))
+    ELSE false
+END`),
+	check("assets_details_voice_ck", sql`(media_type <> 'voice'::text) OR (((jsonb_typeof((details -> 'provider_voice_id'::text)) = 'string'::text) AND (length((details ->> 'provider_voice_id'::text)) > 0) AND (jsonb_typeof((details -> 'name'::text)) = 'string'::text) AND ((length((details ->> 'name'::text)) >= 1) AND (length((details ->> 'name'::text)) <= 200))) IS TRUE)`),
+	check("assets_details_voices_ck", sql`(NOT (details ? 'voices'::text)) OR (jsonb_typeof((details -> 'voices'::text)) = 'array'::text)`),
+]);
+
+export const adminAudit = pgTable("admin_audit", {
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity({ name: "admin_audit_id_seq", startWith: 1, increment: 1, minValue: 1, maxValue: 9223372036854775807, cache: 1 }),
+	actorUserId: uuid("actor_user_id"),
+	action: text().notNull(),
+	targetType: text("target_type").notNull(),
+	targetId: text("target_id"),
+	reason: text(),
+	correlationId: text("correlation_id"),
+	details: jsonb().default({}).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("admin_audit_target_idx").using("btree", table.targetType.asc().nullsLast().op("text_ops"), table.targetId.asc().nullsLast().op("text_ops"), table.createdAt.desc().nullsFirst().op("text_ops")),
+	index("admin_audit_time_idx").using("btree", table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.actorUserId],
+			foreignColumns: [users.id],
+			name: "admin_audit_actor_user_id_fkey"
+		}),
+]);
+
+export const memberships = pgTable("memberships", {
+	orgId: uuid("org_id").notNull(),
+	userId: uuid("user_id").notNull(),
+	role: text().notNull(),
+	isActive: boolean("is_active").default(true).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("memberships_user_idx").using("btree", table.userId.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.orgId],
+			foreignColumns: [organizations.id],
+			name: "memberships_org_id_fkey"
+		}),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "memberships_user_id_fkey"
+		}),
+	primaryKey({ columns: [table.orgId, table.userId], name: "memberships_pkey"}),
+	check("memberships_role_check", sql`role = ANY (ARRAY['OWNER'::text, 'MEMBER'::text])`),
+]);
+
+export const pricingRuleLedger = pgTable("pricing_rule_ledger", {
+	pricingRuleId: uuid("pricing_rule_id").notNull(),
+	version: integer().notNull(),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	creditsPerUnit: bigint("credits_per_unit", { mode: "number" }).notNull(),
+	outputMsPerInputToken: integer("output_ms_per_input_token"),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	providerCostMicroUsdPerUnit: bigint("provider_cost_micro_usd_per_unit", { mode: "number" }).notNull(),
+	reason: text(),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.pricingRuleId],
+			foreignColumns: [pricingRules.id],
+			name: "pricing_rule_ledger_pricing_rule_id_fkey"
+		}),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "pricing_rule_ledger_created_by_fkey"
+		}),
+	primaryKey({ columns: [table.pricingRuleId, table.version], name: "pricing_rule_ledger_pkey"}),
+	check("pricing_rule_ledger_version_check", sql`version > 0`),
+	check("pricing_rule_ledger_credits_per_unit_check", sql`credits_per_unit > 0`),
+	check("pricing_rule_ledger_output_ms_per_input_token_check", sql`output_ms_per_input_token > 0`),
+	check("pricing_rule_ledger_provider_cost_micro_usd_per_unit_check", sql`provider_cost_micro_usd_per_unit >= 0`),
+]);

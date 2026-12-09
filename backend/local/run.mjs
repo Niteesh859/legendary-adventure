@@ -22,7 +22,6 @@ async function identityTest() {
       status: "ok",
     });
     for (const [claims, status] of [
-      [{}, 404],
       [{ iss: "https://wrong.invalid" }, 401],
       [{ exp: 1 }, 401],
       [{ client_id: "other" }, 401],
@@ -59,6 +58,63 @@ async function identityTest() {
   } finally {
     await g.close();
   }
+}
+
+async function bundledApiTest() {
+  const endpoint = "http://127.0.0.1:5001";
+  const token = await (
+    await fetch(endpoint + "/local/token", {
+      method: "POST",
+      headers: { "X-Local-Test": "1" },
+    })
+  ).text();
+  const headers = {
+    Authorization: "Bearer " + token,
+    "Content-Type": "application/json",
+  };
+  const me = await fetch(endpoint + "/v1/me", { headers });
+  assert.equal(me.status, 200);
+  const { org_id } = await me.json();
+  const projects = endpoint + "/v1/orgs/" + org_id + "/projects";
+  const created = await fetch(projects, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: "Gateway " + randomUUID() }),
+  });
+  assert.equal(created.status, 201);
+  const page = await fetch(projects + "?limit=1", { headers });
+  assert.equal(page.status, 200);
+  assert.equal((await page.json()).items.length, 1);
+  const org = endpoint + "/v1/orgs/" + org_id;
+  const input = {
+    service: "tts",
+    model: "mock-tts-v1",
+    input: { text: "Local gateway estimate", voice_id: "mock-narrator" },
+    project_id: (await created.json()).id,
+  };
+  const estimate = await fetch(org + "/estimates", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(input),
+  });
+  assert.equal(estimate.status, 200);
+  assert.deepEqual(await estimate.json(), {
+    estimated_credits: "2",
+    max_credits: "3",
+    pricing_version: 1,
+  });
+  const stale = await fetch(org + "/jobs", {
+    method: "POST",
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    body: JSON.stringify({ ...input, max_authorized_credits: "1" }),
+  });
+  // Historical scenarios can already occupy this account's active slot.
+  assert.equal(stale.status, 409);
+  assert.ok(
+    ["ESTIMATE_CHANGED", "ACTIVE_JOB_LIMIT"].includes(
+      (await stale.json()).error.code,
+    ),
+  );
 }
 
 async function poll(sqs, queue) {
@@ -250,6 +306,7 @@ async function test() {
     status: "ok",
   });
   await identityTest();
+  await bundledApiTest();
   checkEncoding();
   await tick();
   assert.equal(

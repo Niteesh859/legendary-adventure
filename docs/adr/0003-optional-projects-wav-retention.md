@@ -1,0 +1,9 @@
+# Optional projects, WAV storage and recycle bin
+
+Accepted by the operator, December 2026. The organization owns jobs and assets. Both project references are nullable and independently constrained to that organization. The job records its original project and the asset records current placement. The object key uses the organization, job and attempt. Phase 2 preserves future same-org placement changes in the schema.
+
+A project flows ACTIVE ↔ ARCHIVED, then to TRASHED, PURGE_PENDING and DELETED. Restoration from TRASHED returns to its prior state. An asset flows ACTIVE → TRASHED → PURGE_PENDING → DELETED, and can return from TRASHED to ACTIVE. Project trash marks only currently assigned active assets and records their parent so restore affects only that group. Individually trashed assets can restore as unfiled if their project is unavailable. Project trash rejects nonterminal original jobs. Purge is irrevocable. Automatic purge is due after 15 days and will be executed by the existing Worker maintenance branch in Phase 3. Explicit purge requests may enqueue durable cleanup earlier. Retained assets in other projects retain required creative input. Financial and versioned HMAC evidence survives erasure.
+
+The application stores one verified original WAV in private S3 and its metadata on the logical asset. Keep the manifest for recovery. Browser playback and WAV download are direct. Browser-side 128 kbps MP3 is a frontend task subject to compatibility, license, size, output quality and mobile performance tests. Storage accounting and quotas are superseded. Retain output bounds and S3 operations monitoring.
+
+Drizzle declarations and reviewed generated and custom migrations are the executable schema. The supplied SQL is historical reference. First login atomically creates the user, personal org, owner membership and zero-credit account. Use signed local JWTs and production verified Cognito claims.

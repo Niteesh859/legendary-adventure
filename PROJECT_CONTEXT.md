@@ -1,10 +1,10 @@
 # AI Film Assets Platform — PROJECT_CONTEXT.md
 
 **Status:** Implementation specification and living project checklist  
-**Revision:** 2026-12-07 — simplified MVP, two Lambda functions; approved project/artifact and storage contract revision  
+**Revision:** 2026-12-09 — optional projects, WAV-only storage and 15-day recycle bin
 **Audience:** Codex / coding agents and project developers  
 **Repository starting point:** Empty repository (per team confirmation)  
-**Current assignment:** Infrastructure and backend foundation first.  
+**Current assignment:** Phase 3 admission milestone for local review. See [Phase 3 plan](docs/plans/phase-3.md).
 **AWS region:** `ap-southeast-2` — Asia Pacific (Sydney), Australia.
 
 ## 0. Instructions for Codex
@@ -70,7 +70,7 @@ Examples above describe intended workflows, not claims that every provider/model
 | Voice Design | Feature-gated description input, estimate and creation flow, reusable voice library and voice audition if supported. |
 | SFX and BGM pages | Later prompt-driven forms with provider-supported options and shared estimate/result workflow. |
 | Generation history | Show submitted jobs, processing state, failures, estimates and final charges; recover status after reload/navigation. |
-| Projects and artifact library | Explicitly create/select private projects; flat cursor-paginated library with type filters (AUDIO only). One artifact per successful TTS job, editable title, retained generation settings, MP3 playback and WAV/MP3 download. Delete assets or projects; show used/reserved/quota bytes. No default project, folders, moves or version chains. |
+| Projects and artifact library | Optional private projects and an organization-wide cursor-paginated audio library. One original WAV per successful TTS job with editable title and retained generation settings. Archive projects and recycle projects or assets. No default project, folders, moves or version chains. |
 | Credits and usage | Display available/reserved balance, grants, generation reservations, actual charges and releases. No checkout or subscription screen in MVP. |
 | Account/settings | Identity/profile and organization-related settings; membership and permissions must be enforced by backend. |
 | Administration | Users, organizations, credit grants, pricing/model catalog, generation jobs/failures, provider usage/costs and operational controls; restricted platform-admin access. |
@@ -81,11 +81,11 @@ The exact visual design, branding, layout and advanced editor functionality are 
 
 1. Customer signs up or logs in using email/password or Google. The application creates or loads their personal organization. Team creation/joining is deferred.
 2. Administrator grants credits to the selected organization. Zero initial credits is the proposed safe default; no payment gateway is required at this stage.
-3. Customer opens their personal workspace, explicitly creates or selects an ACTIVE project and selects an enabled service, initially TTS, enters the required input and chooses supported generation options.
+3. Customer opens their personal workspace, optionally selects an ACTIVE project and selects an enabled service, initially TTS, enters the required input and chooses supported generation options.
 4. The backend calculates a service/model-specific credit estimate using versioned pricing. The UI shows the estimate and available credits before submission.
-5. Customer authorizes generation; backend atomically reserves credits and storage bytes, creates a durable project-scoped job with ACCEPTED status, then attempts SQS dispatch after commit. The customer receives a job ID, not the audio immediately.
-6. The generation worker calls the external AI provider asynchronously, records attempt and usage data and saves original WAV, playback MP3 and verified manifests in private S3 storage.
-7. On success the backend settles the actual charge subject to the authorized reservation and returns excess credits. On terminal failure (including an eligible DLQ job), release all reserved credits and storage bytes and show an error. Unknown provider outcomes resolve by the configured deadline; platform expense is tracked separately. See Sections 8–11.
+5. Customer authorizes generation; backend atomically reserves credits, creates a durable organization-scoped job with an optional project with ACCEPTED status, then attempts SQS dispatch after commit. The customer receives a job ID, not the audio immediately.
+6. The generation worker calls the external AI provider asynchronously, records attempt and usage data and saves original WAV and verified manifests in private S3 storage.
+7. On success the backend settles the actual charge subject to the authorized reservation and returns excess credits. On terminal failure (including an eligible DLQ job), release all reserved credits and show an error. Unknown provider outcomes resolve by the configured deadline; platform expense is tracked separately. See Sections 8–11.
 8. The customer sees the final status, previews/downloads the audio, and can return to it in the asset library until explicitly deleting it. Their organization history and credit ledger remain auditable.
 9. The administrator monitors provider expenditure, failures, unsettled jobs and pricing, and performs only authorized audited operations.
 
@@ -115,8 +115,8 @@ Illustrative use case: a filmmaker needs dialogue for a scene. The creator opens
 | Database | Neon PostgreSQL, preferably Sydney; Drizzle + pg + explicit transactional SQL |
 | Auth | Cognito, Google OAuth preferred; public email/password supported using default sender initially; SES deferred |
 | Credits | Implement full credit system; reserve estimated credits, settle actual within authorization, release excess; admin grants only |
-| Storage | Private S3; original WAV + playback MP3 per TTS artifact; retained until deletion; default 5 GB decimal org quota |
-| Projects | Explicit ACTIVE project required for generation; private org-owned projects, flat artifact library; no implicit project or sharing |
+| Storage | Private S3; one original WAV per TTS asset, bounded output and operational usage monitoring |
+| Projects | optional ACTIVE project; unified organization library; archive and 15-day recycle bin |
 | Dispatch | Job row is durable dispatch intent; direct SQS send after commit; periodic repair; no separate outbox or publisher |
 | Reliability | Atomic claim, simple execution lease and ownership token, durable provider attempt; no blind paid retries |
 | DLQ | Terminal failure for eligible nonterminal jobs, release credits exactly once, preserve failure history; acknowledge after durable resolution; no redrive |
@@ -165,7 +165,7 @@ flowchart TD
   A <--> DB[(Neon PostgreSQL)]
   W <--> DB
   W <-->|TTS inference only in MVP| AI[Gemini API]
-  U -->|Presigned GET of selected variant| S
+  U -->|Presigned GET of original WAV| S
   S -->|Audio bytes / range response| U
 ```
 
@@ -182,21 +182,19 @@ Worker dispatches to `processGeneration`, `handleDeadLetter`, `runMaintenance` f
 
 **Why keep a schedule?** A DLQ only receives messages that entered SQS and exhausted delivery attempts. It cannot see a job stranded between DB commit and SQS send, an expired lease whose duplicate was acknowledged, or an unknown provider result whose message was acknowledged. A small sweep is required even with terminal DLQ behavior; it runs in the same existing worker, not a separate Lambda. No separate publisher, outbox table, general orchestration framework or automatic DLQ redrive.
 
-### 3.1 Project and artifact contract (approved 2026-12-07)
+### 3.1 Project and artifact contract (revised by operator)
 
-All eleven workspace decisions and seven follow-up decisions are requirements. MVP is personal organizations only, with private organization-owned projects and membership authorization; team schema stays ready but sharing, invitations and public links are deferred. Every generation must explicitly target an ACTIVE project; no implicit/default project, cross-project moves, folders, or artifact version chains. Each new generation/regeneration creates an independent artifact (a replay of the same idempotency key does not). A project is a flat, cursor-paginated artifact library with type filters; only AUDIO is implemented. Existing service/release gates still apply; future Voice Design jobs must target a project too, but reusable provider voice identities remain separate org-owned resources, not audio artifacts. No new providers or media services are enabled by this revision.
+Personal organizations are the tenant boundary. Jobs and the organization-wide asset library independently support nullable project associations. A supplied project must belong to the organization and be ACTIVE for new work. The original job project remains historical. Asset placement can change within an organization or become unfiled. No automatic default project, public sharing, or cross-organization moves. Team management stays deferred.
 
-**Logical model.** `assets` is the logical artifact table; `asset_files` holds its physical variants. A completed TTS job has exactly one asset with exactly one ORIGINAL_WAV and one PLAYBACK_MP3. No partial publication, separate version chain, or extra final-prefix copy. Use immutable UUIDs, composite tenant/project/job/attempt foreign keys or equivalent DB-enforced constraints, and unique asset job_id and (asset_id, variant). Index (org_id, project_id, created_at, id), project status, job status and pending deletion. Retain a minimal tombstone after deletion for idempotency/financial history. Generate a safe default title locally (e.g. `Narration — <UTC timestamp>`), editable by an authorized user; never use raw prompt text or names in keys. Store the normalized input text, voice, model, style and supported parameters in the job while retained; do not duplicate them into manifests or filenames. API returns authorized creative details from the retained job. Use a keyed canonical request digest (HMAC with versioned server-held key) for idempotency comparisons after input erasure; retain no plaintext solely for replay. Preserve old digest verification keys for the documented idempotency retention period, or reject retired keys without rerunning generation.
+Each successful TTS job publishes one logical asset with one verified original WAV. Keep title, duration, format, exact bytes, checksum and generation relationships. Use immutable project-independent keys under `org/{org_id}/jobs/{job_id}/attempts/{attempt_id}/`. Retain an immutable manifest with verified WAV, identity, pricing/usage and settlement evidence. Validate PCM and output bounds and wrap PCM without unnecessary resampling. Recovery uses the saved WAV and manifest under a fresh fence and fixed deadline. Never repeat a submitted paid call. Monitor actual storage, orphans and spend. No storage quota or storage accounting subsystem.
 
-**Storage and quota.** Default per-organization quota is 5 GB = 5,000,000,000 bytes (decimal), configurable by audited admin; initialize account atomically with first-login org. `storage_accounts` has nonnegative bigint quota_bytes, used_bytes, reserved_bytes. Each job has storage_reserved_bytes and storage_reservation_status (RESERVED/COMMITTED/RELEASED), initialized once on admission; use job row as the per-job reservation record, no separate reservation table. Serialize all admission, terminal settlement, quota edits, project lifecycle and accounting transitions on the org row, then project/job/storage/credit rows in a documented stable order; no network calls while locks held. Reserve a conservative hard upper bound for both outputs based on validated model/output caps (PCM bytes + WAV header and MP3 bound incl. encoder overhead); disable unbounded live models. Reject before provider submission if used + reserved + new > quota (`STORAGE_QUOTA_EXCEEDED`, 409); no credit or storage reservation leaks. Enforce actual output bounds before upload; if actual output exceeds reservation, do not publish or recharge, fail/refund and clean up. Do not allow quota decreases below used + reserved. Recheck reservation and project ACTIVE before SUBMITTING. On completion atomically convert reservation to exact total WAV+MP3 bytes, release excess, create asset + both files, settle credits and set COMPLETED. On any terminal failure release storage reservation exactly once alongside credit release; physical orphan bytes tracked separately, not user quota. Charge used bytes until all referenced files are confirmed removed, then decrement exactly once. Logical quotas do not bound transient S3 or backup spend; monitor and cap attempt output sizes, orphan backlog and actual S3 bytes. Estimates may return storage upper bound and availability but are advisory; admission is authoritative. JSON byte counts use decimal strings.
+Projects support ACTIVE, ARCHIVED, TRASHED, PURGE_PENDING and DELETED. Assets support the same lifecycle apart from ARCHIVED. Archive blocks new generation but permits ordinary authorized WAV access. Trash preserves data and denies ordinary URLs. Reject project trash with 409 PROJECT_HAS_ACTIVE_JOBS while an original associated job is nonterminal. Trash currently assigned active assets with parent provenance and restore only those assets when restoring the parent. Independently trashed assets can restore as unfiled if the parent is unavailable. An archived project's prior state is preserved across trash and restoration. Existing signed links can last until expiry or object deletion.
 
-**Storage keys and output processing.** Base prefix `org/{org_id}/projects/{project_id}/jobs/{job_id}/attempts/{attempt_id}/`. Store `original.wav`, `playback.mp3`, and `manifest.json` (plus an immutable `wav-manifest.json` checkpoint if needed). Keep original native lossless PCM quality in WAV: validate actual format/sample rate/channels/bit depth, wrap PCM in WAV without resampling unless technically required and documented. MP3 playback uses 128 kbps target constant bitrate; validate actual encoder output and metadata. Original WAV is downloadable; MP3 is used for playback and may also be downloaded. Both are mandatory for a completed TTS asset. Use a pinned compatible ARM64/Amazon Linux 2023 encoder (FFmpeg or equivalent, licensing/security reviewed) within the same Worker Lambda, with bounded /tmp, memory, duration and output size; no separate transcoding service. Benchmark against the existing 150-second worker timeout/180-second lease, leaving upload/settlement margin; change numeric limits only after measurement and explicit configuration review. If validated encoding cannot fit current worker bounds, disable live model rather than silently change architecture.
+Recycle-bin retention defaults to **15 days**, after which existing Worker maintenance requests irreversible purge. The owner may request earlier purge. Phase 3 implements physical cleanup and automatic expiration. PURGE_PENDING closes restoration. Delete physical objects and confirm cleanup before erasing creative data and tombstoning. Keep financial and versioned HMAC replay evidence. Preserve creative input needed by a retained asset moved elsewhere. No stale publication or restoration after purge.
 
-**Crash-safe local encoding.** Persist WAV and immutable checkpoint with verified job/project/attempt IDs, checksum, format, bytes, duration, provider usage/cost evidence (or explicit UNKNOWN), before attempting MP3. Final manifest includes both file metadata/checksums plus attempt/usage/pricing evidence; never treat an S3 PUT as atomic with DB. Conditional immutable writes and verify existing checksums/identity; do not overwrite canonical files from stale workers. If MP3 encoding/upload fails, enter RECONCILING and use existing fixed initial 15-minute deadline (no rolling extension); recover verified WAV and run local encoding again without inference. Maintenance may perform bounded local encoding only under a fresh recovery token and deadline/lease checks; no paid generation. If WAV/MP3 or cost evidence remains unverifiable at deadline, terminal FAILED, release credits and storage, retain provider cost evidence and clean unreferenced files. Terminal DLQ policy still takes precedence for eligible jobs; respect active generation/recovery leases. Persist known expense even when local encoding fails; provider spend must not be misclassified as zero or UNKNOWN solely because encoding failed. Only finalize when both validated files and sufficient settlement evidence exist. Duplicate deliveries, recovery and stale attempts cannot publish duplicate files/artifacts or reopen a terminal job. Keep partial objects invisible; no presigned URLs before DB completion.
+Use organization-scoped jobs, estimates, history and assets with optional project IDs or filters. Use cursor pagination, consistent authorization and error contracts. The URL endpoint signs the original WAV. The browser plays and downloads WAV directly. Phase 5 evaluates lazy browser-side 128 kbps MP3 conversion, using a Web Worker where appropriate. Verify browser support, licensing, size, quality, memory, mobile performance and time before choosing an encoder. Conversion failure leaves WAV, job state and credits intact.
 
-**Deletion.** Project status ACTIVE -> DELETION_PENDING -> DELETED (tombstone); asset same lifecycle. DELETE project under org serialization must return 409 `PROJECT_HAS_ACTIVE_JOBS` if any ACCEPTED, PROCESSING or RECONCILING job exists (including live recovery). Do not cancel queued jobs or hide a project when deletion is blocked. Otherwise atomically mark project pending, block new generations and signed URLs for entire project; maintenance marks/cleans children in bounded batches, including both variants, all terminal attempt files/manifests/checkpoints and unreferenced objects after fencing/grace. Asset delete marks pending and revokes new URLs immediately; existing presigned URLs may work until expiry or object deletion. Delete idempotently, verify all required object versions are gone if versioning enabled, then atomically release used bytes once, erase normalized creative inputs/parameters, title and other creative metadata including text in any retained operational payloads, tombstone rows and complete project only after all children/objects are resolved. For project deletion erase inputs of failed jobs too; for failed standalone generations retain input only according to explicit privacy retention policy. Preserve minimal job IDs, org/project tombstones, keyed request digest, model/service identifiers needed for financial audit, pricing/usage, ledger and cost records; never erase financial evidence. Backups/provider-side retention may have separate documented expiration; do not promise instant erasure from backups or external provider. No stale worker may republish or restore deleted data; late uploads are orphan cleanup only, with finalization fenced and terminal-job scans repeated safely. Alert on deletion backlog; do not release quota early when deletion fails. No trash or recovery UI.
-
-**API conventions.** Keep explicit `/v1/orgs/:orgId` prefix. Project-scoped estimates/jobs/assets use `/projects/:projectId` under that prefix, with authorization on membership, org/project association, project ACTIVE and asset state. Org-wide read-only job history can remain; no org-only generation submission. `GET /projects`, `POST /projects`, `GET/PATCH/DELETE /projects/:projectId`, `GET /projects/:projectId/assets`, `GET/PATCH/DELETE /projects/:projectId/assets/:assetId`, `GET /projects/:projectId/assets/:assetId/url?variant=ORIGINAL_WAV|PLAYBACK_MP3`, `GET /projects/:projectId/jobs`, `GET /storage`, and audited admin quota update. Use bounded validation, pagination and idempotent deletes; PATCH permits title/name edits only, not ownership/project movement. Project deletion returns 202 only once durably accepted; replay of pending/deleted requests is safe. Replays of original jobs with same key/hash may return minimal tombstone after deletion (no new work or creative data); project/org authorization remains mandatory. Never issue a new URL for a pending/deleted project or asset; sign selected file only. UI project library shows one card per artifact with editable title, generation settings, status, duration, WAV download and MP3 player, org used/reserved/quota bytes and clear quota/deletion errors. No automatic default project.
+See [ADR 0003](docs/adr/0003-optional-projects-wav-retention.md) and the [revised task map](docs/phase-2-task-map.md).
 
 ## 4. Technology stack
 
@@ -205,7 +203,7 @@ All eleven workspace decisions and seven follow-up decisions are requirements. M
 | Language/runtime | Strict TypeScript, Node.js 26 LTS; Lambda ARM64 / Amazon Linux 2023 |
 | Frontend | Next.js App Router, React, Tailwind CSS, shadcn/ui, TanStack Query, React Hook Form, Zod |
 | Auth frontend | `aws-amplify/auth` or Amplify Auth; Cognito managed login with authorization code + PKCE |
-| Audio processing | Pinned ARM64 / Amazon Linux 2023 FFmpeg or equivalent; native lossless WAV and validated 128 kbps CBR-target MP3; bounded local processing in Worker Lambda |
+| Audio processing | bounded native WAV handling in Worker Lambda and feasibility-gated browser MP3 |
 | Audio UI | HTML Audio; `wavesurfer.js` if useful; native downloads; Recharts optional |
 | Backend | Express 5, `@codegenie/serverless-express`, CORS, Helmet, Zod |
 | Contracts | OpenAPI 3.1, `@asteasolutions/zod-to-openapi`, `openapi-typescript`, `openapi-fetch`; Scalar optional |
@@ -236,7 +234,7 @@ film-assets-platform/
 │   │   ├── features/{auth,organizations,projects,tts,jobs,assets,storage,credits,admin}/
 │   │   ├── api/{client.ts,generated/}
 │   │   ├── hooks/
-│   │   ├── audio/             # WAV validation and bounded MP3 encoding
+│   │   ├── audio/             # WAV handling
 │   │   ├── providers/
 │   │   ├── config/
 │   │   └── lib/
@@ -264,7 +262,7 @@ film-assets-platform/
 │   │   │   ├── pricing/
 │   │   │   ├── assets/
 │   │   │   └── admin/
-│   │   ├── audio/             # WAV validation and bounded MP3 encoding
+│   │   ├── audio/             # WAV handling
 │   │   ├── providers/
 │   │   │   ├── provider.interface.ts
 │   │   │   ├── provider.registry.ts
@@ -307,8 +305,8 @@ This is the target layout, not a mandate to create empty placeholder files. Feat
 ## 6. Authentication, organizations and authorization
 
 1. Public signup via Cognito email/password or federated Google sign-in. Enable email verification, password reset and appropriate abuse controls. Register exact HTTPS redirect/logout URLs and localhost development URLs; public app client has no secret. Google client secret belongs in Cognito setup, never frontend.
-2. Use authorization-code flow with PKCE and access tokens. API Gateway JWT authorizer validates issuer, audience/client ID, expiration and configured scopes; enforce `token_use=access` and appropriate authorization in application code. For local Express use `aws-jwt-verify`; in Lambda use trusted event claims, not client-supplied headers. Verify adapter claim propagation in integration tests.
-3. On first authenticated API access, transactionally create the application user and exactly one personal organization, owner membership, zero-balance credit account and storage account (5,000,000,000 byte quota); no default project. Use unique `(issuer, sub)` identity and unique personal-org owner constraints to handle concurrent first login. Do not merge Google and password accounts by email alone; define secure linking later.
+2. Use authorization-code flow with PKCE and access tokens. API Gateway JWT authorizer validates issuer, audience/client ID, expiration and configured scopes. The application enforces `token_use=access` and authorization from trusted event claims. Phase 1B verifies signed access tokens with `jose` in the local gateway and passes claims through the same Lambda event shape. The standalone Express watch server serves the development health routes. Verify adapter claim propagation in integration tests.
+3. On first authenticated API access, transactionally create the application user and exactly one personal organization, owner membership, zero-balance credit account; no default project. Use unique `(issuer, sub)` identity and unique personal-org owner constraints to handle concurrent first login. Do not merge Google and password accounts by email alone; define secure linking later.
 4. Every organization-scoped API requires a membership check and appropriate role. Proposed roles: owner, member; platform administrator is separate from organization roles. MVP exposes only the personal organization; do not implement team creation, invitations or membership mutation endpoints. Preserve membership schema for future team support. Do not trust `org_id`, `user_id`, price or role from request body without authorization.
 5. Admin identity is established via controlled bootstrap and protected server-side role checks; no public admin signup or self-escalation. Keep admin grants, pricing changes, job resolutions and account suspension in an append-only audit trail. Require strong admin authentication/MFA before public launch.
 
@@ -327,14 +325,12 @@ Use UUIDs, UTC `timestamptz`, explicit units, migrations and constraints. Bytes 
 | `memberships` | org_id, user_id, role, status; unique pair; owner only initially |
 | `platform_admins` | user_id, status; controlled bootstrap |
 | `credit_accounts` | org_id PK, available BIGINT, reserved BIGINT, nonnegative |
-| `credit_reservations` | id, org_id, job_id unique, authorized_amount, settled_amount, RESERVED/SETTLED/RELEASED |
-| `credit_ledger` | id, org_id, reservation_id nullable, kind GRANT/RESERVE/SETTLE/RELEASE/ADJUST, available_delta, reserved_delta, unique operation_key, actor, reason, timestamp; append-only |
-| `projects` | id, org_id, name, status ACTIVE/DELETION_PENDING/DELETED, timestamps; tenant-scoped UUID, tombstone |
-| `storage_accounts` | org_id PK, quota_bytes BIGINT default 5000000000, used_bytes, reserved_bytes nonnegative; used + reserved <= quota |
-| `jobs` | id, org_id, project_id, requested_by, service, media_type, model, normalized_input (erasable), request_digest (HMAC), digest_key_version, idempotency_key, storage_reserved_bytes, storage_reservation_status RESERVED/COMMITTED/RELEASED, pricing_version/snapshot, estimate, max_authorized_credits, status, current_attempt_id, execution_token, lease_expires_at, last_dispatch_at, dispatch_deadline, resolution_deadline (nullable until reconciliation), safe_error_code, timestamps |
+| `credit_reservations` | job_id PK with same-org FK, org_id, authorized_amount, settled_amount, RESERVED/SETTLED/RELEASED |
+| `credit_ledger` | id, org_id, job_id nullable (shared reservation identity), kind GRANT/RESERVE/SETTLE/RELEASE/ADJUST, available_delta, reserved_delta, unique operation_key, actor, reason, timestamp; append-only |
+| `projects` | id, org_id, name, lifecycle state and lifecycle timestamps, timestamps; tenant-scoped UUID, tombstone |
+| `jobs` | id, org_id, project_id, requested_by, service, media_type, model, normalized_input (erasable), request_digest (HMAC), digest_key_version, idempotency_key, pricing_version/snapshot, estimate, max_authorized_credits, status, current_attempt_id, execution_token, lease_expires_at, last_dispatch_at, dispatch_deadline, resolution_deadline (nullable until reconciliation), safe_error_code, timestamps |
 | `job_attempts` | id, org_id, project_id, job_id, provider, model, phase, provider_request_id nullable, result/manifest key, usage JSON, estimated/actual micro-USD, cost status, exposure amount, budget period, failure reason, timestamps |
-| `assets` | id, org_id, project_id, job_id unique, attempt_id, media_type AUDIO, editable title, duration_ms, total_bytes, status ACTIVE/DELETION_PENDING/DELETED, timestamps; minimal tombstone |
-| `asset_files` | id, org_id, project_id, asset_id, variant ORIGINAL_WAV/PLAYBACK_MP3, s3_key unique, mime_type, bytes, checksum, format metadata, deletion confirmation; unique (asset_id, variant) |
+| `assets` | id, org_id, project_id, job_id unique, attempt_id, media_type AUDIO, editable title, duration_ms, s3_key, MIME type, bytes, checksum, format metadata, lifecycle state and lifecycle timestamps, timestamps; minimal tombstone |
 | `pricing_rules` | immutable version, service/model, meter/unit, unit_price_micro_usd, fees, credit conversion policy, effective date |
 | `platform_budgets` | UTC month PK, limit_micro_usd, committed_micro_usd, reserved_micro_usd; nonnegative |
 | `provider_controls` | provider PK, enabled, paused_reason, paused_at, updated_by; default disabled until approved, audited updates |
@@ -342,7 +338,7 @@ Use UUIDs, UTC `timestamptz`, explicit units, migrations and constraints. Bytes 
 
 Later: `voices` for verified Voice Design; invitation table, generalized outbox, dedicated usage accounting and rate-limit tables only when justified. Asset deletion state lives on asset row, not a separate task table. Provider expense evidence and adjustments belong on attempts plus append-only audit records; preserve original cost evidence. Add purpose-built expense ledger later if required.
 
-Unique `(org_id, requested_by, idempotency_key)` for jobs; changed canonical payload with same key conflicts. Keyed digest includes project identity; verify using recorded key version, including after input erasure. Matching replay cannot create a new job/artifact. See §3.1. Use composite foreign keys/equivalent checks for tenant consistency. Enforce one active job per org via partial unique index covering ACCEPTED and PROCESSING only. Serialize admission and transitions affecting these counts using the same org-row lock; reject new jobs if two RECONCILING jobs are already open (configurable). A reconciler never changes an ambiguous job back to ACCEPTED. Unknown expense on terminal jobs remains in the platform budget, not the active-job count. Enforce unique reservation and one terminal settlement via row lock/conditional state transition and operation keys. Restrict ledger updates/deletes with DB privileges. Use bigint/decimal strings for JSON financial integers. Index job status/dispatch/lease/deadline, project status, asset pending deletion and (org_id, project_id, created_at, id). Enforce composite tenant/project/job/attempt relationships; lock org first, then project, job, storage account, credit account and related rows in a documented stable order, with consistent provider/budget locking across paths. RLS is deferred for the controlled MVP; repository queries must enforce authorized org and cross-tenant tests. Public registration requires cross-tenant security tests before launch even with personal-only accounts; if centralized scoped repositories cannot consistently enforce isolation, implement RLS before public launch. Revisit RLS before broader business/team expansion. Pooled endpoint for runtime; direct for migrations. Never hold transaction locks across network calls.
+Unique `(org_id, requested_by, idempotency_key)` for jobs; changed canonical payload with same key conflicts. Keyed digest includes project identity; verify using recorded key version, including after input erasure. Matching replay cannot create a new job/artifact. See §3.1. Use composite foreign keys/equivalent checks for tenant consistency. Enforce one active job per org via partial unique index covering ACCEPTED and PROCESSING only. Serialize admission and transitions affecting these counts using the same org-row lock; reject new jobs if two RECONCILING jobs are already open (configurable). A reconciler never changes an ambiguous job back to ACCEPTED. Unknown expense on terminal jobs remains in the platform budget, not the active-job count. Enforce unique reservation and one terminal settlement via row lock/conditional state transition and operation keys. Restrict ledger updates/deletes with DB privileges. Use bigint/decimal strings for JSON financial integers. Index job status/dispatch/lease/deadline, project status, asset pending deletion and (org_id, project_id, created_at, id). Enforce composite tenant/project/job/attempt relationships; lock org first, then project, job, credit account and related rows in a documented stable order, with consistent provider/budget locking across paths. RLS is deferred for the controlled MVP; repository queries must enforce authorized org and cross-tenant tests. Public registration requires cross-tenant security tests before launch even with personal-only accounts; if centralized scoped repositories cannot consistently enforce isolation, implement RLS before public launch. Revisit RLS before broader business/team expansion. Pooled endpoint for runtime; direct for migrations. Never hold transaction locks across network calls.
 
 ## 8. Credit accounting and pricing
 
@@ -360,7 +356,7 @@ reservation = policy_defined_upper_estimate
 
 Estimate endpoint returns expected and maximum credits. No stored/signed quote subsystem. Client submits `max_authorized_credits`; backend recalculates from active pricing, rejects with fresh estimate if required reservation exceeds authorization, and snapshots pricing/inputs on accepted job. No provider inference in estimates. Reject missing pricing or caps.
 
-In one transaction, serialize duplicate idempotency requests and org active-job admission, verify project ACTIVE, reserve storage upper bound and credits, create job and reservations, update balances, and append ledger. Example balance operation:
+In one transaction, serialize duplicate idempotency requests and org active-job admission, verify optional project ACTIVE, reserve credits, create job and reservations, update balances, and append ledger. Example balance operation:
 
 ```sql
 UPDATE credit_accounts
@@ -373,7 +369,7 @@ Validate positive amount, consistent lock order, same transaction handle across 
 
 ### Settlement and failure
 
-100 available -> reserve 10 -> 90 available / 10 reserved -> actual successful charge 8 -> 92 available / 0 reserved / 8 spent. Successful charge cannot exceed authorization/reservation; platform absorbs overage. Eligible terminal failure (including DLQ) -> 100 available / 0 reserved. Release credit and storage reservations exactly once in same transaction as FAILED status, failure audit and ledger entry. Use conditional reservation transition and unique operation keys. No duplicate charge/refund, no reopening terminal job. Regeneration requires a new request and reservation. Existing output with unknown actual cost: reconcile until deadline; if still unresolved close FAILED and release credits rather than charge unverified cost; quarantine/delete orphan output after safe grace period. Unknown costs are not zero.
+100 available -> reserve 10 -> 90 available / 10 reserved -> actual successful charge 8 -> 92 available / 0 reserved / 8 spent. Successful charge cannot exceed authorization/reservation; platform absorbs overage. Eligible terminal failure (including DLQ) -> 100 available / 0 reserved. Release credit reservations exactly once in same transaction as FAILED status, failure audit and ledger entry. Use conditional reservation transition and unique operation keys. No duplicate charge/refund, no reopening terminal job. Regeneration requires a new request and reservation. Existing output with unknown actual cost: reconcile until deadline; if still unresolved close FAILED and release credits rather than charge unverified cost; quarantine/delete orphan output after safe grace period. Unknown costs are not zero.
 
 ### Simple platform budget
 
@@ -390,20 +386,21 @@ Maintain `docs/openapi.yaml` as the versioned interface. All routes below are pr
 | GET `/v1/orgs` | List own personal organization |
 | GET `/v1/catalog` | Enabled services/models, voices and constraints |
 | GET/POST `/v1/orgs/:orgId/projects` | Paginated project list / create explicitly |
-| GET/PATCH/DELETE `/v1/orgs/:orgId/projects/:projectId` | Project details / name edit / durable delete |
-| POST `/v1/orgs/:orgId/projects/:projectId/estimates` | Credits and advisory storage upper bound; no quote ID |
-| POST `/v1/orgs/:orgId/projects/:projectId/jobs` | Idempotent submission; 202 with durable job ID |
-| GET `/v1/orgs/:orgId/projects/:projectId/jobs` | Paginated project job history |
-| GET `/v1/orgs/:orgId/projects/:projectId/jobs/:jobId` | Job status and settlement; proposed polling route |
-| GET `/v1/orgs/:orgId/jobs` | Org-wide read-only paginated history |
-| GET `/v1/orgs/:orgId/projects/:projectId/assets` | Cursor-paginated artifact library; media type filter |
-| GET/PATCH/DELETE `/v1/orgs/:orgId/projects/:projectId/assets/:assetId` | Authorized artifact details / title edit / durable deletion |
-| GET `/v1/orgs/:orgId/projects/:projectId/assets/:assetId/url?variant=ORIGINAL_WAV` | Sign WAV or PLAYBACK_MP3 only after project and asset authorization |
-| GET `/v1/orgs/:orgId/storage` | Quota, used and reserved bytes as decimal strings |
-| PATCH `/v1/admin/orgs/:orgId/storage/quota` | Proposed audited quota-update route; reject below used + reserved |
+| GET/PATCH/DELETE `/v1/orgs/:orgId/projects/:projectId` | Project details / name edit / trash |
+| POST `/v1/orgs/:orgId/projects/:projectId/{archive,unarchive}` | Archive or reactivate a project |
+| GET `/v1/orgs/:orgId/recycle-bin/{projects,assets}` | Cursor-paginated recycle bin |
+| POST `/v1/orgs/:orgId/{projects,assets}/:id/restore` | Restore recoverable trash |
+| POST `/v1/orgs/:orgId/{projects,assets}/:id/purge` | Durable irreversible purge request |
+| POST `/v1/orgs/:orgId/estimates` | Credit estimate with optional project; no quote ID |
+| POST `/v1/orgs/:orgId/jobs` | Idempotent submission; 202 with durable job ID |
+| GET `/v1/orgs/:orgId/jobs/:jobId` | Job status and settlement; proposed polling route |
+| GET `/v1/orgs/:orgId/jobs` | Org-wide paginated history with optional project filter |
+| GET `/v1/orgs/:orgId/assets` | Org-wide cursor-paginated WAV library with optional project or unfiled filter |
+| GET/PATCH/DELETE `/v1/orgs/:orgId/assets/:assetId` | Authorized artifact details / title edit / trash |
+| GET `/v1/orgs/:orgId/assets/:assetId/url` | Authorize and sign the original WAV |
 | GET `/v1/orgs/:orgId/credits/balance` | Available and reserved credits |
 | GET `/v1/orgs/:orgId/credits/ledger` | Financial history |
-| GET `/v1/orgs/:orgId/voices` | List org-owned voice identities (feature-gated); creation via project-scoped jobs |
+| GET `/v1/orgs/:orgId/voices` | List org-owned voice identities (feature-gated); creation via organization-scoped jobs with optional projects |
 | DELETE `/v1/orgs/:orgId/voices/:voiceId` | Revoke custom voice; reconcile provider deletion |
 | GET `/v1/admin/{users,orgs,jobs,usage,pricing,failures}` | Paginated admin views, separately authorized |
 | POST `/v1/admin/orgs/:orgId/credits/grants` | Audited idempotent grant |
@@ -433,7 +430,7 @@ Example TTS submission (model and numbers are examples, not live config):
 }
 ```
 
-No signed/stored quote. Return `estimated_credits` and `maximum_credits` as decimal strings; recalculation at submission uses `max_authorized_credits`. Canonical keyed request digest excludes transport-only metadata but covers org, project, service, model, normalized input and authorization terms. Store HMAC key version; see §3.1 for replay after erasure. Return 409 STORAGE_QUOTA_EXCEEDED or PROJECT_HAS_ACTIVE_JOBS as applicable. All byte quantities are decimal strings. New generation requires ACTIVE project; matching authorized replay may return minimal tombstone without work. Enforce request size limits and model constraints; don't treat an input TTS duration hint as a provider guarantee. Team/invite/cancellation endpoints deferred. Frontend displays FAILED and confirms released credits only after durable settlement; never infer a refund from HTTP/queue errors. Frontend polls every 2–3 seconds while visible/active, backs off on errors/long-running jobs, stops at terminal status, and resumes safely after navigation. No WebSocket needed initially.
+Return decimal-string estimates and authorization. Canonical versioned HMAC covers organization, optional project, service, model, normalized input and authorization terms. Matching authorized replay after erasure returns the tombstone. Keep request-size and output bounds.
 
 ## 10. Durable generation pipeline
 
@@ -447,7 +444,7 @@ sequenceDiagram
   participant AI as Gemini
   participant S as S3
   U->>A: POST project job + token + idempotency key + max credits
-  A->>DB: Transaction: check project; reserve credits + storage, create job, ledger
+  A->>DB: Transaction: check project, commit job, credit reservation and ledger
   DB-->>A: Commit
   A->>Q: Best-effort bounded send job ID
   A-->>U: 202 Accepted even if send fails after commit
@@ -456,8 +453,8 @@ sequenceDiagram
   W->>DB: Reserve spend and record SUBMITTING
   W->>AI: Submit once
   AI-->>W: Output / usage
-  W->>S: Persist WAV + checkpoint; encode MP3; persist MP3 + final manifest
-  W->>DB: Transaction: asset + both files, quota, expense, credits, COMPLETED
+  W->>S: Persist original WAV and verified manifest
+  W->>DB: Transaction: asset, expense, credits, COMPLETED
   W-->>Q: Success; AWS removes message
   U->>A: Poll and request asset URL
   A-->>U: Authorized presigned URL
@@ -466,7 +463,7 @@ sequenceDiagram
 
 ### 10.1 Durable acceptance and direct dispatch
 
-Validate membership, org/project association, model, input, max authorized credits, active/reconciling job limits and account status. Require ACTIVE project for new jobs; reserve conservative storage upper bound in admission under org lock; return 409 STORAGE_QUOTA_EXCEEDED if unavailable. Check existing idempotency record first (after authorization); return the original committed job on a matching replay even during provider pause. For a new request, check persistent provider control before reserving credits; disabled provider returns 503 without a new job or reservation. Set dispatch_deadline at acceptance (30 minutes initially). Commit job + credit/storage reservations + ledger first; job itself is durable dispatch intent. API awaits a bounded SQS send after commit; if fails or times out return 202 for committed job and let maintenance recover. Never return an error solely because send failed after known commit; client retry uses same idempotency key if DB commit/response uncertain. Message `{ "schema_version": 1, "job_id": "uuid" }`; no audio, prompts or secrets. Record last dispatch attempt timestamp with conditional update/cooldown (timestamp is not proof of delivery). Maintenance can resend old ACCEPTED jobs even if previous send succeeded. Duplicates expected. A job is claimable immediately after DB commit; do not require a QUEUED flag. No dedicated outbox, publish leases or publisher Lambda. No dispatch versions because a terminal job is never reopened, and MVP has no automatic new paid generation after submission.
+Validate membership, account status, model, bounded input and credit authorization. Validate the project when supplied. Under the organization lock commit the durable job and credit reservation before SQS dispatch. Enforce active/reconciling limits and repair missed dispatch.
 
 ### 10.2 Atomic claim and minimal fencing
 
@@ -483,9 +480,9 @@ Insert attempt and current_attempt_id in same transaction. Terminal and actively
 
 ### 10.3 Provider execution and output
 
-In one short transaction check current ownership, deadline, project ACTIVE, storage reservation, provider enabled and budget; reserve spend and commit SUBMITTING before calling provider. Disable SDK auto-retry/fallback for paid requests where possible; verify SDK behavior. Record provider identifiers/usage immediately when available. A crash after SUBMITTING but before call is conservatively ambiguous. Never repeat paid call automatically in MVP. A confirmed provider rejection fails the job and releases customer credits; a timeout/ambiguous response records UNKNOWN and RECONCILING with resolution_deadline = transition time + configurable 15 minutes for TTS. If no recoverable result is conclusively established and ownership safely resolved, fail/refund immediately instead of waiting. On expired SUBMITTING use the lease expiry as the ambiguity start time, not a fresh rolling deadline. Repeated scans never extend this deadline. Retry only infrastructure operations that cannot duplicate a paid request; a new customer submission is a new job.
+In one short transaction check current ownership, deadline, optional project ACTIVE, provider enabled and budget; reserve spend and commit SUBMITTING before calling provider. Disable SDK auto-retry/fallback for paid requests where possible; verify SDK behavior. Record provider identifiers/usage immediately when available. A crash after SUBMITTING but before call is conservatively ambiguous. Never repeat paid call automatically in MVP. A confirmed provider rejection fails the job and releases customer credits; a timeout/ambiguous response records UNKNOWN and RECONCILING with resolution_deadline = transition time + configurable 15 minutes for TTS. If no recoverable result is conclusively established and ownership safely resolved, fail/refund immediately instead of waiting. On expired SUBMITTING use the lease expiry as the ambiguity start time, not a fresh rolling deadline. Repeated scans never extend this deadline. Retry only infrastructure operations that cannot duplicate a paid request; a new customer submission is a new job.
 
-Follow §3.1 for the canonical output pipeline. Validate PCM and WAV bounds; persist `original.wav` and an immutable WAV checkpoint containing verified identity, format, checksum and cost evidence before MP3 encoding. Encode local `playback.mp3` at 128 kbps target CBR, validate both files and their combined bounds, then persist the MP3 and final `manifest.json` under the same attempt prefix. Conditional immutable writes; no extra copy. Persist known provider expense even if local encoding fails. Use a new recovery token for bounded local encoding retries without inference; retain the original fixed reconciliation deadline. If files or settlement evidence cannot be verified by deadline, fail and release both reservations. Terminal DLQ policy takes precedence for eligible jobs. Finalize under org serialization with current ownership and ACTIVE project checks, unique logical asset and exactly two file rows, actual storage accounting, provider expense, credit settlement and COMPLETED in one transaction. No partial publication. A stale worker cannot publish or alter customer settlement; controlled reconciliation records late expense. Acknowledge queue only after durable disposition; throw on infrastructure failure before durable disposition.
+Validate and persist the original WAV and immutable manifest before finalization. Recover verified WAV under a fresh fence within the original deadline. Finalize one asset and its credit settlement atomically. Preserve known provider cost on persistence failure.
 
 ## 11. State machine, DLQ and minimal maintenance
 
@@ -504,7 +501,7 @@ stateDiagram-v2
   COMPLETED --> [*]
 ```
 
-Job states: ACCEPTED, PROCESSING, RECONCILING, COMPLETED, FAILED. Attempt phases: PREPARED, SUBMITTING, SUCCEEDED, REJECTED, UNKNOWN; add async provider states only when a future adapter requires them. Credit settlement: RESERVED -> SETTLED or RELEASED once. Storage reservation: RESERVED -> COMMITTED or RELEASED once; used bytes released only after confirmed deletion. Expense accounting independent. No automatic provider retries, cancellation, RETRY_WAIT/RETRY_READY or dispatch versions in MVP. Queue redelivery is transport retry, not authorization to repeat inference.
+Job states: ACCEPTED, PROCESSING, RECONCILING, COMPLETED, FAILED. Attempt phases: PREPARED, SUBMITTING, SUCCEEDED, REJECTED, UNKNOWN; add async provider states only when a future adapter requires them. Credit settlement: RESERVED -> SETTLED or RELEASED once.
 
 ### DLQ: fail, release, acknowledge
 
@@ -513,7 +510,7 @@ Main queue redrive policy moves exhausted messages to DLQ. Attach a second SQS e
 1. Validate envelope, lock referenced job. Missing/malformed message: log sanitized correlation and alert; persist failure diagnostic where possible, then acknowledge only after documented disposition; no credit action without a valid job.
 2. COMPLETED or FAILED: stale/duplicate; acknowledge without changing settlement.
 3. Active unexpired PROCESSING or RECONCILING recovery lease: do not fail a live execution because a duplicate message reached DLQ. Acknowledge after durable audit/diagnostic; active worker or scheduled sweep owns eventual resolution. Never revoke an active worker merely due to duplicate delivery.
-4. Otherwise (ACCEPTED, expired PROCESSING, RECONCILING with no active owner): atomically fence execution, mark FAILED, release credit and storage reservations exactly once, record safe error `GENERATION_FAILED` / internal reason `DLQ_EXHAUSTED`, preserve attempt expense (UNKNOWN if potentially submitted), and commit. Even if output exists, MVP terminal DLQ policy closes the eligible job without reopening; orphan cleanup later. This is an explicit customer-protective choice that may sacrifice recoverable output.
+4. Otherwise (ACCEPTED, expired PROCESSING, RECONCILING with no active owner): atomically fence execution, mark FAILED, release credit reservations exactly once, record safe error `GENERATION_FAILED` / internal reason `DLQ_EXHAUSTED`, preserve attempt expense (UNKNOWN if potentially submitted), and commit. Even if output exists, MVP terminal DLQ policy closes the eligible job without reopening; orphan cleanup later. This is an explicit customer-protective choice that may sacrifice recoverable output.
 5. Return successful Lambda result only after durable commit/no-op disposition. AWS event source mapping removes message; do not manually purge/delete before refund commit. DB failure -> throw, so message is retried. Alert on the first DLQ visible message and emit low-cardinality JobDeadLettered metric for every observed DLQ delivery (duplicates acceptable for alerting), including stale messages; persist failure disposition. Alarm on JobDeadLettered >= 1 and DLQ handler errors because promptly drained DLQ may stay at zero visible messages. Do not attach DLQ back to main queue.
 
 User sees FAILED and e.g. "Generation failed. Your reserved credits have been returned. Try again." Only show refund amount after DB confirms RELEASED. Keep job/ledger/attempt history; remove SQS message, not database record. If original paid provider call later reports cost, record platform loss without recharging user.
@@ -525,9 +522,9 @@ EventBridge every 15 minutes invokes `runMaintenance` (bounded indexed scan, no 
 - Old ACCEPTED jobs: resend job ID with dispatch cooldown until dispatch_deadline, only when provider enabled and generation consumption not operationally paused. Paused provider jobs that have not submitted a paid call may be failed/refunded immediately; if operator deliberately pauses consumption for deployment recovery, do not redispatch, and close expired accepted jobs. No resend terminal jobs. Conditional update of last_dispatch_at; if send/recording fails, next scan retries. No general-purpose outbox.
 - Expired PROCESSING: fence old owner; PREPARED -> ACCEPTED if safe, SUBMITTING/UNKNOWN -> RECONCILING; recover existing verified S3 result where possible without inference. Record expense exposure. Reconciliation claims have their own token/lease.
 - RECONCILING: use durable output/usage or documented non-generating provider lookup if available; do not resubmit. At resolution_deadline (15 minutes initially for ambiguous TTS), close FAILED/release if unresolved, retain uncertain spend. With 15-minute scans, healthy-system resolution can take approximately 15–30 minutes after ambiguity starts; not an SLA. Close overdue ACCEPTED jobs at dispatch_deadline; expired PREPARED jobs past dispatch_deadline fail/refund, while expired submitted attempts use ambiguity policy. Never silently release a still-live lease. Provider deadlines and leases must be bounded; alert if deadline missed. Late result cannot reopen/refund/charge twice.
-- RECONCILING with verified WAV checkpoint: bounded local MP3 re-encoding/upload under fresh token before original deadline; no inference. Finalize only with both variants and sufficient settlement evidence.
-- Project/asset DELETION_PENDING: bounded child and object cleanup per §3.1 and §13, retry idempotently; release used bytes only after confirmed removals; erase creative inputs and retain financial tombstones. Clean unreferenced terminal attempt objects after fencing/grace; never delete retained finalized assets.
-- Basic financial invariant check (e.g. daily inside scheduled branch): compare balances, ledger, credit/storage reservations and actual retained file totals, flag unknown expenses and deletion/orphan backlog. Alert mismatches; no silent repairs. Emit successful maintenance heartbeat, detect missing runs and failed schedule/invocations. Scheduler delivery success is not proof handler succeeded.
+- Reconcile verified WAV and manifest under a fresh recovery token before the original deadline. Finalize only with sufficient settlement evidence.
+- Project/asset PURGE_PENDING: bounded child and object cleanup per §3.1 and §13. Retry idempotently, confirm physical removals, then erase creative inputs and retain financial tombstones. Clean unreferenced terminal attempt objects after fencing/grace; never delete retained finalized assets.
+- Basic financial invariant check (e.g. daily inside scheduled branch): compare balances, ledger, credit reservations and operational S3 usage, flag unknown expenses and deletion/orphan backlog. Alert mismatches; no silent repairs. Emit successful maintenance heartbeat, detect missing runs and failed schedule/invocations. Scheduler delivery success is not proof handler succeeded.
 
 Known provider rejection, invalid input or credential failure should be closed/refunded directly if DB is available; don't force such jobs through five queue retries. Invalid credentials pause provider persistently and alert (see operational policy below). Ambiguous failures not reaching DLQ wait only until resolution deadline. Scheduled sweep is a backstop, not normal dispatch latency. If same-function capacity/IAM/failure isolation becomes a problem, split maintenance into another Lambda later; not part of MVP.
 
@@ -559,7 +556,7 @@ Use discriminated result types for immediate audio, accepted provider job, voice
 
 ### Gemini TTS (mandatory first)
 
-Use Google Gen AI SDK (`@google/genai`) or documented REST API when SDK lacks functionality. Current official documentation describes Gemini 3.8 Flash TTS and Flash-Lite TTS, single/multi-speaker speech, and versioned endpoints; verify account availability, supported SDK version and current model IDs before enabling. Model selection and prices must be config-driven, not hardcoded from this document. Implement single-speaker speech first with prebuilt voice selection, optional style, language/model constraints, preview and download. Multi-speaker can follow if needed. Validate actual output MIME and PCM parameters; preserve native lossless WAV and generate mandatory MP3 variant as specified in §3.1. Validate output hard bounds and encoder runtime before enabling live models. Do not assume sample rate or output duration. Track input/output usage and actual cost source; if usage missing, mark estimated/unknown. Limit output bytes, text length and latency. Measure real p50/p95 and provider quotas in authorized spike.
+Use Google Gen AI SDK (`@google/genai`) or documented REST API when SDK lacks functionality. Current official documentation describes Gemini 3.8 Flash TTS and Flash-Lite TTS, single/multi-speaker speech, and versioned endpoints; verify account availability, supported SDK version and current model IDs before enabling. Model selection and prices must be config-driven, not hardcoded from this document. Implement single-speaker speech first with prebuilt voice selection, optional style, language/model constraints, preview and download. Multi-speaker can follow if needed. Validate actual output MIME and PCM parameters; preserve the original lossless WAV as specified in §3.1. Browser MP3 conversion remains a Phase 5 evaluation. Validate output hard bounds and encoder runtime before enabling live models. Do not assume sample rate or output duration. Track input/output usage and actual cost source; if usage missing, mark estimated/unknown. Limit output bytes, text length and latency. Measure real p50/p95 and provider quotas in authorized spike.
 
 ### Gemini Voice Design (tentative)
 
@@ -573,7 +570,7 @@ Prior research considered Lyria music and Seed Audio SFX candidates. These are n
 
 Use private S3 Standard bucket, block public access, encryption at rest (SSE-S3 initially), TLS-only bucket policy, least-privilege IAM, environment-specific bucket. Do not set expiry on retained successful assets. Temporary/uncommitted objects and incomplete multipart uploads may be cleaned with carefully scoped lifecycle rules; never apply lifecycle indiscriminately to successful attempt paths. Use tags/prefixes or database-driven cleanup, allow grace period longer than reconciliation window. Avoid orphan cleanup deleting a recoverable result. Consider versioning/backups based on retention policy; versioned deletion must also address old versions and delete markers if physical deletion is promised.
 
-Apply the approved §3.1 contract. The API authorizes membership, org/project association, ACTIVE project and ACTIVE asset, retrieves the selected `asset_files` row and signs a short-lived GET locally with IAM credentials (5–15 minutes proposed). Browser streams MP3 or downloads WAV/MP3 directly from S3 with appropriate CORS and content headers; no DB access from browser or audio proxy. Treat signed URL as bearer credential and never log it. No new URL after deletion pending; old URLs may work until expiry or deletion.
+Apply §3.1. After authorization sign a short-lived GET for the original WAV. The browser fetches it directly, supports range requests and can offer feasibility-gated local MP3 conversion.
 
 ```mermaid
 sequenceDiagram
@@ -581,16 +578,16 @@ sequenceDiagram
   participant A as API Lambda via Gateway
   participant D as PostgreSQL
   participant S as Private S3
-  B->>A: GET project asset URL + variant + JWT
-  A->>D: Authorize membership + ACTIVE project/asset; read selected file key
+  B->>A: GET asset WAV URL + JWT
+  A->>D: Authorize membership + available project and active asset; read WAV key
   D-->>A: Key and verified metadata
   A->>A: Sign GET locally
   A-->>B: Short-lived URL + expiry
   B->>S: GET / Range using signed URL
-  S-->>B: WAV download or MP3 bytes
+  S-->>B: Original WAV bytes
 ```
 
-Deletion is durable and serialized on the org. Project delete rejects active ACCEPTED/PROCESSING/RECONCILING jobs with 409 PROJECT_HAS_ACTIVE_JOBS; otherwise mark pending and block all new work/URLs. Asset deletion marks pending likewise. Worker cleans children, both variants and all required attempt objects/checkpoints/manifests in bounded batches, verifies removal (including versions if enabled), then releases used bytes once and erases creative data while preserving minimal financial/idempotency tombstones. Project completion requires all children/objects resolved, including erasure of failed-job inputs. Repeated deletes are safe, no restore/trash UI. Never release quota early; alert on backlog and reconcile late orphan uploads. Backup/provider retention is separately documented. See §3.1 for exact requirements.
+Trash and purge follow §3.1. The Worker handles verified physical cleanup and erasure. Automatic purge is due after 15 days in the Worker milestone.
 
 ## 14. Security and operational controls
 
@@ -608,7 +605,7 @@ Initial values are proposals to validate against actual provider durations/quota
 | Resource | Starting configuration |
 |---|---|
 | Lambda API | Node.js 26 ARM64 (`nodejs26.x`), 256–512 MB, timeout below HTTP integration limit (e.g. 20 sec); no AI generation inline |
-| Generation worker | Node.js 26 ARM64 (`nodejs26.x`), 1 GB, 150 sec timeout, 180 sec lease; pinned local encoder, bounded /tmp, provider timeout leaves WAV/MP3/upload/settlement margin; benchmark before live enablement |
+| Generation worker | Node.js 26 ARM64 (`nodejs26.x`), 1 GB, 150 sec timeout, 180 sec lease; bounded /tmp, provider timeout leaves WAV verification, upload and settlement margin; benchmark before live enablement |
 | Worker event routing | Same 1 GB worker for main queue, DLQ and schedule; bounded maintenance batches; no other Lambda |
 | SQS Standard | batch size 1, window 0, visibility 900 sec, retention 4 days, maxReceiveCount 5 |
 | DLQ | retention 14 days, visibility 900 sec (same worker timeout), batch size 1/window 0; same worker consumes; no redrive |
@@ -632,7 +629,7 @@ Minimum: alarm on first unexpected worker error, provider authentication error, 
 
 Earlier uploaded reports were priced for US East, then Mumbai, and later Cloudflare hosting. Those totals are superseded. **Do not reuse Mumbai rates as Sydney rates or assume Cloudflare Free.** Obtain a Sydney AWS Pricing Calculator estimate before deployment; document current regional SKUs, currency, account allowances and taxes. No fresh complete Sydney SKU quote was requested or completed for this handoff.
 
-Baseline inherited for modelling only: 1–2 users, 500 jobs/month, 10k HTTP calls, 5 GB stored/downloaded, ~15 seconds worker duration; actual durations/storage accumulate and must be measured. At 1 GB worker and 256 MB API/200 ms, base generation/API compute is ~8,000 GB-s monthly before recovery/retries. Typically within recurring Lambda free usage if available. Other small service consumption may also be near zero; verify account-wide free allowance and paid overages. Vercel Pro previously budgeted ~$20 per paid deploying seat per month; recheck current seats, usage credits and commercial terms (end users are not seats). Neon Free previously 100 CU-hours/project and 1 GB storage; paid Launch previous reference $0.106/CU-hour + $0.35/GB-month, verify current plan. Polling every minute may keep DB awake (0.25 CU × 730h = 182.5 CU-h); 15-minute scans with 5-minute suspension consume ~60.8 CU-h even without user activity. Do not sacrifice recovery for a free tier; use paid compute if needed. S3 retains assets until deletion; default 5 GB decimal logical quota per org counts both variants. Measure transient/manifests/orphans/versioning separately; track actual storage, encoder runtime and egress. Log/metrics/alarms, SMTP/SMS if used, domains, taxes, paid CI, data transfer and provider fees separately.
+Baseline inherited for modelling only: 1–2 users, 500 jobs/month, 10k HTTP calls, 5 GB stored/downloaded, ~15 seconds worker duration; actual durations/storage accumulate and must be measured. At 1 GB worker and 256 MB API/200 ms, base generation/API compute is ~8,000 GB-s monthly before recovery/retries. Typically within recurring Lambda free usage if available. Other small service consumption may also be near zero; verify account-wide free allowance and paid overages. Vercel Pro previously budgeted ~$20 per paid deploying seat per month; recheck current seats, usage credits and commercial terms (end users are not seats). Neon Free previously 100 CU-hours/project and 1 GB storage; paid Launch previous reference $0.106/CU-hour + $0.35/GB-month, verify current plan. Polling every minute may keep DB awake (0.25 CU × 730h = 182.5 CU-h); 15-minute scans with 5-minute suspension consume ~60.8 CU-h even without user activity. Do not sacrifice recovery for a free tier; use paid compute if needed. S3 retains assets until deletion; default sample 5 GB usage assumption is for cost modelling. Measure transient/manifests/orphans/versioning separately; track actual storage, encoder runtime and egress. Log/metrics/alarms, SMTP/SMS if used, domains, taxes, paid CI, data transfer and provider fees separately.
 
 | Cost category | Estimate formula / action |
 |---|---|
@@ -698,7 +695,6 @@ MAINTENANCE_INTERVAL_MINUTES=15
 JOB_DISPATCH_DEADLINE_MINUTES=30
 TTS_RECONCILIATION_MINUTES=15
 MAX_RECONCILING_JOBS_PER_ORG=2
-DEFAULT_STORAGE_QUOTA_BYTES=5000000000
 # HMAC digest key versions and encoder settings supplied securely/configured per environment
 SSM_PARAMETER_PREFIX=/film-assets/dev
 GEMINI_API_KEY=
@@ -764,27 +760,29 @@ Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. 
 
 ### Phase 2 — Database schema and migrations, identity and API
 
-- [ ] Create initial Drizzle schemas, constraints, indexes and migrations; migration rollback/forward strategy documented.
-- [ ] Implement DB transaction abstraction and pooled connection setup; migration role separation.
-- [ ] Implement local/deployed token verification, authorization and request ID middleware.
-- [ ] First-login transactional profile + personal org + membership + zero credit account + default storage account; no default project.
-- [ ] Personal organization only, team-ready membership schema and tenant isolation tests; team endpoints/UI absent.
-- [ ] Admin bootstrap/RBAC/audit and account controls; no self-escalation.
-- [ ] Implement paginated profile/org/project/job/artifact/balance/storage contracts and consistent errors; explicit project CRUD, tenant constraints and lifecycle.
-- [ ] Add OpenAPI schemas and generated contract verification.
+- [x] Create initial Drizzle schemas, constraints, indexes and migrations; migration rollback/forward strategy documented.
+- [x] Implement DB transaction abstraction and pooled connection setup; migration role separation.
+- [x] Implement signed local JWT verification, trusted API Gateway claims handling, tenant authorization and request ID middleware. Local gateway and Lambda adapter tests passed. CDK assertions cover the deployed JWT authorizer configuration.
+- [x] First-login transactional profile + personal org + membership + zero credit account; no default project.
+- [x] Personal organization only, team-ready membership schema and tenant isolation tests; team endpoints/UI absent.
+- [x] Admin bootstrap/RBAC/audit and account controls; no self-escalation.
+- [x] Implement paginated profile/org/project/job/artifact/balance contracts and consistent errors; optional projects, project CRUD, tenant constraints and lifecycle.
+- [x] Add OpenAPI schemas and generated contract verification.
 
-**Gate:** real database integration tests, auth and cross-tenant tests pass.
+**Gate:** local real PostgreSQL, signed authorization and cross-tenant checks passed. The deployed Cognito authorizer and Neon roles keep their separate live acceptance gate. The verified event path uses trusted API Gateway claims in AWS. See the session evidence.
 
 ### Phase 3 — Financial foundation and durable job engine
 
-- [ ] Implement versioned pricing, deterministic integer estimator and max-authorized-credit checks (no stored quote).
-- [ ] Implement manual admin grants, immutable ledger, credit accounts/reservations/settlement/release.
-- [ ] Add atomic credit and storage reservation, ACTIVE project check, one-active-job check, ledger and idempotent durable job creation; budget exposure reserved at provider submission.
+- [x] Implement versioned pricing, deterministic integer estimator and max-authorized-credit checks (no stored quote).
+- [x] Implement idempotent audited manual grants, immutable ledger, credit accounts and reservations.
+- [ ] Implement credit settlement and release.
+- [x] Add atomic credit reservation, ACTIVE check for supplied projects, one active job and separate reconciliation limit, ledger and idempotent durable job creation.
+- [ ] Reserve budget exposure at provider submission.
 - [ ] Implement direct bounded SQS dispatch after commit, accepted-job redispatch cooldown and recovery.
 - [ ] Implement five-state lifecycle, atomic claims, attempt records, execution token, leases and terminal-state protection.
 - [ ] Implement one global monthly budget, attempt cost exposure, per-org active-job limit, input limits, provider kill switch and quota validation.
-- [ ] Implement mock provider through SQS worker; persist test WAV, checkpoint, MP3 and final manifest; publish both variants and settle credits/storage atomically.
-- [ ] Implement variant-specific S3 URL authorization and durable project/asset deletion, physical removal verification, quota release and creative-data erasure.
+- [ ] Mock the worker, persist WAV and verified manifest, publish one asset and settle credits atomically.
+- [ ] Implement 15-day automatic purge, physical removal verification and creative-data erasure.
 - [ ] Implement same-worker DLQ terminal refund and scheduled sweep, including lost dispatch, expired leases and lightweight financial check; no separate recovery Lambda.
 - [ ] Add short capability-dependent deadline policy, exclude RECONCILING from active limit, bound unresolved jobs and implement unknown outcome handling, no automatic paid-call retry, no DLQ redrive, no late recharge.
 - [ ] Run concurrency, fault injection and financial invariant tests in §19.
@@ -795,7 +793,7 @@ Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. 
 
 - [ ] Authorized provider spike: exact model/endpoint, SDK, paid pricing, rate quotas, output format, usage, timeout, idempotency and recovery; record in `docs/provider-spikes.md`.
 - [ ] Approve credit denomination, multiplier, estimate buffer, refund/unknown cost policy, provider spending cap.
-- [ ] Implement Gemini TTS adapter and configurable prebuilt voice catalog; validate payload/output, native WAV handling and bounded MP3 encoder.
+- [ ] Implement Gemini TTS adapter and configurable prebuilt voice catalog; validate payload/output, native WAV handling and bounded output.
 - [ ] Enable only explicitly validated models; test adapter failure/unknown behavior with mocks.
 - [ ] Persist real usage and cost reconciliation; verify provider costs with authorized controlled calls.
 - [ ] Verify end-to-end API, queue, S3, playback URL and settlement in approved dev environment.
@@ -807,7 +805,7 @@ Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. 
 - [ ] Implement Next.js shell, Cognito Google/email signup/login/logout, password reset and verified sessions.
 - [ ] Integrate typed API client, TanStack Query, personal organization context (no switching/invitations UI).
 - [ ] Build TTS form, live estimate, authorization confirmation, generation status polling/history.
-- [ ] Build project creation/selection, flat artifact library, title edits, MP3 player, WAV/MP3 downloads, project/asset deletion and quota/credit views.
+- [ ] Build project creation/selection, flat artifact library, title edits, WAV playback/download, browser MP3 feasibility, recycle bin and credit views.
 - [ ] Build admin user/org management, manual grants, audit, pricing/model controls, jobs/failures and provider cost dashboards.
 - [ ] Deploy Vercel commercial plan with root `frontend/`, correct environment/CORS/callbacks.
 - [ ] Minimal Playwright smoke tests, accessibility basics, error/empty/loading states, mobile/desktop layout.
@@ -856,14 +854,14 @@ Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. 
 
 ### Approved project/artifact implementation tasks (execute in existing phases, not a new deployment)
 
-- [ ] Phase 2: Implement project, storage account and asset file schemas; composite foreign keys, lifecycle indexes, UUIDs and tombstones.
-- [ ] Phase 2: Implement project CRUD, cursor pagination, title/name-only PATCH, storage read/admin quota edit and project-aware authorization; no default project.
-- [ ] Phase 3: Implement versioned keyed request digests and retention/rotation policy; replay after erasure never generates again.
-- [ ] Phase 3: Implement byte-bound estimation, atomic storage reservations, exact commit/release and consistent org-first lock order alongside credits.
-- [ ] Phase 3/4: Implement pinned encoder packaging and licensing/security review, native WAV validation, MP3 validation and hard output caps; benchmark /tmp, memory and worker timing.
-- [ ] Phase 3/4: Implement immutable WAV checkpoint, final dual-file manifest, fenced local-only recovery and preserved expense evidence.
-- [ ] Phase 3: Implement durable project/asset deletion, child/attempt cleanup, quota release, creative erasure and orphan monitoring.
-- [ ] Phase 5: Implement project-scoped TTS UI, flat type-filtered artifact library, variant access, quota display, quota/deletion errors and audited admin quota UI.
+- [ ] Phase 2: Implement optional project associations, single-WAV assets, same-org foreign keys and recycle-bin lifecycle.
+- [ ] Phase 2: Implement project CRUD, cursor pagination, archive, recycle-bin contracts and tenant authorization.
+- [x] Phase 3 admission: Verify versioned HMAC on replay after simulated input erasure and local key rotation.
+- [ ] Verify replay after Worker purge and validate digest retention and rotation in the deployment environment.
+- [ ] Phase 3/4: Verify native WAV format and hard output caps and benchmark Worker resources.
+- [ ] Phase 3/4: Implement immutable WAV checkpoint, verified WAV manifest, fenced local-only recovery and preserved expense evidence.
+- [ ] Phase 3: Implement durable project/asset deletion, child/attempt cleanup, creative erasure and orphan monitoring.
+- [ ] Phase 5: Unified audio library, optional project selection, recycle bin and feasibility-gated browser MP3.
 - [ ] Phase 7: Document digest-key retention, failed-input privacy policy, backup/provider retention and verify cleanup under failure.
 
 ## 19. Failure and acceptance test checklist
@@ -872,11 +870,12 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 ### API, identity and financial invariants
 
-- [ ] Duplicate request with same key returns same job/reservation; different canonical payload returns conflict.
+- [x] Duplicate request with same key returns same job/reservation; different canonical payload returns conflict.
 - [ ] Concurrent first-login requests create exactly one personal organization.
-- [ ] Concurrent requests cannot overspend credits or provider budget.
-- [ ] Admin grant replay is idempotent; unauthorized grants denied.
-- [ ] Mid-transaction failure rolls back reservation, job and ledger.
+- [x] Concurrent admission and grant replays preserve the customer credit balance and ledger.
+- [ ] Concurrent provider submissions cannot overspend the platform budget.
+- [x] Admin grant replay is idempotent; unauthorized grants denied.
+- [x] Mid-transaction failure rolls back reservation, job and ledger.
 - [ ] Settlement and release race: only one terminal transition; duplicate refund harmless.
 - [ ] Actual charge below reservation releases excess; overage cannot overcharge user.
 - [ ] Ledger sums match account balances; audit detects deliberate mismatch without silent repair.
@@ -911,6 +910,7 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 ### Security, storage and operations
 
+- [ ] Verify Cognito access tokens through deployed API Gateway and confirm Lambda claim propagation during approved cloud acceptance.
 - [ ] S3 public access blocked, unauthorized signer requests rejected, direct signed downloads work.
 - [ ] Asset deletion persists across crash and retries; successful asset is not accidentally expired.
 - [ ] Orphan cleanup cannot delete recoverable or finalized output; stale workers cannot resurrect deleted assets.
@@ -923,18 +923,17 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 ### Project, artifact and storage acceptance tests (approved contract)
 
-- [ ] First-login creates exactly one storage account at decimal 5 GB and no default project; generation without explicit ACTIVE project rejected.
-- [ ] Cross-org/project IDs, mismatched asset/job/attempt IDs and unauthorized variants denied at API and DB constraints; PATCH cannot move ownership.
+- [ ] Concurrent first login creates exactly one set of four records and no default project.
+- [ ] Cross-org/project IDs, mismatched asset/job/attempt IDs and unauthorized WAV access denied at API and DB constraints; PATCH cannot move ownership.
 - [ ] Concurrent project delete vs admission/claim/finalization cannot publish after pending; project delete with any active/reconciling job returns 409 without hiding project.
-- [ ] Concurrent admissions cannot exceed quota; quota edits below used + reserved fail; quota rejection rolls back all credit/storage reservations.
-- [ ] Actual output above hard reservation fails/refunds, publishes nothing; terminal failures and duplicate DLQ release storage exactly once.
-- [ ] Successful TTS creates one asset and exactly one WAV + MP3 file; byte totals equal actual variants; duplicate idempotency key cannot create another artifact.
-- [ ] Crash after WAV/checkpoint, before MP3 or before final DB commit recovers under fresh token without provider inference; fixed deadline not extended; known cost preserved on encoding failure.
-- [ ] Stale worker cannot overwrite immutable variants, finalize partial assets or resurrect deleted objects; late uploads swept as orphans.
-- [ ] Variant-specific presigned GET returns correct bytes only after completion; pending/deleted assets/projects cannot obtain URLs; old URL behavior documented.
-- [ ] Partial S3 deletion or failed version cleanup retains used quota; repeated completion decrements exactly once; project deletion waits for children, manifests and failed-job creative erasure.
+- [ ] Oversized output fails and publishes nothing. Terminal failures and duplicate DLQ release credits once.
+- [ ] Successful TTS creates one asset and one WAV with exact byte metadata.
+- [ ] Recover a verified WAV after a crash under a fresh token without inference or deadline extension.
+- [ ] Stale worker cannot overwrite immutable WAV, finalize partial assets or resurrect deleted objects; late uploads swept as orphans.
+- [ ] Presigned WAV GET returns the original bytes. Trashed or permanently deleted resources cannot obtain new ordinary URLs.
+- [ ] Partial S3 cleanup keeps purge pending. Repeated cleanup remains idempotent. Project purge preserves evidence and retained moved assets.
 - [ ] Deleted job replay matches retained HMAC/version without plaintext, returns minimal tombstone; changed request conflicts, retired digest keys do not cause regeneration.
-- [ ] Real ARM64-compatible encoder meets measured memory, /tmp, size and deadline constraints; unbounded/unsupported models remain disabled.
+- [ ] WAV processing meets target Worker memory, size and deadline constraints.
 - [ ] Storage reconciliation reports mismatches, actual S3 bytes, orphan/deletion backlog without silently adjusting balances; logs/manifests omit creative text and keys omit names/prompts.
 
 ## 20. Progress log (append-only session summaries)
@@ -960,14 +959,21 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 | 2026-12-08 | Phase 1B local-first environment | Compose lifecycle, local SDK/JWT/audio/queue suite, ARM64 bundle smoke, previous CDK assertions and strict synth passed | Deployment deferred. Owner-reported AWS setup is in SESSION_LOG.md | Review before separate Phase 2 assignment |
 
+| 2026-12-09 | Phase 2 input audit | Reviewed four supplied assets. PostgreSQL 17.7 loaded the reference SQL and confirmed projectless admission and same-org cross-project artifact placement. The generated Drizzle migration failed on bigint identity DDL | Supplied designs require reconciliation with §3.1 before implementation | Align Phase 2 contracts and fixtures against the approved spec |
+
+| 2026-12-09 | Phase 2 local foundation and 15-day retention | Fresh PostgreSQL 17.7 migrations, guarded seed, signed API, installed schema and bigint/lifecycle tests passed | Physical and automatic purge belong to Phase 3. Live integration remains deferred | Review Phase 3 proposal |
+
+| 2026-12-09 | Phase 3 admission | 6 unit, 6 Phase 3 PostgreSQL, 2 Phase 2 PostgreSQL, 1 baseline PostgreSQL, 2 Lambda bundle and 7 CDK tests passed. Signed local gateway/emulator, fresh migrations and seed, OpenAPI generation and strict synth passed | Pricing, audited grants and durable reservation verified with mock fixtures. Dispatch, Worker recovery, settlement, purge and cloud gates remain open | Review admission before post-commit dispatch and repair |
+| 2026-12-09 | API developer documentation | Ran the signed curl walkthrough, checked committed PostgreSQL records and verified the emulator WAV header | Developer guide linked from README and local runbook. Documentation only | Review admission before post-commit dispatch and repair |
+
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
 ## 21. Reference material and verification
 
-Long-term decisions retained: organization/project ownership, logical artifacts with physical variants, quota accounting, append-only ledger, immutable pricing snapshots, separate job/attempt and customer/platform expense records, provider adapter boundary, media-type metadata, explicit API contracts and IaC. These avoid expensive migrations when adding teams, paid credits, other providers and media. Deferred components can be introduced independently: general outbox for multiple event types, publisher/maintenance functions for isolation, rate limiting as measured, RLS before broader tenant rollout, advanced load tests, provider fallback only with safe outcome evidence. The two-function choice shares worker IAM and concurrency/failure domain; it reduces deployments, not necessarily AWS invocation spend. Prior cost estimates remain planning only; no new Sydney SKU quote or code audit performed.
+Long-term decisions retained: organization/project ownership, logical assets with verified WAV objects and recoverable trash, append-only ledger, immutable pricing snapshots, separate job/attempt and customer/platform expense records, provider adapter boundary, media-type metadata, explicit API contracts and IaC. These avoid expensive migrations when adding teams, paid credits, other providers and media. Deferred components can be introduced independently: general outbox for multiple event types, publisher/maintenance functions for isolation, rate limiting as measured, RLS before broader tenant rollout, advanced load tests, provider fallback only with safe outcome evidence. The two-function choice shares worker IAM and concurrency/failure domain; it reduces deployments, not necessarily AWS invocation spend. Prior cost estimates remain planning only; no new Sydney SKU quote or code audit performed.
 
 
-Original context: `film-assets-platform-handoff.md` and `AI Film Assets Platform — Infra Cost Analysis and Stack Recommendation.md`, plus subsequent architecture review, Express choice, monorepo layout and final user answers. The latest MVP decisions take precedence over prior five-Lambda, generalized outbox, team-management, retry and quote subsystem designs, as well as US/Mumbai prices, Cloudflare, Hono, external credit-code integration and invite-only access. Approved project/artifact contract supplied 2026-12-07 is reproduced in §3.1 and supersedes older org-only generation, single-file storage and deletion designs. Existing onboarding, engineering reference and workflow PDFs predate this revision; regenerate those diagrams before relying on them for project/variant/quota details. This is a specification, not an implementation or code audit.
+Original context: `film-assets-platform-handoff.md` and `AI Film Assets Platform — Infra Cost Analysis and Stack Recommendation.md`, plus subsequent architecture review, Express choice, monorepo layout and final user answers. The latest MVP decisions take precedence over prior five-Lambda, generalized outbox, team-management, retry and quote subsystem designs, as well as US/Mumbai prices, Cloudflare, Hono, external credit-code integration and invite-only access. Approved project/artifact contract supplied 2026-12-07 is reproduced in §3.1 and supersedes older org-only generation, previous storage and deletion designs. Existing onboarding, engineering reference and workflow PDFs predate this revision; regenerate those diagrams before relying on them for project/variant/quota details. This is a specification, not an implementation or code audit.
 
 Authoritative references for implementers (selected checks performed 2026-12-07; recheck versions, prices and account-specific behavior before deployment):
 
@@ -987,4 +993,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action for Codex:** Read this file, inspect the repo, scaffold Phase 0 and implement the infrastructure/backend foundation in dependency order. Do not generate the complete frontend, enable unverified models, deploy paid resources, or mark unfinished tasks complete. Update this checklist and progress log after verified work.
+**Immediate next action:** Review the Phase 3 admission milestone and its local evidence before beginning post-commit queue dispatch and repair.

@@ -7,8 +7,31 @@ import { z } from "zod";
 import { writeFile } from "node:fs/promises";
 import { stringify } from "yaml";
 import { healthSchema } from "../src/health.js";
+import {
+  adminAccount,
+  assetResponse,
+  assetTitle,
+  balanceResponse,
+  errorResponse,
+  jobResponse,
+  makeListQuery,
+  profileResponse,
+  projectName,
+  projectResponse,
+} from "../src/phase2/contracts.js";
+
+import {
+  admissionRequest,
+  admissionResponse,
+  estimateRequest,
+  estimateResponse,
+  creditGrantRequest,
+  creditGrantResponse,
+  makeIdempotencyKey,
+} from "../src/modules/jobs/contracts.js";
 
 extendZodWithOpenApi(z);
+const listQuery = makeListQuery();
 const registry = new OpenAPIRegistry();
 registry.registerPath({
   method: "get",
@@ -20,6 +43,160 @@ registry.registerPath({
       content: { "application/json": { schema: healthSchema } },
     },
   },
+});
+registry.registerComponent("securitySchemes", "accessToken", {
+  type: "http",
+  scheme: "bearer",
+  bearerFormat: "JWT",
+});
+const json = (schema: z.ZodType) => ({ "application/json": { schema } });
+const errors = Object.fromEntries(
+  [400, 401, 403, 404, 409, 503].map((status) => [
+    status,
+    { description: "Request rejected", content: json(errorResponse) },
+  ]),
+);
+const add = (
+  method: "get" | "post" | "delete" | "patch",
+  path: string,
+  operationId: string,
+  code: number,
+  options: {
+    out?: z.ZodType;
+    body?: z.ZodType;
+    query?: typeof listQuery;
+    idempotent?: boolean;
+    description?: string;
+    conflict?: z.ZodType;
+  } = {},
+) => {
+  const identifiers = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+  registry.registerPath({
+    method,
+    path,
+    operationId,
+    security: [{ accessToken: [] }],
+    request: {
+      params: identifiers.length
+        ? z.object(
+            Object.fromEntries(
+              identifiers.map((id) => [
+                id,
+                id === "kind" ? z.enum(["users", "organizations"]) : z.uuid(),
+              ]),
+            ),
+          )
+        : undefined,
+      body: options.body
+        ? { required: true, content: json(options.body) }
+        : undefined,
+      query: options.query,
+      headers: options.idempotent
+        ? z.object({ "Idempotency-Key": makeIdempotencyKey() })
+        : undefined,
+    },
+    responses: {
+      ...errors,
+      ...(options.conflict
+        ? {
+            409: {
+              description: "Admission conflict",
+              content: json(options.conflict),
+            },
+          }
+        : {}),
+      [code]: {
+        description:
+          options.description ??
+          (code === 202 ? "Durable purge requested" : "Success"),
+        content: options.out ? json(options.out) : undefined,
+      },
+    },
+  });
+};
+const org = "/v1/orgs/{orgId}";
+add("get", "/v1/me", "getProfile", 200, { out: profileResponse });
+add("get", "/v1/orgs", "listOrganizations", 200, {
+  out: z.object({
+    items: z.array(
+      z.object({ id: z.uuid(), name: z.string(), role: z.string() }),
+    ),
+  }),
+});
+add("get", org + "/assets/{assetId}/url", "signOriginalWav", 200, {
+  out: z.object({ url: z.url(), expires_at: z.iso.datetime() }),
+});
+add("get", org + "/credits/balance", "creditBalance", 200, {
+  out: balanceResponse,
+});
+for (const [type, id, schema] of [
+  ["projects", "projectId", projectResponse],
+  ["assets", "assetId", assetResponse],
+  ["jobs", "jobId", jobResponse],
+] as const) {
+  const page = z.object({
+    items: z.array(schema),
+    next_cursor: z.uuid().nullable(),
+  });
+  add("get", org + "/" + type, "list_" + type, 200, {
+    out: page,
+    query: listQuery,
+  });
+  add("get", org + "/" + type + "/{" + id + "}", "get_" + type, 200, {
+    out: schema,
+  });
+  if (type !== "jobs") {
+    add("get", org + "/recycle-bin/" + type, "listTrashed_" + type, 200, {
+      out: page,
+      query: listQuery,
+    });
+    add("delete", org + "/" + type + "/{" + id + "}", "trash_" + type, 204);
+    add(
+      "post",
+      org + "/" + type + "/{" + id + "}/restore",
+      "restore_" + type,
+      204,
+    );
+    add("post", org + "/" + type + "/{" + id + "}/purge", "purge_" + type, 202);
+  }
+}
+add("post", org + "/projects", "createProject", 201, {
+  body: projectName,
+  out: projectResponse,
+});
+add("patch", org + "/projects/{projectId}", "renameProject", 200, {
+  body: projectName,
+  out: projectResponse,
+});
+add("patch", org + "/assets/{assetId}", "renameAsset", 200, {
+  body: assetTitle,
+  out: assetResponse,
+});
+add("post", org + "/projects/{projectId}/archive", "archiveProject", 204);
+add("post", org + "/projects/{projectId}/unarchive", "unarchiveProject", 204);
+add("patch", "/v1/admin/accounts/{kind}/{id}", "updateAccountState", 204, {
+  body: adminAccount,
+});
+add("post", org + "/estimates", "estimateGeneration", 200, {
+  body: estimateRequest,
+  out: estimateResponse,
+});
+add("post", org + "/jobs", "admitGeneration", 202, {
+  body: admissionRequest,
+  out: admissionResponse,
+  idempotent: true,
+  description: "Durable admission or authorized replay",
+  conflict: errorResponse.extend({
+    error: errorResponse.shape.error.extend({
+      estimate: estimateResponse.optional(),
+    }),
+  }),
+});
+add("post", "/v1/admin/orgs/{orgId}/credits/grants", "grantCredits", 200, {
+  body: creditGrantRequest,
+  out: creditGrantResponse,
+  idempotent: true,
+  description: "Audited credit grant or authorized replay",
 });
 const document = new OpenApiGeneratorV31(registry.definitions).generateDocument(
   {
