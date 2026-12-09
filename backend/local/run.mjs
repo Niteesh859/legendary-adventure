@@ -336,6 +336,7 @@ switch (process.argv[2]) {
     await seed(await clients());
     break;
   case "tick":
+    process.env.LOCAL_DISPATCH_MAINTENANCE = "true";
     await tick();
     break;
   case "poll": {

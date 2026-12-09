@@ -1,0 +1,1 @@
+ALTER TABLE "jobs" ADD COLUMN "dispatch_retry_after" timestamp with time zone;

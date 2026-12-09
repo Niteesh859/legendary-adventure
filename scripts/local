@@ -21,7 +21,14 @@ prepare() {
   fi
 }
 run() {
-  env -i PATH="$PATH" HOME="$state" AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true APP_ENV=dev PROVIDER_MODE=mock LIVE_GENERATION_ENABLED=false NODE_EXTRA_CA_CERTS="$state/emulator-home/.aws/emulator/9297/ca.pem" node backend/local/run.mjs "$1"
+  env -i PATH="$PATH" HOME="$state" \
+    AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true \
+    APP_ENV=dev PROVIDER_MODE=mock LIVE_GENERATION_ENABLED=false \
+    LOCAL_DISPATCH_ENABLED="${LOCAL_DISPATCH_ENABLED:-false}" \
+    DISPATCH_COOLDOWN_SECONDS="${DISPATCH_COOLDOWN_SECONDS:-60}" \
+    DISPATCH_MAINTENANCE_BATCH="${DISPATCH_MAINTENANCE_BATCH:-5}" \
+    NODE_EXTRA_CA_CERTS="$state/emulator-home/.aws/emulator/9297/ca.pem" \
+    node backend/local/run.mjs "$1"
 }
 migrate() {
   owner=$(docker --context default volume inspect -f '{{index .Labels "com.docker.compose.project"}}/{{index .Labels "com.docker.compose.volume"}}' filmassets1b_database)

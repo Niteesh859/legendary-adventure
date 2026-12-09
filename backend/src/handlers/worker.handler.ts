@@ -1,4 +1,11 @@
 import { z } from "zod";
+import { createPool } from "../database/client.js";
+import { localGenerationSender } from "../integrations/aws/local-generation-queue.js";
+import { repairAcceptedJobs } from "../modules/jobs/dispatch.js";
+import { dispatchSettings } from "../modules/jobs/dispatch-settings.js";
+
+const localSend = localGenerationSender("host");
+let localPool: ReturnType<typeof createPool> | undefined;
 
 const maintenance = z.strictObject({
   source: z.literal("film-assets.scheduler"),
@@ -42,6 +49,27 @@ export async function handler(event: unknown) {
   const environment = process.env.APP_ENV;
   const scheduled = maintenance.safeParse(event);
   if (scheduled.success && scheduled.data.environment === environment) {
+    if (
+      environment === "dev" &&
+      process.env.LOCAL_DISPATCH_MAINTENANCE === "true" &&
+      process.env.PROVIDER_MODE === "mock" &&
+      process.env.LIVE_GENERATION_ENABLED === "false" &&
+      !process.env.AWS_LAMBDA_FUNCTION_NAME
+    ) {
+      const config = dispatchSettings(process.env);
+      localPool ??= createPool(
+        "postgres://film_runtime:film_runtime@127.0.0.1:55433/film_local",
+        true,
+      );
+      const result = await repairAcceptedJobs(
+        localPool,
+        config.LOCAL_DISPATCH_ENABLED === "true" ? localSend : undefined,
+        config.DISPATCH_COOLDOWN_SECONDS,
+        config.DISPATCH_MAINTENANCE_BATCH,
+      );
+      console.log(JSON.stringify({ event: "dispatch_maintenance", ...result }));
+      return { status: "dispatch_maintenance", ...result };
+    }
     console.log(
       JSON.stringify({ event: "maintenance_wiring_smoke", environment }),
     );

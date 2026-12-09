@@ -256,6 +256,7 @@ async function assetAction(
 export type Phase2Dependencies = {
   pool?: Pool;
   database?: () => Promise<Pool | undefined>;
+  dispatch?: (pool: Pool, org: string, job: string) => Promise<void>;
   admission?: () => Promise<AdmissionConfig | undefined>;
   signWav?: (key: string) => Promise<string>;
   currentClaims: () => unknown;
@@ -365,7 +366,24 @@ export function phase2(options: Phase2Dependencies) {
     const result = await mutation(res.locals, (db, org) =>
       admitJob(db, { org, user: res.locals.user.id, key }, input, config),
     );
-    res.status(202).json(result);
+    if (result.newlyAccepted && options.dispatch) {
+      try {
+        await options.dispatch(
+          res.locals.pool as Pool,
+          res.locals.org,
+          result.response.job_id,
+        );
+      } catch {
+        // The durable admission succeeded. Maintenance owns delivery repair.
+        console.log(
+          JSON.stringify({
+            event: "job_dispatch_deferred",
+            job_id: result.response.job_id,
+          }),
+        );
+      }
+    }
+    res.status(202).json(result.response);
   });
   router.post("/orgs/:orgId/projects", async (req, res) => {
     const { name } = projectName.parse(req.body);

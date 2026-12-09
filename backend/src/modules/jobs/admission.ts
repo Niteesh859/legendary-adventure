@@ -98,7 +98,7 @@ export async function admitJob(
         "RESERVATION_UNAVAILABLE",
         "Reservation is unavailable",
       );
-    return response;
+    return { response, newlyAccepted: false };
   }
 
   await requireActiveProject(db, org, request.project_id);
@@ -180,9 +180,12 @@ export async function admitJob(
     );
 
   return {
-    job_id,
-    status: "ACCEPTED",
-    settlement_status: "RESERVED",
-    reserved_credits: quote.max_credits,
+    newlyAccepted: true,
+    response: {
+      job_id,
+      status: "ACCEPTED",
+      settlement_status: "RESERVED",
+      reserved_credits: quote.max_credits,
+    },
   };
 }

@@ -123,7 +123,7 @@ Expect `401` first and `200` with the valid token. The local gateway serves its 
 | `scripts/local seed` | Repeats emulator resource setup without adding application database records. |
 | `scripts/local test` | Checks a running stack, including health, JWTs and CORS, PostgreSQL, S3, retries and DLQ, SNS, dummy secrets and real local audio encoding. |
 | `scripts/local poll` | Invokes the Worker for up to one message per local queue, then exits. |
-| `scripts/local tick` | Invokes one synthetic scheduled event, then exits. |
+| `scripts/local tick` | Runs one bounded dispatch repair and expiry sweep through the bundled Worker, then exits. |
 | `scripts/local down` | Removes the Compose containers and network. PostgreSQL data persists. Emulator resources are in memory and are recreated by the next startup. |
 | `scripts/local reset` | **Deletes the Phase 1B database volume** after checking its labels, then brings up a fresh stack and reseeds it. The downloaded emulator package stays cached. |
 | `scripts/local test-arm64` | Runs both built handler tests in the pinned Linux ARM64 Lambda Node 26 runtime image with networking disabled during execution. |
@@ -151,7 +151,7 @@ Run `scripts/local seed-scenarios` before making API calls if you want the sampl
 
 The API uses organization-scoped project, asset and job reads, with separate archive, restore and purge-request routes. Test calls and types follow [the generated API contract](docs/openapi.yaml). Assets in the recycle bin cannot receive a new ordinary WAV URL.
 
-## Phase 3 admission checks
+## Phase 3 admission and dispatch checks
 
 Follow the [API developer guide](docs/api-developer-guide.md) for the signed curl walkthrough, expected responses, and PostgreSQL verification.
 
@@ -167,6 +167,17 @@ The estimator uses one synthetic input unit per normalized UTF-8 byte of text an
 
 Startup generates an ignored, mode-0600 mock keyring in `.phase1b/job-digests.json` and mounts it read-only. Keep its historical keys while local job replay evidence remains. To rotate a local key, retain existing entries, add a new version with fresh random key material, and set `current` to that version. A missing historical key returns a safe 503 with no new admission. The local keyring survives Compose restarts, including JWT signing-key rotation. Production SSM key setup has its own acceptance gate.
 
+### Dispatch review
+
+Local queue sends are opt-in while generation claims are pending. Set the flag on startup to enable immediate sends and set it on the tick command to enable redispatch. This uses the existing emulator queue and bundled API and Worker.
+
+```bash
+LOCAL_DISPATCH_ENABLED=true scripts/local up
+LOCAL_DISPATCH_ENABLED=true scripts/local tick
+```
+
+An admitted job remains eligible for recovery if a send fails or if its acknowledgment was never recorded. A confirmed send records `last_dispatch_at`. The default cooldown is 60 seconds and the default sweep group is five jobs. To pause queue sends, run `scripts/local up` without the flag and omit it from `scripts/local tick`. A paused tick still closes overdue, never-claimed admissions and refunds their reservations. Jobs from the historical scenario seed without a Phase 3 pricing snapshot remain fixture records. Generation and DLQ consumption are still wiring probes.
+
 ## What the tests establish
 
 - Native local verification passed with PostgreSQL 17.7, the pinned AWS Emulator, actual API and Worker bundles, signed JWTs, FFmpeg and the full start, seed, reset and shutdown lifecycle.
@@ -180,6 +191,6 @@ Startup generates an ignored, mode-0600 mock keyring in `.phase1b/job-digests.js
 
 - CDK assertions and strict synth cover the AWS definitions independently. Managed Cognito and Google sign-in, production IAM and KMS enforcement, Lambda event-source scaling and timing, Scheduler delivery, CloudWatch alerts, Neon TLS and pooling, and production encoder timing still require their own verification under the approved deployment workflow.
 
-The remaining Phase 3 milestones cover dispatch, Worker execution and settlement, physical purge and automatic expiration. Trashed rows become due after 15 days. Phase 5 will evaluate browser MP3. Native FFmpeg in the local probe is a developer tool and plays no role in deployed WAV handling.
+The remaining Phase 3 milestones cover fenced Worker execution and settlement, physical purge and automatic expiration. Trashed rows become due after 15 days. Phase 5 will evaluate browser MP3. Native FFmpeg in the local probe is a developer tool and plays no role in deployed WAV handling.
 
 Repository references for deeper work include [project specification](PROJECT_CONTEXT.md), [roadmap](PLANS.md), [verification record](SESSION_LOG.md), [local-first decision](docs/adr/0002-local-first.md), [Compose configuration](local/compose.yml), [local command runner](scripts/local) and [AWS operator handoff](infra/README.md).

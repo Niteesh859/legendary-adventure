@@ -29,3 +29,19 @@ Milestone 1 is implemented. The installed schema uses the job UUID for the reser
 The route tests exercised current-price authorization, exact bigint grants, concurrent replays, a project-trash race, one active job, the separate reconciliation cap, and rollback after dependent writes. HMAC verification passed on an erased input with the historical key. The unavailable historical key returned 503. The signed gateway exercised estimation and rejection of an ineligible submission. The CLI verified a fresh PostgreSQL 17.7 migration and scenario seed, and the existing marked database accepted the upgrade. Local checks and counts are in [SESSION_LOG.md](../../SESSION_LOG.md).
 
 The [API developer guide](../api-developer-guide.md) documents the local curl review and expected PostgreSQL records. Review ends after durable admission. Milestone 2 starts with a bounded send of the committed job ID and recovery of stranded admissions. Queue dispatch, claims, expense, settlement, purge and their acceptance checklists remain open.
+
+## Milestone 2 execution plan
+
+The current checkout retains the API and Worker Lambda entry points, the existing Standard queue and the scheduled Worker event. The baseline must pass before dispatch changes. Add a retry-after timestamp on the job row and use a conditional database update as a cooldown for direct sends and overlapping sweeps. Record last_dispatch_at only after SQS confirms the send and only for the same cooldown claim. Send one bounded request outside all database transactions. A failed send or a crash before recording success leaves a repairable job. Only a newly admitted job starts direct dispatch. An early delivery identifies an already committed job independent of acknowledgment recording.
+
+Maintenance scans bounded groups of accepted mock jobs with a Phase 3 snapshot. It skips ineligible sends when paused and closes expired accepted jobs even while sends are paused. Expiry under the organization and job locks releases the open hold, appends one RELEASE entry and closes the job together. Other states and any job with an attempt remain for fenced execution and recovery. Keep the cloud mappings and existing scheduler smoke gate as configured.
+
+Verify both Lambda entry points, isolated PostgreSQL concurrency and rollback, and real Standard queue behavior against the local emulator. Prove initial delivery, repair after failure or unrecorded success, overlap suppression, pause, safe overdue refund and replay behavior. Verify local CDK assertions and synth. Keep the additive migration on rollback. Disable local sending while switching bundles. No Worker claims, provider calls, WAV settlement or purge in this milestone.
+
+## Milestone 2 local review evidence
+
+The admission baseline passed before edits. The API sends only after the admission transaction resolves. PostgreSQL gives each eligible send a cooldown ticket, and an older acknowledgment cannot replace a newer ticket. A claim is committed before contacting the emulator. The same Worker accepts a scheduled sweep for paused expiry and optional redispatch. Each expiry closes the job, returns its hold, and appends one release for overdue accepted jobs with no attempt. A short deadline race can leave a message referring to a closed job. The next milestone must make claims conditional on job eligibility.
+
+Local sends are opt-in. The final run passed 7 unit tests, 10 Phase 3 tests, 2 Phase 2 tests, 1 baseline PostgreSQL test, 2 bundle tests, and 7 CDK assertions. The bundled API recorded an acknowledged emulator send. The bundled scheduler event released a fixture hold once across two invocations in a fresh network-isolated PostgreSQL 17.7 instance. See [SESSION_LOG.md](../../SESSION_LOG.md).
+
+The next gate is fenced claims and provider expense. Keep the local generation and DLQ handlers in wiring mode pending that gate. Hosted deployments, live scheduling and cloud role provisioning remain open.

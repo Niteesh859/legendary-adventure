@@ -9,6 +9,9 @@ import { createPool } from "../database/client.js";
 
 import type { AdmissionConfig } from "../modules/jobs/admission.js";
 import { admissionSettings } from "../modules/jobs/replay.js";
+import { dispatchAcceptedJob } from "../modules/jobs/dispatch.js";
+import { dispatchSettings } from "../modules/jobs/dispatch-settings.js";
+import { localGenerationSender } from "../integrations/aws/local-generation-queue.js";
 
 const localKeys = z.object({
   current: z.number().int().positive().max(2_147_483_647),
@@ -80,6 +83,8 @@ async function openDatabase() {
     ssm.destroy();
   }
 }
+const sendGeneration = localGenerationSender("container");
+
 const proxy = serverlessExpress({
   app: createApp(undefined, {
     currentClaims: () =>
@@ -90,6 +95,22 @@ const proxy = serverlessExpress({
     scope: process.env.COGNITO_API_SCOPE ?? "film-assets/access",
     signWav,
     admission: localAdmission,
+    dispatch: async (pool, org_id, job_id) => {
+      if (
+        process.env.LOCAL_PHASE2 !== "true" ||
+        process.env.AWS_LAMBDA_FUNCTION_NAME
+      )
+        return;
+      const config = dispatchSettings(process.env);
+      if (config.LOCAL_DISPATCH_ENABLED !== "true") return;
+      const outcome = await dispatchAcceptedJob(
+        pool,
+        { org_id, job_id },
+        sendGeneration,
+        config.DISPATCH_COOLDOWN_SECONDS,
+      );
+      if (outcome === "deferred") throw new Error("Generation send deferred");
+    },
     database: async () => {
       opening ??= openDatabase();
       try {

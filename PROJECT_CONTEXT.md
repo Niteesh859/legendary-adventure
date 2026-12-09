@@ -4,7 +4,7 @@
 **Revision:** 2026-12-09 — optional projects, WAV-only storage and 15-day recycle bin
 **Audience:** Codex / coding agents and project developers  
 **Repository starting point:** Empty repository (per team confirmation)  
-**Current assignment:** Phase 3 admission milestone for local review. See [Phase 3 plan](docs/plans/phase-3.md).
+**Current assignment:** Phase 3 post-commit dispatch and repair for local review. See [Phase 3 plan](docs/plans/phase-3.md).
 **AWS region:** `ap-southeast-2` — Asia Pacific (Sydney), Australia.
 
 ## 0. Instructions for Codex
@@ -328,7 +328,7 @@ Use UUIDs, UTC `timestamptz`, explicit units, migrations and constraints. Bytes 
 | `credit_reservations` | job_id PK with same-org FK, org_id, authorized_amount, settled_amount, RESERVED/SETTLED/RELEASED |
 | `credit_ledger` | id, org_id, job_id nullable (shared reservation identity), kind GRANT/RESERVE/SETTLE/RELEASE/ADJUST, available_delta, reserved_delta, unique operation_key, actor, reason, timestamp; append-only |
 | `projects` | id, org_id, name, lifecycle state and lifecycle timestamps, timestamps; tenant-scoped UUID, tombstone |
-| `jobs` | id, org_id, project_id, requested_by, service, media_type, model, normalized_input (erasable), request_digest (HMAC), digest_key_version, idempotency_key, pricing_version/snapshot, estimate, max_authorized_credits, status, current_attempt_id, execution_token, lease_expires_at, last_dispatch_at, dispatch_deadline, resolution_deadline (nullable until reconciliation), safe_error_code, timestamps |
+| `jobs` | id, org_id, project_id, requested_by, service, media_type, model, normalized_input (erasable), request_digest (HMAC), digest_key_version, idempotency_key, pricing_version/snapshot, estimate, max_authorized_credits, status, current_attempt_id, execution_token, lease_expires_at, last_dispatch_at, dispatch_retry_after, dispatch_deadline, resolution_deadline (nullable until reconciliation), safe_error_code, timestamps |
 | `job_attempts` | id, org_id, project_id, job_id, provider, model, phase, provider_request_id nullable, result/manifest key, usage JSON, estimated/actual micro-USD, cost status, exposure amount, budget period, failure reason, timestamps |
 | `assets` | id, org_id, project_id, job_id unique, attempt_id, media_type AUDIO, editable title, duration_ms, s3_key, MIME type, bytes, checksum, format metadata, lifecycle state and lifecycle timestamps, timestamps; minimal tombstone |
 | `pricing_rules` | immutable version, service/model, meter/unit, unit_price_micro_usd, fees, credit conversion policy, effective date |
@@ -778,7 +778,7 @@ Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. 
 - [ ] Implement credit settlement and release.
 - [x] Add atomic credit reservation, ACTIVE check for supplied projects, one active job and separate reconciliation limit, ledger and idempotent durable job creation.
 - [ ] Reserve budget exposure at provider submission.
-- [ ] Implement direct bounded SQS dispatch after commit, accepted-job redispatch cooldown and recovery.
+- [x] Implement direct bounded SQS dispatch after commit, accepted-job redispatch cooldown and recovery in the local stack.
 - [ ] Implement five-state lifecycle, atomic claims, attempt records, execution token, leases and terminal-state protection.
 - [ ] Implement one global monthly budget, attempt cost exposure, per-org active-job limit, input limits, provider kill switch and quota validation.
 - [ ] Mock the worker, persist WAV and verified manifest, publish one asset and settle credits atomically.
@@ -884,9 +884,11 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 ### Queue / execution / provider failures
 
-- [ ] DB commit succeeds but immediate dispatch fails; maintenance dispatches accepted job.
-- [ ] API crashes after SQS send; duplicate dispatch causes one claim.
-- [ ] Message arrives before dispatch timestamp update; ACCEPTED job claim works.
+- [x] DB commit succeeds but immediate dispatch fails; maintenance dispatches accepted job.
+- [x] A missing SQS acknowledgment record permits same-job redispatch after the cooldown.
+- [ ] Duplicate dispatch causes one fenced claim.
+- [x] A message can arrive before the dispatch timestamp update while the job and hold are already committed.
+- [ ] Early message delivery can claim the ACCEPTED job.
 - [ ] Two workers claim same job; only one succeeds.
 - [ ] Worker crashes in PREPARED before provider submission; expired owner fenced and safe dispatch recovered.
 - [ ] Worker crashes after SUBMITTING; no blind new inference.
@@ -965,6 +967,7 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 | 2026-12-09 | Phase 3 admission | 6 unit, 6 Phase 3 PostgreSQL, 2 Phase 2 PostgreSQL, 1 baseline PostgreSQL, 2 Lambda bundle and 7 CDK tests passed. Signed local gateway/emulator, fresh migrations and seed, OpenAPI generation and strict synth passed | Pricing, audited grants and durable reservation verified with mock fixtures. Dispatch, Worker recovery, settlement, purge and cloud gates remain open | Review admission before post-commit dispatch and repair |
 | 2026-12-09 | API developer documentation | Ran the signed curl walkthrough, checked committed PostgreSQL records and verified the emulator WAV header | Developer guide linked from README and local runbook. Documentation only | Review admission before post-commit dispatch and repair |
+| 2026-12-09 | Phase 3 dispatch and repair | Baseline passed before edits. Final 7 unit, 10 Phase 3, 2 Phase 2, 1 baseline PostgreSQL, 2 Lambda and 7 CDK tests passed. Signed API, emulator, and isolated bundled Worker probes passed | Initial dispatch is post-commit, failed sends are recoverable, and overdue unclaimed admissions refund once. Local queue sends are opt-in. Cloud verification and Worker claims remain open | Review dispatch before fenced claims and provider expense |
 
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
@@ -993,4 +996,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Review the Phase 3 admission milestone and its local evidence before beginning post-commit queue dispatch and repair.
+**Immediate next action:** Review local queue dispatch and repair before implementing fenced claims and provider expense.

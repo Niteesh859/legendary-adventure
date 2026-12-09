@@ -27,6 +27,8 @@ services:
     working_dir: /backend
     environment:
       LOCAL_PHASE2: "true"
+      LOCAL_DISPATCH_ENABLED: "${LOCAL_DISPATCH_ENABLED:-false}"
+      DISPATCH_COOLDOWN_SECONDS: "${DISPATCH_COOLDOWN_SECONDS:-60}"
       COGNITO_ISSUER: http://127.0.0.1:5001
       COGNITO_CLIENT_ID: film-local
       JOB_DISPATCH_DEADLINE_MINUTES: "${JOB_DISPATCH_DEADLINE_MINUTES:-30}"

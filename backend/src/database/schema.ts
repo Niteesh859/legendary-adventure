@@ -312,6 +312,10 @@ export const jobs = pgTable(
       withTimezone: true,
       mode: "string",
     }),
+    dispatchRetryAfter: timestamp("dispatch_retry_after", {
+      withTimezone: true,
+      mode: "string",
+    }),
     dispatchDeadline: timestamp("dispatch_deadline", {
       withTimezone: true,
       mode: "string",

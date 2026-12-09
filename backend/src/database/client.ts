@@ -1,8 +1,9 @@
 import pg, { type PoolClient } from "pg";
 
-export function createPool(connectionString: string) {
+export function createPool(connectionString: string, allowExitOnIdle = false) {
   return new pg.Pool({
     connectionString,
+    allowExitOnIdle,
     max: 4,
     connectionTimeoutMillis: 3_000,
     statement_timeout: 5_000,

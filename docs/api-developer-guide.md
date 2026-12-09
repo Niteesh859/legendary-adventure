@@ -2,7 +2,7 @@
 
 Use this guide to call the bundled API locally and verify what it commits to PostgreSQL. The walkthrough covers signed authentication, tenant and project access, mock estimates, manual credit grants, job admission, and replay. The machine-readable contract defines the exact request and response schemas. [OpenAPI contract](openapi.yaml)
 
-The current milestone ends at `ACCEPTED`. A newly admitted job holds credits and stays active in this checkout. Use an existing WAV fixture to exercise asset download. Dispatch, Worker execution, settlement, and physical purge are later milestones. [Phase 3 plan](plans/phase-3.md)
+The current milestone admits jobs and can send their IDs to the local generation queue. A newly admitted job holds credits until a later Worker transition or until the maintenance sweep closes an overdue admission and refunds it. Use an existing WAV fixture to exercise asset download. Provider execution, WAV settlement, and physical purge are later milestones. [Phase 3 plan](plans/phase-3.md)
 
 ## Start the local API
 
@@ -16,7 +16,7 @@ curl -sS -o /dev/null -w 'Unauthenticated profile HTTP %{http_code}\n' \
   http://127.0.0.1:5001/v1/me
 ```
 
-Expect `{"status":"ok"}` and HTTP `401`. The API on port `5000` serves the standalone Express development entry point. Use port `5001` for authenticated requests to the bundled API.
+Expect `{"status":"ok"}` and HTTP `401`. The walkthrough uses the default paused dispatch setting. For a queue verification run, see the dispatch section of the local development guide. The API on port `5000` serves the standalone Express development entry point. Use port `5001` for authenticated requests to the bundled API.
 
 If you also want to test WAV signing with the historical fixtures, run `scripts/local seed-scenarios` now on an empty local application database. An already seeded database is ready for that check. The seed refuses an occupied database. Use the scratch admission walkthrough on any running local stack.
 
@@ -175,7 +175,7 @@ WHERE j.org_id = :'org_id' AND j.id = :'job_id';
 SQL
 ```
 
-Expect exactly one `GRANT` row with deltas `+10/0` and audit action `CREDIT_GRANT`, and one `RESERVE` row with deltas `-3/+3`. The job should have one `RESERVED` hold of `3`, snapshot max credits `"3"`, a 64-character digest, and a null project and dispatch timestamp. Pricing and digest key versions are `1` on the default fixtures.
+Expect exactly one `GRANT` row with deltas `+10/0` and audit action `CREDIT_GRANT`, and one `RESERVE` row with deltas `-3/+3`. The job should have one `RESERVED` hold of `3`, snapshot max credits `"3"`, a 64-character digest, and a null project and dispatch timestamp with dispatch paused. When mock dispatch is enabled, a successful send records the dispatch timestamp before the admission response. Pricing and digest key versions are `1` on the default fixtures.
 
 ## Verify the recycle bin and WAV access
 

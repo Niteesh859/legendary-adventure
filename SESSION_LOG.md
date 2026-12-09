@@ -166,3 +166,25 @@ Added [the developer API guide](docs/api-developer-guide.md) and linked it from 
 - Extracted the Bash walkthrough from the guide, checked it with `bash -n`, and ran it on a fresh scratch issuer at port 5021 against the running local stack. Exit 0. Verified the zero-credit wallet, project archive and restore, stale authorization and insufficient credits, admin denial and grant replay, admission and job replay, cross-tenant denial, and the one-active-job limit. PostgreSQL showed one grant audit, one reserve ledger entry, one reservation, and the expected immutable evidence fields.
 - Ran the guide's WAV probe with the existing historical fixture and local emulator. Exit 0. The signed range returned `RIFF`. The probe conditionally uploads the synthetic WAV and cleans up objects it creates.
 - Checked the guide's relative links and ran `git diff --check`. Exit 0. The existing stack already supplied the documented prerequisites, so dependency installation and a fresh stack startup were not repeated. Source code, generated contract, and acceptance gates remain as recorded in the prior entry.
+
+### 2026-12-09 — Phase 3 post-commit dispatch and repair
+
+Started at `dd1fc0e` with a clean checkout. Before editing, reran backend format, lint, typecheck, build, 6 unit tests, 6 Phase 3 admission tests, 2 Phase 2 tests, 1 baseline PostgreSQL test, 2 Lambda bundle tests, the local emulator harness and OpenAPI drift verification. All exited 0.
+
+Added Drizzle migrations 0004–0005 for the job-row cooldown and scoped database functions, post-commit API dispatch, the local SQS adapter, bounded accepted-job repair and overdue refunds through the scheduled Worker, and dispatch tests. Preserved the two Lambda entry points and existing queue. Local delivery is opt-in with a 60-second cooldown and five jobs per sweep group by default. A paused sweep still expires valid overdue admissions. Delivery and acknowledgment failures are recoverable from PostgreSQL. A late queue message may refer to an expired job. The pending claim milestone owns that state check. Updated the local runbook, API guide, plan, and checklist.
+
+| Command or probe | Exit | Evidence |
+|---|---:|---|
+| `scripts/local up` | 0 | Applied the dispatch migrations and runtime grants to the marked Phase 1B database |
+| `pnpm --dir backend test` | 0 | 7 unit tests |
+| `pnpm --dir backend test:phase3` | 0 | 10 tests, including 4 new PostgreSQL 17.7 and emulator tests on an isolated database and queue. Verified post-commit visibility, early delivery, pause, overlap, safe redispatch and exact refund rollback |
+| `pnpm --dir backend test:phase2`, `test:integration`, `test:lambda` | 0 each | 2 Phase 2, 1 baseline PostgreSQL and 2 Lambda bundle tests |
+| `scripts/local test` | 0 | Signed gateway and existing AWS Emulator suite |
+| Signed API on scratch gateway with dispatch enabled | 0 | One mock grant and job through the built API with the restricted runtime role. PostgreSQL recorded a confirmed emulator send |
+| Fresh network-isolated PostgreSQL 17.7 and twice-invoked Worker bundle | 0 | Applied tracked migrations and local role grants. The first scheduled invocation released the hold and the second had no effect. Balance returned to 10 available and 0 reserved |
+| `pnpm --dir backend format:check`, `lint`, `typecheck`, `build`, `exec drizzle-kit check` | 0 each | Code and migration checks |
+| `pnpm --dir backend openapi`, `pnpm --dir frontend openapi`, `pnpm --dir frontend typecheck` | 0 each | Generated output matched the existing contract and client types |
+| `pnpm --dir infra test`, `pnpm --dir infra synth` in a clean credential-free environment | 0 each | 7 CDK assertions and strict no-lookup synthesis with two Lambdas |
+| `bash -n scripts/local` and `git diff --check` | 0 each | Shell syntax and tracked whitespace |
+
+A unit check caught a mismatched sweep batch default during implementation. Aligned configuration and documentation, then reran the suite. Closed the scratch gateway after the send probe. Its synthetic job and emulator message are available for local review. The regular gateway retains paused sends by default. Live AWS, Neon, paid AI, hosted CI and ARM64 execution were outside this run. Next is fenced Worker claims and provider expense.
