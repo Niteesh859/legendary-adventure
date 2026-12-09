@@ -53,8 +53,8 @@ flowchart LR
 1. **Startup.** `scripts/local up` verifies the pinned emulator package checksum, extracts it into ignored `.phase1b/`, builds both Lambda bundles, starts Compose project `filmassets1b`, waits for services and seeds local AWS resources. The API, emulator and database share an internal network. The proxy exposes their endpoints only on the host loopback address.
 2. **HTTP requests.** The local gateway validates protected requests with an ephemeral signing key and wraps them in HTTP API v2 events. It invokes the same bundled API handler used for deployment, which calls Express. `GET /health` works out of the box. A valid local token reaches `/v1/me` and bootstraps the four Phase 2 records. The gateway forwards request headers, query strings and bounded JSON bodies alongside the verified claims.
 3. **AWS requests.** The test harness uses AWS SDK clients with explicit emulator credentials, the pinned loopback HTTPS endpoint and the emulator's local CA. It starts with an isolated environment and home, with AWS config and credential file lookup disabled. The emulator implements the S3, SQS, SNS, SSM and Secrets Manager APIs used by the tests. Seed creates queues, a bucket, a dummy parameter and secret, and a topic. This stack uses synthetic local credentials.
-4. **Worker requests.** `scripts/local poll` reads at most one message from each seeded queue and invokes the bundled Worker with an SQS event. It deletes a message only after a successful invocation. The current main and DLQ handlers deliberately throw, which allows retry and DLQ tests to prove failed deliveries stay available. The test profile shortens visibility to one second and routes to the DLQ after two receives. `scripts/local tick` directly invokes the scheduled maintenance event. Both commands run once and exit.
-5. **Storage and audio checks.** The integration suite uses an original half-second 440 Hz mono WAV fixture, encodes it locally with FFmpeg to 128 kbps MP3, and checks its metadata with `ffprobe`. It separately exercises conditional S3 writes, checksums, signed ranged reads, listing and deletion. The two checks run through the local harness. End-to-end generation, database settlement and asset publication come in later phases.
+4. **Worker requests.** `scripts/local poll` reads at most one message from each seeded queue and invokes the bundled Worker with an SQS event. It deletes a message only after a successful invocation. Main queue consumption and DLQ resolution are opt-in. With the flag off, both branches exercise the wiring-only retry behavior. The test profile shortens visibility to one second and routes to the DLQ after two receives. `scripts/local tick` directly invokes the scheduled maintenance event. Both commands run once and exit.
+5. **Storage and audio checks.** The integration suite uses an original half-second 440 Hz mono WAV fixture, encodes it locally with FFmpeg to 128 kbps MP3, and checks its metadata with `ffprobe`. It separately exercises conditional S3 writes, checksums, signed ranged reads, listing and deletion. The two checks run through the local harness. The Phase 3 integration tests also run mock publication and credit settlement with isolated database and storage fixtures.
 
 ## Inspect and experiment with PostgreSQL
 
@@ -123,7 +123,7 @@ Expect `401` first and `200` with the valid token. The local gateway serves its 
 | `scripts/local seed` | Repeats emulator resource setup without adding application database records. |
 | `scripts/local test` | Checks a running stack, including health, JWTs and CORS, PostgreSQL, S3, retries and DLQ, SNS, dummy secrets and real local audio encoding. |
 | `scripts/local poll` | Invokes the Worker for up to one message per local queue, then exits. |
-| `scripts/local tick` | Runs one bounded dispatch repair and expiry sweep through the bundled Worker, then exits. |
+| `scripts/local tick` | Runs one scheduled Worker pass for recovery, expiry, verified purge, and storage and finance observations, then exits. |
 | `scripts/local down` | Removes the Compose containers and network. PostgreSQL data persists. Emulator resources are in memory and are recreated by the next startup. |
 | `scripts/local reset` | **Deletes the Phase 1B database volume** after checking its labels, then brings up a fresh stack and reseeds it. The downloaded emulator package stays cached. |
 | `scripts/local test-arm64` | Runs both built handler tests in the pinned Linux ARM64 Lambda Node 26 runtime image with networking disabled during execution. |
@@ -151,7 +151,7 @@ Run `scripts/local seed-scenarios` before making API calls if you want the sampl
 
 The API uses organization-scoped project, asset and job reads, with separate archive, restore and purge-request routes. Test calls and types follow [the generated API contract](docs/openapi.yaml). Assets in the recycle bin cannot receive a new ordinary WAV URL.
 
-## Phase 3 admission and dispatch checks
+## Phase 3 admission, dispatch and Worker checks
 
 Follow the [API developer guide](docs/api-developer-guide.md) for the signed curl walkthrough, expected responses, and PostgreSQL verification.
 
@@ -169,14 +169,22 @@ Startup generates an ignored, mode-0600 mock keyring in `.phase1b/job-digests.js
 
 ### Dispatch review
 
-Local queue sends are opt-in while generation claims are pending. Set the flag on startup to enable immediate sends and set it on the tick command to enable redispatch. This uses the existing emulator queue and bundled API and Worker.
+Local queue sends and mock consumption are opt-in. Set the flag on startup to enable immediate sends and set it on the tick command to enable redispatch. This uses the existing emulator queue and bundled API and Worker.
 
 ```bash
 LOCAL_DISPATCH_ENABLED=true scripts/local up
 LOCAL_DISPATCH_ENABLED=true scripts/local tick
 ```
 
-An admitted job remains eligible for recovery if a send fails or if its acknowledgment was never recorded. A confirmed send records `last_dispatch_at`. The default cooldown is 60 seconds and the default sweep group is five jobs. To pause queue sends, run `scripts/local up` without the flag and omit it from `scripts/local tick`. A paused tick still closes overdue, never-claimed admissions and refunds their reservations. Jobs from the historical scenario seed without a Phase 3 pricing snapshot remain fixture records. Generation and DLQ consumption are still wiring probes.
+An admitted job remains eligible for recovery if a send fails or if its acknowledgment was never recorded. A confirmed send records `last_dispatch_at`. The default cooldown is 60 seconds and the default sweep group is five jobs. To pause queue sends, run `scripts/local up` without the flag and omit it from `scripts/local tick`. A paused tick still closes overdue, never-claimed admissions and refunds their reservations. Jobs from the historical scenario seed without a Phase 3 pricing snapshot remain fixture records. Enable the mock generation branch for one poll after a job has been enqueued.
+
+```bash
+LOCAL_MOCK_WORKER_ENABLED=true scripts/local poll
+```
+
+The opt-in Worker records deterministic usage and expense, writes a private mono PCM WAV and manifest, verifies both, and atomically publishes one asset and settles the hold. The fixture uses 8 kHz, 16-bit PCM with a 120-second output bound. An interrupted result can stay `RECONCILING`. A maintenance tick checks existing checkpoints while they are eligible and refunds expired holds. It preserves confirmed spend or unresolved exposure. The opt-in DLQ route records a durable disposition before acknowledgment and leaves active leases alone. Check the job, assets and credit balance through the developer guide before and after polling. [API developer guide](docs/api-developer-guide.md)
+
+The Worker uses a 180-second execution lease and a 15-minute reconciliation window by default. The marked local seed creates a synthetic UTC-month budget with a limit of 5,000,000 micro-USD if the row is absent. Repeat `scripts/local seed-pricing` after a UTC month rollover to provision the new local fixture row. Existing limits and unresolved expense carry forward. Provider calls remain local mocks.
 
 ## What the tests establish
 
@@ -191,6 +199,10 @@ An admitted job remains eligible for recovery if a send fails or if its acknowle
 
 - CDK assertions and strict synth cover the AWS definitions independently. Managed Cognito and Google sign-in, production IAM and KMS enforcement, Lambda event-source scaling and timing, Scheduler delivery, CloudWatch alerts, Neon TLS and pooling, and production encoder timing still require their own verification under the approved deployment workflow.
 
-The remaining Phase 3 milestones cover fenced Worker execution and settlement, physical purge and automatic expiration. Trashed rows become due after 15 days. Phase 5 will evaluate browser MP3. Native FFmpeg in the local probe is a developer tool and plays no role in deployed WAV handling.
+## Recycle-bin expiration and storage checks
+
+`scripts/local tick` advances projects and assets whose stored 15-day trash deadline has passed. It also processes explicit purge requests. Restoration is closed while physical cleanup is pending. The Worker verifies that the local bucket is unversioned and confirms the job prefix is empty before erasing creative input or asset metadata. Ledger, reservation, cost and replay evidence remain. Moved assets stay available, and independently trashed assets remain restorable on their own schedule.
+
+Scheduled maintenance has 115 seconds to begin work and uses bounded database and storage batches. Each tick advances a persistent storage inventory cursor. A completed report gives the observed bucket bytes, object and orphan counts, retained WAV or manifest mismatches, and a completion timestamp. This is an observation across the scan interval. Unsupported objects and extras under retained job prefixes are reported for investigation. Eligible terminal orphan prefixes get a one-hour grace period. The wallet and budget diagnostics report inconsistencies without changing balances. Phase 5 will evaluate browser MP3. Native FFmpeg in the local probe is a developer tool and plays no role in deployed WAV handling.
 
 Repository references for deeper work include [project specification](PROJECT_CONTEXT.md), [roadmap](PLANS.md), [verification record](SESSION_LOG.md), [local-first decision](docs/adr/0002-local-first.md), [Compose configuration](local/compose.yml), [local command runner](scripts/local) and [AWS operator handoff](infra/README.md).

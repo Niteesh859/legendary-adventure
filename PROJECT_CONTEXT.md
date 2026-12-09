@@ -4,7 +4,7 @@
 **Revision:** 2026-12-09 — optional projects, WAV-only storage and 15-day recycle bin
 **Audience:** Codex / coding agents and project developers  
 **Repository starting point:** Empty repository (per team confirmation)  
-**Current assignment:** Phase 3 post-commit dispatch and repair for local review. See [Phase 3 plan](docs/plans/phase-3.md).
+**Current assignment:** Phase 4 Gemini TTS initialization approved. See the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).
 **AWS region:** `ap-southeast-2` — Asia Pacific (Sydney), Australia.
 
 ## 0. Instructions for Codex
@@ -775,28 +775,36 @@ Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. 
 
 - [x] Implement versioned pricing, deterministic integer estimator and max-authorized-credit checks (no stored quote).
 - [x] Implement idempotent audited manual grants, immutable ledger, credit accounts and reservations.
-- [ ] Implement credit settlement and release.
+- [x] Implement atomic local credit settlement and exactly-once release on the verified mock Worker paths.
 - [x] Add atomic credit reservation, ACTIVE check for supplied projects, one active job and separate reconciliation limit, ledger and idempotent durable job creation.
-- [ ] Reserve budget exposure at provider submission.
+- [x] Reserve budget exposure at local mock provider submission under the UTC monthly cap.
 - [x] Implement direct bounded SQS dispatch after commit, accepted-job redispatch cooldown and recovery in the local stack.
-- [ ] Implement five-state lifecycle, atomic claims, attempt records, execution token, leases and terminal-state protection.
-- [ ] Implement one global monthly budget, attempt cost exposure, per-org active-job limit, input limits, provider kill switch and quota validation.
-- [ ] Mock the worker, persist WAV and verified manifest, publish one asset and settle credits atomically.
-- [ ] Implement 15-day automatic purge, physical removal verification and creative-data erasure.
-- [ ] Implement same-worker DLQ terminal refund and scheduled sweep, including lost dispatch, expired leases and lightweight financial check; no separate recovery Lambda.
-- [ ] Add short capability-dependent deadline policy, exclude RECONCILING from active limit, bound unresolved jobs and implement unknown outcome handling, no automatic paid-call retry, no DLQ redrive, no late recharge.
-- [ ] Run concurrency, fault injection and financial invariant tests in §19.
+- [x] Implement local atomic claims, attempt records, execution tokens, lease fencing and terminal failure guards.
+- [x] Complete the five-state lifecycle for the local mock with fenced WAV publication and terminal settlement.
+- [x] Implement local mock budget exposure, expense recording, and persistent provider pause.
+- [x] Mock the worker, persist WAV and verified manifest, publish one asset and settle credits atomically in the local stack.
+- [x] Implement local 15-day automatic purge, physical removal verification and creative-data erasure.
+- [x] Implement local same-worker DLQ terminal refund and scheduled recovery for dispatch, expired leases and WAV checkpoints.
+- [x] Add local scheduled financial and storage invariant checks.
+- [x] Apply the fixed local mock reconciliation deadline, separate the active and unresolved job limits, and preserve unknown expense after customer refund. Duplicate, expired and stale deliveries cannot resubmit or recharge. The synthesized DLQ has no redrive back to the main queue.
+- [x] Run the Phase 3 local concurrency, failure-injection and accounting checks against PostgreSQL 17.7 and the AWS Emulator.
 
-**Gate:** complete mock generation path, durable recovery, no double spending/charging/refunding; backend foundation accepted. This is the initial Codex implementation target, not a public launch.
+**Local gate:** the mock generation path, durable recovery, verified erasure and scoped financial tests passed independent phase re-review. Operator approval is pending. [Phase 3 evidence](docs/plans/phase-3.md)
+
+**Deferred verification:** Phase 4 owns live provider quotas, spend controls, provider-specific deadlines and approved dev Worker execution. Phase 7 covers production recovery, monitoring and retention. The applicable §19 acceptance items remain open.
 
 ### Phase 4 — Gemini TTS backend vertical slice
 
+The initialization baseline and candidate contract are recorded in the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md) and [provider spike record](docs/provider-spikes.md).
+
 - [ ] Authorized provider spike: exact model/endpoint, SDK, paid pricing, rate quotas, output format, usage, timeout, idempotency and recovery; record in `docs/provider-spikes.md`.
 - [ ] Approve credit denomination, multiplier, estimate buffer, refund/unknown cost policy, provider spending cap.
-- [ ] Implement Gemini TTS adapter and configurable prebuilt voice catalog; validate payload/output, native WAV handling and bounded output.
-- [ ] Enable only explicitly validated models; test adapter failure/unknown behavior with mocks.
+- [x] Implement Gemini TTS adapter and configurable prebuilt voice catalog; validate payload/output, native WAV handling and bounded output.
+- [x] Enable only explicitly validated models; test adapter failure/unknown behavior with mocks.
 - [ ] Persist real usage and cost reconciliation; verify provider costs with authorized controlled calls.
 - [ ] Verify end-to-end API, queue, S3, playback URL and settlement in approved dev environment.
+
+The [local emulator run](docs/plans/phase-4-gemini-tts.md#signed-api-and-emulator-evidence) covers signed admission and replay, queue acknowledgment, PostgreSQL accounting, private WAV and manifest storage, and playback. Operator-approved local credit defaults and published-rate metering were used. Invoice reconciliation is deferred at the operator's direction. Cloud setup, account limits and commercial pricing remain open.
 
 **Gate:** TTS backend works reliably and pricing is backed by real evidence.
 
@@ -857,10 +865,12 @@ Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. 
 - [ ] Phase 2: Implement optional project associations, single-WAV assets, same-org foreign keys and recycle-bin lifecycle.
 - [ ] Phase 2: Implement project CRUD, cursor pagination, archive, recycle-bin contracts and tenant authorization.
 - [x] Phase 3 admission: Verify versioned HMAC on replay after simulated input erasure and local key rotation.
-- [ ] Verify replay after Worker purge and validate digest retention and rotation in the deployment environment.
-- [ ] Phase 3/4: Verify native WAV format and hard output caps and benchmark Worker resources.
-- [ ] Phase 3/4: Implement immutable WAV checkpoint, verified WAV manifest, fenced local-only recovery and preserved expense evidence.
-- [ ] Phase 3: Implement durable project/asset deletion, child/attempt cleanup, creative erasure and orphan monitoring.
+- [x] Verify local replay after Worker purge using retained HMAC evidence.
+- [ ] Validate digest retention and rotation in the deployment environment.
+- [x] Phase 3 local: Verify the mock PCM WAV format and hard output cap.
+- [ ] Phase 4: Verify native provider WAV format and benchmark Worker resources.
+- [x] Phase 3 local: Implement an immutable WAV checkpoint, verified manifest and fenced recovery that preserves expense evidence.
+- [x] Phase 3 local: Implement durable project/asset deletion, child/attempt cleanup, creative erasure and orphan monitoring.
 - [ ] Phase 5: Unified audio library, optional project selection, recycle bin and feasibility-gated browser MP3.
 - [ ] Phase 7: Document digest-key retention, failed-input privacy policy, backup/provider retention and verify cleanup under failure.
 
@@ -873,12 +883,13 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 - [x] Duplicate request with same key returns same job/reservation; different canonical payload returns conflict.
 - [ ] Concurrent first-login requests create exactly one personal organization.
 - [x] Concurrent admission and grant replays preserve the customer credit balance and ledger.
-- [ ] Concurrent provider submissions cannot overspend the platform budget.
+- [x] Concurrent mock submission authorizations enforce the platform budget and include prior-month open exposure.
+- [ ] Verify approved provider quota and budget behavior in the deployed environment.
 - [x] Admin grant replay is idempotent; unauthorized grants denied.
 - [x] Mid-transaction failure rolls back reservation, job and ledger.
 - [ ] Settlement and release race: only one terminal transition; duplicate refund harmless.
-- [ ] Actual charge below reservation releases excess; overage cannot overcharge user.
-- [ ] Ledger sums match account balances; audit detects deliberate mismatch without silent repair.
+- [x] Verified local output below the reservation releases excess credits. Higher usage cannot charge more than the original hold.
+- [x] The local ledger observation detects a deliberate wallet mismatch without silent repair.
 - [ ] Expired/wrong issuer/wrong client/ID token rejected; forged roles denied.
 - [ ] Cross-org jobs, voices, assets and signed URLs denied; revoked member denied.
 
@@ -886,25 +897,26 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 - [x] DB commit succeeds but immediate dispatch fails; maintenance dispatches accepted job.
 - [x] A missing SQS acknowledgment record permits same-job redispatch after the cooldown.
-- [ ] Duplicate dispatch causes one fenced claim.
+- [x] Duplicate dispatch causes one fenced claim.
 - [x] A message can arrive before the dispatch timestamp update while the job and hold are already committed.
-- [ ] Early message delivery can claim the ACCEPTED job.
-- [ ] Two workers claim same job; only one succeeds.
-- [ ] Worker crashes in PREPARED before provider submission; expired owner fenced and safe dispatch recovered.
-- [ ] Worker crashes after SUBMITTING; no blind new inference.
+- [x] Early message delivery can claim the ACCEPTED job.
+- [x] Two or more local Workers racing for the same job produce one current claim and one mock submission.
+- [x] An expired PREPARED attempt is fenced and becomes eligible for a fresh claim before dispatch expiry.
+- [x] An expired SUBMITTING attempt becomes unknown and cannot invoke the mock again.
 - [ ] Lease expires; stale worker cannot submit/finalize or override newer execution owner.
 - [ ] SQS message lost/expired; durable recovery schedules replacement.
 - [ ] Provider explicit non-billable 429 -> terminal failure/refund; no automatic provider retry.
 - [ ] Provider 5xx/timeout after acceptance -> reconciliation, not assumed free failure.
 - [ ] Provider succeeds but worker crashes before persisting output -> recover or unknown, not blind regenerate.
-- [ ] S3 upload succeeds but manifest/DB finalization fails -> recover without new inference when possible before terminal DLQ/deadline; orphan retained safely if job closed.
+- [x] Recover a complete local checkpoint after database settlement rollback without another mock submission. A missing manifest prevents publication and the deadline releases the hold.
 - [ ] DLQ receives eligible current job -> FAILED and release atomically, then message acknowledged; stale DLQ cannot fail completed job or active lease.
-- [ ] DLQ handler DB transaction fails -> message not acknowledged; retry later releases once.
-- [ ] Duplicate DLQ delivery after refund commit -> no duplicate release; original job record remains.
+- [x] The local DLQ retains a delivery after a failed database transaction. Redelivery releases the hold once.
+- [x] Duplicate local DLQ delivery after refund leaves the terminal job and original release intact.
 - [ ] Same worker routes main/DLQ/scheduled events correctly; no AI call in DLQ or scheduled branch; capacity headroom tested.
 - [ ] Old queue message delivered after refund -> no recharge or reopen; new user job required.
 - [ ] Maintenance duplicate/overlap -> consistent state; missed run alarm works.
-- [ ] Unknown expense retained even after customer deadline refund; late result does not recharge.
+- [x] Unknown mock exposure survives the customer deadline refund. Stale results cannot change settlement or expense.
+- [ ] Verify authorized recording of later provider cost evidence without customer recharge.
 - [ ] Ambiguous TTS does not occupy active generation slot; unresolved-job cap enforced under concurrent admission; 15-minute reconciliation deadline is not extended by scans.
 - [ ] Provider credential failure pauses admission and redispatch; new requests reserve no credits, queued unsubmitted jobs fail/refund without burning retries; in-flight cost retained.
 - [ ] Low-concurrency deployment synthesizes without reservation; test API/DLQ/scheduler capacity and operator pause/rollback.
@@ -929,14 +941,17 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 - [ ] Cross-org/project IDs, mismatched asset/job/attempt IDs and unauthorized WAV access denied at API and DB constraints; PATCH cannot move ownership.
 - [ ] Concurrent project delete vs admission/claim/finalization cannot publish after pending; project delete with any active/reconciling job returns 409 without hiding project.
 - [ ] Oversized output fails and publishes nothing. Terminal failures and duplicate DLQ release credits once.
-- [ ] Successful TTS creates one asset and one WAV with exact byte metadata.
-- [ ] Recover a verified WAV after a crash under a fresh token without inference or deadline extension.
+- [x] Successful local mock TTS creates one logical asset and one original WAV whose metadata matches the bytes.
+- [ ] Verify this with the approved real TTS provider.
+- [x] Recover the verified mock WAV after injected finalization rollback under a fresh fence without inference or a deadline extension.
 - [ ] Stale worker cannot overwrite immutable WAV, finalize partial assets or resurrect deleted objects; late uploads swept as orphans.
-- [ ] Presigned WAV GET returns the original bytes. Trashed or permanently deleted resources cannot obtain new ordinary URLs.
-- [ ] Partial S3 cleanup keeps purge pending. Repeated cleanup remains idempotent. Project purge preserves evidence and retained moved assets.
-- [ ] Deleted job replay matches retained HMAC/version without plaintext, returns minimal tombstone; changed request conflicts, retired digest keys do not cause regeneration.
+- [x] A presigned local GET returns all original generated WAV bytes.
+- [ ] Verify that the deployed API denies new WAV URLs after trash and permanent deletion.
+- [x] Partial cleanup in the emulator leaves purge pending. Retrying preserves replay evidence and retained moved assets.
+- [x] After local purge, matching replay works without plaintext, changed input conflicts, and a missing historical key fails without creating a new job.
 - [ ] WAV processing meets target Worker memory, size and deadline constraints.
-- [ ] Storage reconciliation reports mismatches, actual S3 bytes, orphan/deletion backlog without silently adjusting balances; logs/manifests omit creative text and keys omit names/prompts.
+- [x] Local inventory reports measured bucket bytes, retained-object mismatches, orphan count and pending deletions without adjusting balances.
+- [ ] Verify deployed inventory, alerting and log privacy.
 
 ## 20. Progress log (append-only session summaries)
 
@@ -968,6 +983,16 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 | 2026-12-09 | Phase 3 admission | 6 unit, 6 Phase 3 PostgreSQL, 2 Phase 2 PostgreSQL, 1 baseline PostgreSQL, 2 Lambda bundle and 7 CDK tests passed. Signed local gateway/emulator, fresh migrations and seed, OpenAPI generation and strict synth passed | Pricing, audited grants and durable reservation verified with mock fixtures. Dispatch, Worker recovery, settlement, purge and cloud gates remain open | Review admission before post-commit dispatch and repair |
 | 2026-12-09 | API developer documentation | Ran the signed curl walkthrough, checked committed PostgreSQL records and verified the emulator WAV header | Developer guide linked from README and local runbook. Documentation only | Review admission before post-commit dispatch and repair |
 | 2026-12-09 | Phase 3 dispatch and repair | Baseline passed before edits. Final 7 unit, 10 Phase 3, 2 Phase 2, 1 baseline PostgreSQL, 2 Lambda and 7 CDK tests passed. Signed API, emulator, and isolated bundled Worker probes passed | Initial dispatch is post-commit, failed sends are recoverable, and overdue unclaimed admissions refund once. Local queue sends are opt-in. Cloud verification and Worker claims remain open | Review dispatch before fenced claims and provider expense |
+| 2026-12-09 | Phase 3 fenced execution and provider expense | Dispatch baseline passed before edits. Final 8 unit, 16 Phase 3, 3 earlier PostgreSQL, 2 Lambda and 7 CDK tests passed. Fresh fixture and bundled Worker probe passed | Local provider expense and fencing verified. WAV settlement, DLQ resolution and cloud acceptance remain open | Review fenced execution before WAV settlement and DLQ recovery |
+| 2026-12-09 | Independent review gate for Phase 3 fenced execution | Read-only medium review found two blockers. Migration 0007, the runtime-role queue test and related fixes passed 21 Phase 3 tests and independent re-review | No remaining review blockers. Operator approval is pending | Stop before WAV settlement and DLQ recovery |
+| 2026-12-09 | Phase 3 WAV settlement and DLQ recovery | Prior 21 Phase 3 checks passed. Final 9 unit, 26 Phase 3, 3 earlier PostgreSQL, 2 bundle and 7 CDK checks passed | Local immutable checkpoint recovery, atomic WAV settlement and DLQ refund verified. Independent review now occurs per complete phase | Automatic expiration and verified physical cleanup |
+| 2026-12-09 | Phase 3 verified purge and independent phase review | Final 9 unit, 32 Phase 3, 3 earlier PostgreSQL, 2 Lambda bundle and 7 CDK tests passed. Independent re-review cleared the storage, cleanup and incident findings | Local phase ready for operator approval. Live verification remains deferred | Await approval before Phase 4 |
+| 2026-12-09 | Phase 3 checklist and API documentation | Reviewed implementation evidence and reran 3 selected settlement, DLQ and purge tests. Checked Bash examples and links | Local implementation checklist reconciled. Unverified deployment and additional acceptance checks remain open | Await operator approval before Phase 4 |
+| 2026-12-09 | Phase 4 initialization | 9 unit and 32 Phase 3 integration tests passed. Reviewed the public Gemini TTS contract and published rates | Operator approved initialization. Provider capability and billing remain unverified | Authorize and scope the dev provider spike |
+| 2026-12-09 | Phase 4 spike preparation | 14 unit tests passed, including 5 loopback probe cases. Backend lint, typecheck and format passed | Prepared one-request REST probe and documented WAV and billing checks. Live evidence remains open | Confirm dev Gemini project, operator and call and spending limits |
+| 2026-12-09 | Phase 4 authorized Gemini sample | One HTTP 200 response, 1.900-second native PCM WAV and reported token totals. Digest and audio decode verified. 14 unit tests passed | Native format confirmed for one sample. Actual charge, account quotas, SDK and recovery remain open | Reconcile billing and document the pricing policy |
+| 2026-12-09 | Phase 4 billing observation | Operator reported 7 input, 31 output and USD 0.08 spent. Probe response recorded 7 input and 48 output | Recorded both sources. Neither token count reconciles to USD 0.08 at the published Standard rates | Match the project, Gemini SKU and reporting window before setting the pricing policy |
+| 2026-12-09 | Phase 4 Gemini emulator integration | 17 unit, 35 Phase 3, 2 Phase 2, 1 PostgreSQL baseline and 2 bundle tests passed. Signed API and emulator checks verified one live Gemini job and capped settlement | Local Gemini flow verified and switched off after the paid call. Published-rate metering uses local credit defaults. Invoice matching is deferred | Prepare approved dev infrastructure and acceptance |
 
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
@@ -996,4 +1021,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Review local queue dispatch and repair before implementing fenced claims and provider expense.
+**Immediate next action:** Prepare the approved dev Worker configuration and handoff, then verify cloud behavior after separate authorization. See the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).

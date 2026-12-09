@@ -33,10 +33,10 @@ async function requireActiveProject(
 
 async function priceRequest(db: PoolClient, request: EstimateRequest) {
   const result = await db.query(
-    `SELECT r.id,r.model,p.version,p.credits_per_unit::text,p.output_ms_per_input_token,
+    `SELECT r.id,r.model,r.provider,p.version,p.credits_per_unit::text,p.output_ms_per_input_token,
             p.provider_cost_micro_usd_per_unit::text,p.estimation_policy
      FROM pricing_rules r JOIN pricing_rule_ledger p ON p.pricing_rule_id=r.id
-     WHERE r.service=$1 AND r.model=$2 AND r.provider='mock' AND r.enabled
+     WHERE r.service=$1 AND r.model=$2 AND r.provider IN ('mock','gemini') AND r.enabled
        AND r.billing_unit='PER_OUTPUT_MINUTE' AND p.created_at <= statement_timestamp()
      ORDER BY p.version DESC LIMIT 1`,
     [request.service, request.model],
@@ -122,8 +122,11 @@ export async function admitJob(
       "Too many jobs are reconciling",
     );
 
+  const { price, quote, snapshot } = await priceRequest(db, request);
   const provider = await db.query<{ enabled: boolean }>(
-    "SELECT lock_mock_provider() AS enabled",
+    price.provider === "mock"
+      ? "SELECT lock_mock_provider() AS enabled"
+      : "SELECT lock_generation_provider('gemini') AS enabled",
   );
   if (!provider.rows[0].enabled)
     throw new ApiError(
@@ -132,7 +135,6 @@ export async function admitJob(
       "Generation is unavailable",
     );
 
-  const { price, quote, snapshot } = await priceRequest(db, request);
   if (BigInt(quote.max_credits) > BigInt(request.max_authorized_credits))
     throw new ApiError(
       409,

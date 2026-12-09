@@ -47,6 +47,10 @@ const configSchema = z
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
+    phase4DevPreview: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
     workerReservedConcurrency: z.coerce.number().int().min(6).optional(),
   })
   .superRefine((config, ctx) => {
@@ -62,6 +66,16 @@ const configSchema = z
         code: "custom",
         path: ["account"],
         message: "GitHub deployment requires an explicit account",
+      });
+    }
+    if (
+      config.phase4DevPreview &&
+      (config.stage !== "dev" || !config.account)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["phase4DevPreview"],
+        message: "Phase 4 preview requires an explicit dev account",
       });
     }
     if (config.stage === "prod") {
@@ -117,6 +131,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
     alertEmail: env.FILM_ASSETS_ALERT_EMAIL,
     githubRepo: env.FILM_ASSETS_GITHUB_REPO,
     maintenanceSmoke: env.FILM_ASSETS_MAINTENANCE_SMOKE,
+    phase4DevPreview: env.FILM_ASSETS_PHASE4_DEV_PREVIEW,
     workerReservedConcurrency: env.FILM_ASSETS_WORKER_RESERVED_CONCURRENCY,
   });
   const frontendOrigin = config.frontendOrigin ?? "http://localhost:3000";

@@ -21,14 +21,19 @@ prepare() {
   fi
 }
 run() {
+  local worker_enabled=false
+  if [[ "$1" == poll ]]; then worker_enabled="${LOCAL_MOCK_WORKER_ENABLED:-false}"; fi
   env -i PATH="$PATH" HOME="$state" \
     AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true \
     APP_ENV=dev PROVIDER_MODE=mock LIVE_GENERATION_ENABLED=false \
+    LOCAL_MOCK_WORKER_ENABLED="$worker_enabled" \
+    WORKER_LEASE_SECONDS="${WORKER_LEASE_SECONDS:-180}" \
+    TTS_RECONCILIATION_MINUTES="${TTS_RECONCILIATION_MINUTES:-15}" \
     LOCAL_DISPATCH_ENABLED="${LOCAL_DISPATCH_ENABLED:-false}" \
     DISPATCH_COOLDOWN_SECONDS="${DISPATCH_COOLDOWN_SECONDS:-60}" \
     DISPATCH_MAINTENANCE_BATCH="${DISPATCH_MAINTENANCE_BATCH:-5}" \
     NODE_EXTRA_CA_CERTS="$state/emulator-home/.aws/emulator/9297/ca.pem" \
-    node backend/local/run.mjs "$1"
+    node backend/local/run.mjs "$@"
 }
 migrate() {
   owner=$(docker --context default volume inspect -f '{{index .Labels "com.docker.compose.project"}}/{{index .Labels "com.docker.compose.volume"}}' filmassets1b_database)
@@ -65,7 +70,12 @@ case "${1:-}" in
       [[ "$owner" == filmassets1b/database ]] || { echo "Unexpected volume owner"; exit 1; }
     fi
     "${compose[@]}" down --volumes; exec "$0" up ;;
-  seed|test|tick|poll) run "$1" ;;
+  seed|test|tick|poll|gemini-queue|poll-gemini) run "$@" ;;
+  gemini-on|gemini-off)
+    (cd backend && env -i PATH="$PATH" HOME="$state" node --import tsx --input-type=module -e '
+      import { configureLocalGemini } from "./scripts/local-gemini-pricing.ts";
+      await configureLocalGemini(process.argv[1] === "gemini-on");
+    ' "$1") ;;
   test-arm64)
     entry=(--entrypoint /var/lang/bin/node)
     command=(/backend/tests/lambda.test.mjs)
@@ -80,5 +90,5 @@ case "${1:-}" in
       -v "$PWD/backend/tests/lambda.test.mjs:/backend/tests/lambda.test.mjs:ro" \
       "${entry[@]}" public.ecr.aws/lambda/nodejs:26@sha256:30dc39f4f95bf1904eae2ab44ec68522960f1bc716116df0694223e498455866 "${command[@]}"
     ;;
-  *) echo "Usage: scripts/local {up|down|reset|migrate|seed|seed-pricing|seed-scenarios|bootstrap-admin USER_ID|test|tick|poll|test-arm64}"; exit 2 ;;
+  *) echo "Usage: scripts/local {up|down|reset|migrate|seed|seed-pricing|seed-scenarios|bootstrap-admin USER_ID|test|tick|poll|test-arm64|gemini-on|gemini-off|gemini-queue PORT|poll-gemini PORT JOB_ID MAX_MICRO_USD}"; exit 2 ;;
 esac

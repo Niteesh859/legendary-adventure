@@ -17,6 +17,7 @@ export function configureMonitoring(
     group,
     stage,
     topic,
+    maintenanceActive,
   }: {
     api: Function;
     worker: Function;
@@ -26,6 +27,7 @@ export function configureMonitoring(
     group: string;
     stage: string;
     topic: Topic;
+    maintenanceActive: boolean;
   },
 ) {
   const minute = Duration.minutes(1);
@@ -45,8 +47,7 @@ export function configureMonitoring(
       treatMissingData: heartbeat
         ? cw.TreatMissingData.BREACHING
         : cw.TreatMissingData.NOT_BREACHING,
-      // Enable when the worker emits a heartbeat after successful maintenance.
-      actionsEnabled: !heartbeat,
+      actionsEnabled: !heartbeat || maintenanceActive,
     });
     rule.addAlarmAction(new SnsAction(topic));
   };

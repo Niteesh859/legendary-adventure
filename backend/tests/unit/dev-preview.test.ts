@@ -1,0 +1,68 @@
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  deployedDevPreview,
+  previewGemini,
+} from "../../src/integrations/aws/runtime-settings.js";
+
+const job = "d5ad1352-1123-4d4b-8f01-00159f0a399b";
+
+function previewEnvironment() {
+  vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "film-assets-dev-worker");
+  vi.stubEnv("APP_ENV", "dev");
+  vi.stubEnv("SSM_PARAMETER_PREFIX", "/film-assets/dev");
+  vi.stubEnv("PHASE4_DEV_PREVIEW", "true");
+  vi.stubEnv("LOCAL_PHASE2", undefined);
+}
+
+afterEach(() => vi.unstubAllEnvs());
+
+test("fail closed outside explicitly enabled deployed dev", async () => {
+  const read = vi.fn();
+  previewEnvironment();
+  vi.stubEnv("APP_ENV", "prod");
+  expect(deployedDevPreview()).toBe(false);
+  await expect(previewGemini(job, read)).resolves.toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+  previewEnvironment();
+  vi.stubEnv("LOCAL_PHASE2", "true");
+  expect(deployedDevPreview()).toBe(false);
+});
+
+test("does not load credentials with spending off or for a different job", async () => {
+  previewEnvironment();
+  const paused = vi.fn().mockResolvedValue("false");
+  await expect(previewGemini(job, paused)).resolves.toBeUndefined();
+  expect(paused.mock.calls).toEqual([["config/live-generation-enabled"]]);
+
+  const other = vi
+    .fn()
+    .mockResolvedValueOnce("true")
+    .mockResolvedValueOnce(
+      JSON.stringify({
+        job_id: "a5ad1352-1123-4d4b-8f01-00159f0a399b",
+        max_exposure_micro_usd: "160000",
+      }),
+    );
+  await expect(previewGemini(job, other)).resolves.toBeUndefined();
+  expect(other.mock.calls).toEqual([
+    ["config/live-generation-enabled"],
+    ["config/gemini-preview-job"],
+  ]);
+});
+
+test("selects a provider only after the deployed preview matches the authorized job and ceiling", async () => {
+  previewEnvironment();
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce("true")
+    .mockResolvedValueOnce(
+      JSON.stringify({ job_id: job, max_exposure_micro_usd: "160000" }),
+    )
+    .mockResolvedValueOnce("fixture-key");
+  await expect(previewGemini(job, read)).resolves.toBeTypeOf("function");
+  expect(read.mock.calls).toEqual([
+    ["config/live-generation-enabled"],
+    ["config/gemini-preview-job"],
+    ["secrets/gemini-api-key"],
+  ]);
+});

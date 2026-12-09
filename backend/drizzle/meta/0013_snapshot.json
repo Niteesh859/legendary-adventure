@@ -1,0 +1,2549 @@
+{
+  "id": "9f3fff69-6096-4470-9a36-35016b76a8b6",
+  "prevId": "9d57a683-e873-42fe-9995-7141d05ef07e",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.admin_audit": {
+      "name": "admin_audit",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "admin_audit_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "public",
+            "type": "always"
+          }
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_type": {
+          "name": "target_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "correlation_id": {
+          "name": "correlation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "details": {
+          "name": "details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "admin_audit_target_idx": {
+          "name": "admin_audit_target_idx",
+          "columns": [
+            {
+              "expression": "target_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "admin_audit_time_idx": {
+          "name": "admin_audit_time_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "admin_audit_actor_user_id_fkey": {
+          "name": "admin_audit_actor_user_id_fkey",
+          "tableFrom": "admin_audit",
+          "columnsFrom": [
+            "actor_user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.assets": {
+      "name": "assets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "media_type": {
+          "name": "media_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "s3_key": {
+          "name": "s3_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mime_type": {
+          "name": "mime_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checksum_sha256": {
+          "name": "checksum_sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deletion_status": {
+          "name": "deletion_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'ACTIVE'"
+        },
+        "deletion_requested_at": {
+          "name": "deletion_requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "purge_after": {
+          "name": "purge_after",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trashed_by_project": {
+          "name": "trashed_by_project",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "details": {
+          "name": "details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        }
+      },
+      "indexes": {
+        "assets_deletion_pending_idx": {
+          "name": "assets_deletion_pending_idx",
+          "columns": [
+            {
+              "expression": "deletion_requested_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "(deletion_status IN ('TRASHED','PURGE_PENDING'))",
+          "concurrently": false
+        },
+        "assets_library_idx": {
+          "name": "assets_library_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "(deletion_status = 'ACTIVE'::text)",
+          "concurrently": false
+        },
+        "assets_project_idx": {
+          "name": "assets_project_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "((project_id IS NOT NULL) AND (deletion_status = 'ACTIVE'::text))",
+          "concurrently": false
+        },
+        "assets_provider_voice_uq": {
+          "name": "assets_provider_voice_uq",
+          "columns": [
+            {
+              "expression": "((details ->> 'provider_voice_id'::text))",
+              "isExpression": true,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "(media_type = 'voice'::text)",
+          "concurrently": false
+        },
+        "assets_voices_idx": {
+          "name": "assets_voices_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "((media_type = 'voice'::text) AND (deletion_status = 'ACTIVE'::text))",
+          "concurrently": false
+        },
+        "assets_purge_due_idx": {
+          "name": "assets_purge_due_idx",
+          "columns": [
+            {
+              "expression": "purge_after",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "deletion_status = 'TRASHED'",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "assets_job_fk": {
+          "name": "assets_job_fk",
+          "tableFrom": "assets",
+          "columnsFrom": [
+            "job_id",
+            "org_id"
+          ],
+          "tableTo": "jobs",
+          "columnsTo": [
+            "id",
+            "org_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "assets_project_fk": {
+          "name": "assets_project_fk",
+          "tableFrom": "assets",
+          "columnsFrom": [
+            "project_id",
+            "org_id"
+          ],
+          "tableTo": "projects",
+          "columnsTo": [
+            "id",
+            "org_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "assets_attempt_fk": {
+          "name": "assets_attempt_fk",
+          "tableFrom": "assets",
+          "columnsFrom": [
+            "attempt_id",
+            "job_id"
+          ],
+          "tableTo": "job_attempts",
+          "columnsTo": [
+            "id",
+            "job_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "assets_trashed_by_project_fk": {
+          "name": "assets_trashed_by_project_fk",
+          "tableFrom": "assets",
+          "columnsFrom": [
+            "trashed_by_project",
+            "org_id"
+          ],
+          "tableTo": "projects",
+          "columnsTo": [
+            "id",
+            "org_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "assets_one_per_job_uq": {
+          "name": "assets_one_per_job_uq",
+          "columns": [
+            "job_id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "assets_s3_key_uq": {
+          "name": "assets_s3_key_uq",
+          "columns": [
+            "s3_key"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "assets_bytes_check": {
+          "name": "assets_bytes_check",
+          "value": "deletion_status = 'DELETED' OR\n    (bytes IS NOT NULL AND bytes > 0 AND s3_key IS NOT NULL AND checksum_sha256 IS NOT NULL\n      AND mime_type IS NOT NULL AND mime_type = 'audio/wav')"
+        },
+        "assets_trash_origin": {
+          "name": "assets_trash_origin",
+          "value": "trashed_by_project IS NULL OR (deletion_status <> 'ACTIVE' AND project_id IS NOT NULL AND project_id = trashed_by_project)"
+        },
+        "assets_purge_after": {
+          "name": "assets_purge_after",
+          "value": "(deletion_status = 'ACTIVE') = (purge_after IS NULL)"
+        },
+        "assets_deletion_status_check": {
+          "name": "assets_deletion_status_check",
+          "value": "deletion_status = ANY (ARRAY['ACTIVE'::text, 'TRASHED'::text, 'PURGE_PENDING'::text, 'DELETED'::text])"
+        },
+        "assets_deletion_requested_ck": {
+          "name": "assets_deletion_requested_ck",
+          "value": "(deletion_status = 'ACTIVE'::text) = (deletion_requested_at IS NULL)"
+        },
+        "assets_deleted_ck": {
+          "name": "assets_deleted_ck",
+          "value": "(deletion_status = 'DELETED'::text) = (deleted_at IS NOT NULL)"
+        },
+        "assets_details_object_ck": {
+          "name": "assets_details_object_ck",
+          "value": "jsonb_typeof(details) = 'object'::text"
+        },
+        "assets_media_type_ck": {
+          "name": "assets_media_type_ck",
+          "value": "media_type = ANY (ARRAY['audio'::text, 'voice'::text])"
+        },
+        "assets_details_duration_ck": {
+          "name": "assets_details_duration_ck",
+          "value": "deletion_status = 'DELETED' OR (media_type <> ALL (ARRAY['audio'::text, 'voice'::text])) OR\nCASE\n    WHEN (jsonb_typeof((details -> 'duration_ms'::text)) = 'number'::text) THEN ((((details ->> 'duration_ms'::text))::numeric > (0)::numeric) AND (((details ->> 'duration_ms'::text))::numeric = trunc(((details ->> 'duration_ms'::text))::numeric)))\n    ELSE false\nEND"
+        },
+        "assets_details_voice_ck": {
+          "name": "assets_details_voice_ck",
+          "value": "deletion_status = 'DELETED' OR (media_type <> 'voice'::text) OR (((jsonb_typeof((details -> 'provider_voice_id'::text)) = 'string'::text) AND (length((details ->> 'provider_voice_id'::text)) > 0) AND (jsonb_typeof((details -> 'name'::text)) = 'string'::text) AND ((length((details ->> 'name'::text)) >= 1) AND (length((details ->> 'name'::text)) <= 200))) IS TRUE)"
+        },
+        "assets_details_voices_ck": {
+          "name": "assets_details_voices_ck",
+          "value": "(NOT (details ? 'voices'::text)) OR (jsonb_typeof((details -> 'voices'::text)) = 'array'::text)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.credit_accounts": {
+      "name": "credit_accounts",
+      "schema": "",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "available": {
+          "name": "available",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "reserved": {
+          "name": "reserved",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "credit_accounts_org_id_fkey": {
+          "name": "credit_accounts_org_id_fkey",
+          "tableFrom": "credit_accounts",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "tableTo": "organizations",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "credit_accounts_reserved_check": {
+          "name": "credit_accounts_reserved_check",
+          "value": "reserved >= 0"
+        },
+        "credit_accounts_available_check": {
+          "name": "credit_accounts_available_check",
+          "value": "available >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.credit_ledger": {
+      "name": "credit_ledger",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "credit_ledger_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "public",
+            "type": "always"
+          }
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "available_delta": {
+          "name": "available_delta",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reserved_delta": {
+          "name": "reserved_delta",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation_key": {
+          "name": "operation_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor_type": {
+          "name": "actor_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason_code": {
+          "name": "reason_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "credit_ledger_one_reserve_uq": {
+          "name": "credit_ledger_one_reserve_uq",
+          "columns": [
+            {
+              "expression": "job_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "(kind = 'RESERVE'::text)",
+          "concurrently": false
+        },
+        "credit_ledger_one_terminal_uq": {
+          "name": "credit_ledger_one_terminal_uq",
+          "columns": [
+            {
+              "expression": "job_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "(kind = ANY (ARRAY['SETTLE'::text, 'RELEASE'::text]))",
+          "concurrently": false
+        },
+        "credit_ledger_org_history_idx": {
+          "name": "credit_ledger_org_history_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "credit_ledger_org_id_fkey": {
+          "name": "credit_ledger_org_id_fkey",
+          "tableFrom": "credit_ledger",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "tableTo": "credit_accounts",
+          "columnsTo": [
+            "org_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "credit_ledger_actor_user_id_fkey": {
+          "name": "credit_ledger_actor_user_id_fkey",
+          "tableFrom": "credit_ledger",
+          "columnsFrom": [
+            "actor_user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "credit_ledger_job_fk": {
+          "name": "credit_ledger_job_fk",
+          "tableFrom": "credit_ledger",
+          "columnsFrom": [
+            "job_id",
+            "org_id"
+          ],
+          "tableTo": "jobs",
+          "columnsTo": [
+            "id",
+            "org_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "credit_ledger_operation_uq": {
+          "name": "credit_ledger_operation_uq",
+          "columns": [
+            "operation_key"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "credit_ledger_kind_check": {
+          "name": "credit_ledger_kind_check",
+          "value": "kind = ANY (ARRAY['GRANT'::text, 'RESERVE'::text, 'SETTLE'::text, 'RELEASE'::text, 'ADJUST'::text])"
+        },
+        "credit_ledger_actor_type_check": {
+          "name": "credit_ledger_actor_type_check",
+          "value": "actor_type = ANY (ARRAY['ADMIN'::text, 'USER'::text, 'SYSTEM'::text])"
+        },
+        "credit_ledger_reason_code_check": {
+          "name": "credit_ledger_reason_code_check",
+          "value": "reason_code ~ '^[A-Z][A-Z0-9_]{1,63}$'::text"
+        },
+        "credit_ledger_nonzero_ck": {
+          "name": "credit_ledger_nonzero_ck",
+          "value": "(available_delta <> 0) OR (reserved_delta <> 0)"
+        },
+        "credit_ledger_shape_ck": {
+          "name": "credit_ledger_shape_ck",
+          "value": "((kind = 'GRANT'::text) AND (available_delta > 0) AND (reserved_delta = 0) AND (job_id IS NULL)) OR ((kind = 'RESERVE'::text) AND (available_delta < 0) AND (reserved_delta = (- available_delta)) AND (job_id IS NOT NULL)) OR ((kind = 'SETTLE'::text) AND (reserved_delta < 0) AND (available_delta >= 0) AND (available_delta <= (- reserved_delta)) AND (job_id IS NOT NULL)) OR ((kind = 'RELEASE'::text) AND (reserved_delta < 0) AND (available_delta = (- reserved_delta)) AND (job_id IS NOT NULL)) OR ((kind = 'ADJUST'::text) AND (reserved_delta = 0) AND (job_id IS NULL))"
+        },
+        "credit_ledger_admin_actions_ck": {
+          "name": "credit_ledger_admin_actions_ck",
+          "value": "(kind <> ALL (ARRAY['GRANT'::text, 'ADJUST'::text])) OR ((actor_type = 'ADMIN'::text) AND (actor_user_id IS NOT NULL) AND (reason_code IS NOT NULL))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.credit_reservations": {
+      "name": "credit_reservations",
+      "schema": "",
+      "columns": {
+        "job_id": {
+          "name": "job_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "authorized_amount": {
+          "name": "authorized_amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_amount": {
+          "name": "settled_amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'RESERVED'"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "credit_reservations_job_fk": {
+          "name": "credit_reservations_job_fk",
+          "tableFrom": "credit_reservations",
+          "columnsFrom": [
+            "job_id",
+            "org_id"
+          ],
+          "tableTo": "jobs",
+          "columnsTo": [
+            "id",
+            "org_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "credit_reservations_amount_ck": {
+          "name": "credit_reservations_amount_ck",
+          "value": "authorized_amount > 0"
+        },
+        "credit_reservations_status_ck": {
+          "name": "credit_reservations_status_ck",
+          "value": "\n      (status IN ('RESERVED', 'RELEASED') AND settled_amount IS NULL)\n      OR (status = 'SETTLED' AND settled_amount IS NOT NULL\n          AND settled_amount BETWEEN 0 AND authorized_amount)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.job_attempts": {
+      "name": "job_attempts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "job_id": {
+          "name": "job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "phase": {
+          "name": "phase",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PREPARED'"
+        },
+        "provider_request_id": {
+          "name": "provider_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "result_s3_key": {
+          "name": "result_s3_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "manifest_s3_key": {
+          "name": "manifest_s3_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "usage": {
+          "name": "usage",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "estimated_cost_micro_usd": {
+          "name": "estimated_cost_micro_usd",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "actual_cost_micro_usd": {
+          "name": "actual_cost_micro_usd",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cost_status": {
+          "name": "cost_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'NONE'"
+        },
+        "budget_month": {
+          "name": "budget_month",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "exposure_micro_usd": {
+          "name": "exposure_micro_usd",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "failure_code": {
+          "name": "failure_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "submitted_at": {
+          "name": "submitted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "job_attempts_job_idx": {
+          "name": "job_attempts_job_idx",
+          "columns": [
+            {
+              "expression": "job_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "job_attempts_open_cost_idx": {
+          "name": "job_attempts_open_cost_idx",
+          "columns": [
+            {
+              "expression": "budget_month",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "(cost_status = ANY (ARRAY['EXPOSED'::text, 'UNKNOWN'::text]))",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "job_attempts_job_id_fkey": {
+          "name": "job_attempts_job_id_fkey",
+          "tableFrom": "job_attempts",
+          "columnsFrom": [
+            "job_id"
+          ],
+          "tableTo": "jobs",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "job_attempts_budget_month_fkey": {
+          "name": "job_attempts_budget_month_fkey",
+          "tableFrom": "job_attempts",
+          "columnsFrom": [
+            "budget_month"
+          ],
+          "tableTo": "platform_budgets",
+          "columnsTo": [
+            "month"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "job_attempts_id_job_uq": {
+          "name": "job_attempts_id_job_uq",
+          "columns": [
+            "id",
+            "job_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "job_attempts_phase_check": {
+          "name": "job_attempts_phase_check",
+          "value": "phase = ANY (ARRAY['PREPARED'::text, 'SUBMITTING'::text, 'SUCCEEDED'::text, 'REJECTED'::text, 'UNKNOWN'::text])"
+        },
+        "job_attempts_estimated_cost_micro_usd_check": {
+          "name": "job_attempts_estimated_cost_micro_usd_check",
+          "value": "estimated_cost_micro_usd >= 0"
+        },
+        "job_attempts_actual_cost_micro_usd_check": {
+          "name": "job_attempts_actual_cost_micro_usd_check",
+          "value": "actual_cost_micro_usd >= 0"
+        },
+        "job_attempts_cost_status_check": {
+          "name": "job_attempts_cost_status_check",
+          "value": "cost_status = ANY (ARRAY['NONE'::text, 'EXPOSED'::text, 'CONFIRMED'::text, 'NOT_BILLABLE'::text, 'UNKNOWN'::text])"
+        },
+        "job_attempts_exposure_micro_usd_check": {
+          "name": "job_attempts_exposure_micro_usd_check",
+          "value": "exposure_micro_usd >= 0"
+        },
+        "job_attempts_failure_code_check": {
+          "name": "job_attempts_failure_code_check",
+          "value": "failure_code ~ '^[A-Z][A-Z0-9_]{1,63}$'::text"
+        },
+        "job_attempts_budget_before_submit_ck": {
+          "name": "job_attempts_budget_before_submit_ck",
+          "value": "(phase = 'PREPARED'::text) OR ((budget_month IS NOT NULL) AND (submitted_at IS NOT NULL))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.jobs": {
+      "name": "jobs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_by": {
+          "name": "requested_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service": {
+          "name": "service",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "normalized_input": {
+          "name": "normalized_input",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "request_digest": {
+          "name": "request_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "digest_key_version": {
+          "name": "digest_key_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pricing_rule_id": {
+          "name": "pricing_rule_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pricing_version": {
+          "name": "pricing_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reserved_credits": {
+          "name": "reserved_credits",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "charged_credits": {
+          "name": "charged_credits",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "max_authorized_credits": {
+          "name": "max_authorized_credits",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "billing_details": {
+          "name": "billing_details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'ACCEPTED'"
+        },
+        "current_attempt_id": {
+          "name": "current_attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "execution_token": {
+          "name": "execution_token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_expires_at": {
+          "name": "lease_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_dispatch_at": {
+          "name": "last_dispatch_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dispatch_retry_after": {
+          "name": "dispatch_retry_after",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dispatch_deadline": {
+          "name": "dispatch_deadline",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resolution_deadline": {
+          "name": "resolution_deadline",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "safe_error_code": {
+          "name": "safe_error_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "internal_error_code": {
+          "name": "internal_error_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "storage_cleared_at": {
+          "name": "storage_cleared_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "jobs_accepted_scan_idx": {
+          "name": "jobs_accepted_scan_idx",
+          "columns": [
+            {
+              "expression": "dispatch_deadline",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "(status = 'ACCEPTED'::text)",
+          "concurrently": false
+        },
+        "jobs_active_per_org_idx": {
+          "name": "jobs_active_per_org_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "(status = ANY (ARRAY['ACCEPTED'::text, 'PROCESSING'::text]))",
+          "concurrently": false
+        },
+        "jobs_org_history_idx": {
+          "name": "jobs_org_history_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "jobs_processing_scan_idx": {
+          "name": "jobs_processing_scan_idx",
+          "columns": [
+            {
+              "expression": "lease_expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "(status = 'PROCESSING'::text)",
+          "concurrently": false
+        },
+        "jobs_project_idx": {
+          "name": "jobs_project_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "(project_id IS NOT NULL)",
+          "concurrently": false
+        },
+        "jobs_reconciling_scan_idx": {
+          "name": "jobs_reconciling_scan_idx",
+          "columns": [
+            {
+              "expression": "resolution_deadline",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "(status = 'RECONCILING'::text)",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "jobs_org_id_fkey": {
+          "name": "jobs_org_id_fkey",
+          "tableFrom": "jobs",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "tableTo": "organizations",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "jobs_requester_member_fk": {
+          "name": "jobs_requester_member_fk",
+          "tableFrom": "jobs",
+          "columnsFrom": [
+            "org_id",
+            "requested_by"
+          ],
+          "tableTo": "memberships",
+          "columnsTo": [
+            "org_id",
+            "user_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "jobs_project_fk": {
+          "name": "jobs_project_fk",
+          "tableFrom": "jobs",
+          "columnsFrom": [
+            "project_id",
+            "org_id"
+          ],
+          "tableTo": "projects",
+          "columnsTo": [
+            "id",
+            "org_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "jobs_pricing_rule_fk": {
+          "name": "jobs_pricing_rule_fk",
+          "tableFrom": "jobs",
+          "columnsFrom": [
+            "pricing_rule_id",
+            "service"
+          ],
+          "tableTo": "pricing_rules",
+          "columnsTo": [
+            "id",
+            "service"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "jobs_pricing_version_fk": {
+          "name": "jobs_pricing_version_fk",
+          "tableFrom": "jobs",
+          "columnsFrom": [
+            "pricing_rule_id",
+            "pricing_version"
+          ],
+          "tableTo": "pricing_rule_ledger",
+          "columnsTo": [
+            "pricing_rule_id",
+            "version"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "jobs_id_org_uq": {
+          "name": "jobs_id_org_uq",
+          "columns": [
+            "id",
+            "org_id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "jobs_idempotency_uq": {
+          "name": "jobs_idempotency_uq",
+          "columns": [
+            "org_id",
+            "requested_by",
+            "idempotency_key"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "jobs_idempotency_key_check": {
+          "name": "jobs_idempotency_key_check",
+          "value": "(length(idempotency_key) >= 1) AND (length(idempotency_key) <= 200)"
+        },
+        "jobs_reserved_credits_check": {
+          "name": "jobs_reserved_credits_check",
+          "value": "reserved_credits > 0"
+        },
+        "jobs_charged_credits_check": {
+          "name": "jobs_charged_credits_check",
+          "value": "charged_credits >= 0"
+        },
+        "jobs_max_authorized_credits_check": {
+          "name": "jobs_max_authorized_credits_check",
+          "value": "max_authorized_credits > 0"
+        },
+        "jobs_billing_details_check": {
+          "name": "jobs_billing_details_check",
+          "value": "jsonb_typeof(billing_details) = 'object'::text"
+        },
+        "jobs_status_check": {
+          "name": "jobs_status_check",
+          "value": "status = ANY (ARRAY['ACCEPTED'::text, 'PROCESSING'::text, 'RECONCILING'::text, 'COMPLETED'::text, 'FAILED'::text])"
+        },
+        "jobs_safe_error_code_check": {
+          "name": "jobs_safe_error_code_check",
+          "value": "safe_error_code ~ '^[A-Z][A-Z0-9_]{1,63}$'::text"
+        },
+        "jobs_internal_error_code_check": {
+          "name": "jobs_internal_error_code_check",
+          "value": "internal_error_code ~ '^[A-Z][A-Z0-9_]{1,63}$'::text"
+        },
+        "jobs_reserved_within_auth_ck": {
+          "name": "jobs_reserved_within_auth_ck",
+          "value": "reserved_credits <= max_authorized_credits"
+        },
+        "jobs_charge_within_reserved_ck": {
+          "name": "jobs_charge_within_reserved_ck",
+          "value": "(charged_credits IS NULL) OR (charged_credits <= reserved_credits)"
+        },
+        "jobs_charged_iff_completed_ck": {
+          "name": "jobs_charged_iff_completed_ck",
+          "value": "(status = 'COMPLETED'::text) = (charged_credits IS NOT NULL)"
+        },
+        "jobs_processing_has_owner_ck": {
+          "name": "jobs_processing_has_owner_ck",
+          "value": "(status <> 'PROCESSING'::text) OR ((execution_token IS NOT NULL) AND (lease_expires_at IS NOT NULL))"
+        },
+        "jobs_reconciling_has_deadline_ck": {
+          "name": "jobs_reconciling_has_deadline_ck",
+          "value": "(status <> 'RECONCILING'::text) OR (resolution_deadline IS NOT NULL)"
+        },
+        "jobs_terminal_finished_ck": {
+          "name": "jobs_terminal_finished_ck",
+          "value": "(status = ANY (ARRAY['COMPLETED'::text, 'FAILED'::text])) = (finished_at IS NOT NULL)"
+        },
+        "jobs_failed_has_error_ck": {
+          "name": "jobs_failed_has_error_ck",
+          "value": "(status <> 'FAILED'::text) OR (safe_error_code IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.memberships": {
+      "name": "memberships",
+      "schema": "",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "memberships_user_idx": {
+          "name": "memberships_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "memberships_org_id_fkey": {
+          "name": "memberships_org_id_fkey",
+          "tableFrom": "memberships",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "tableTo": "organizations",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "memberships_user_id_fkey": {
+          "name": "memberships_user_id_fkey",
+          "tableFrom": "memberships",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "memberships_pkey": {
+          "name": "memberships_pkey",
+          "columns": [
+            "org_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "memberships_role_check": {
+          "name": "memberships_role_check",
+          "value": "role = ANY (ARRAY['OWNER'::text, 'MEMBER'::text])"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.organizations": {
+      "name": "organizations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "organizations_kind_check": {
+          "name": "organizations_kind_check",
+          "value": "kind = ANY (ARRAY['PERSONAL'::text, 'TEAM'::text])"
+        },
+        "organizations_name_check": {
+          "name": "organizations_name_check",
+          "value": "(length(name) >= 1) AND (length(name) <= 200)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.platform_admins": {
+      "name": "platform_admins",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "granted_by": {
+          "name": "granted_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "platform_admins_user_id_fkey": {
+          "name": "platform_admins_user_id_fkey",
+          "tableFrom": "platform_admins",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "platform_admins_granted_by_fkey": {
+          "name": "platform_admins_granted_by_fkey",
+          "tableFrom": "platform_admins",
+          "columnsFrom": [
+            "granted_by"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.platform_budgets": {
+      "name": "platform_budgets",
+      "schema": "",
+      "columns": {
+        "month": {
+          "name": "month",
+          "type": "date",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "limit_micro_usd": {
+          "name": "limit_micro_usd",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "committed_micro_usd": {
+          "name": "committed_micro_usd",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "reserved_micro_usd": {
+          "name": "reserved_micro_usd",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "platform_budgets_month_check": {
+          "name": "platform_budgets_month_check",
+          "value": "EXTRACT(day FROM month) = (1)::numeric"
+        },
+        "platform_budgets_limit_micro_usd_check": {
+          "name": "platform_budgets_limit_micro_usd_check",
+          "value": "limit_micro_usd >= 0"
+        },
+        "platform_budgets_committed_micro_usd_check": {
+          "name": "platform_budgets_committed_micro_usd_check",
+          "value": "committed_micro_usd >= 0"
+        },
+        "platform_budgets_reserved_micro_usd_check": {
+          "name": "platform_budgets_reserved_micro_usd_check",
+          "value": "reserved_micro_usd >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pricing_rule_ledger": {
+      "name": "pricing_rule_ledger",
+      "schema": "",
+      "columns": {
+        "pricing_rule_id": {
+          "name": "pricing_rule_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credits_per_unit": {
+          "name": "credits_per_unit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "output_ms_per_input_token": {
+          "name": "output_ms_per_input_token",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "estimation_policy": {
+          "name": "estimation_policy",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_cost_micro_usd_per_unit": {
+          "name": "provider_cost_micro_usd_per_unit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "pricing_rule_ledger_pricing_rule_id_fkey": {
+          "name": "pricing_rule_ledger_pricing_rule_id_fkey",
+          "tableFrom": "pricing_rule_ledger",
+          "columnsFrom": [
+            "pricing_rule_id"
+          ],
+          "tableTo": "pricing_rules",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "pricing_rule_ledger_created_by_fkey": {
+          "name": "pricing_rule_ledger_created_by_fkey",
+          "tableFrom": "pricing_rule_ledger",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "pricing_rule_ledger_pkey": {
+          "name": "pricing_rule_ledger_pkey",
+          "columns": [
+            "pricing_rule_id",
+            "version"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "pricing_rule_ledger_version_check": {
+          "name": "pricing_rule_ledger_version_check",
+          "value": "version > 0"
+        },
+        "pricing_rule_ledger_credits_per_unit_check": {
+          "name": "pricing_rule_ledger_credits_per_unit_check",
+          "value": "credits_per_unit > 0"
+        },
+        "pricing_rule_ledger_output_ms_per_input_token_check": {
+          "name": "pricing_rule_ledger_output_ms_per_input_token_check",
+          "value": "output_ms_per_input_token > 0"
+        },
+        "pricing_rule_ledger_provider_cost_micro_usd_per_unit_check": {
+          "name": "pricing_rule_ledger_provider_cost_micro_usd_per_unit_check",
+          "value": "provider_cost_micro_usd_per_unit >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pricing_rules": {
+      "name": "pricing_rules",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "service": {
+          "name": "service",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "billing_unit": {
+          "name": "billing_unit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pricing_rules_provider_idx": {
+          "name": "pricing_rules_provider_idx",
+          "columns": [
+            {
+              "expression": "provider",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "pricing_rules_created_by_fkey": {
+          "name": "pricing_rules_created_by_fkey",
+          "tableFrom": "pricing_rules",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pricing_rules_id_service_uq": {
+          "name": "pricing_rules_id_service_uq",
+          "columns": [
+            "id",
+            "service"
+          ],
+          "nullsNotDistinct": false
+        },
+        "pricing_rules_model_uq": {
+          "name": "pricing_rules_model_uq",
+          "columns": [
+            "service",
+            "model"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pricing_rules_service_check": {
+          "name": "pricing_rules_service_check",
+          "value": "service = ANY (ARRAY['tts'::text, 'voice_design'::text, 'sfx'::text, 'bgm'::text])"
+        },
+        "pricing_rules_provider_check": {
+          "name": "pricing_rules_provider_check",
+          "value": "provider = ANY (ARRAY['mock'::text, 'gemini'::text, 'openrouter'::text])"
+        },
+        "pricing_rules_billing_unit_check": {
+          "name": "pricing_rules_billing_unit_check",
+          "value": "billing_unit = ANY (ARRAY['PER_OUTPUT_MINUTE'::text, 'PER_ITEM'::text])"
+        },
+        "pricing_rules_unit_matches_service_ck": {
+          "name": "pricing_rules_unit_matches_service_ck",
+          "value": "((service = ANY (ARRAY['tts'::text, 'sfx'::text, 'bgm'::text])) AND (billing_unit = 'PER_OUTPUT_MINUTE'::text)) OR ((service = 'voice_design'::text) AND (billing_unit = 'PER_ITEM'::text))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.projects": {
+      "name": "projects",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'ACTIVE'"
+        },
+        "prior_status": {
+          "name": "prior_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trashed_at": {
+          "name": "trashed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "purge_after": {
+          "name": "purge_after",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "projects_active_name_uq": {
+          "name": "projects_active_name_uq",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": true,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(name)",
+              "isExpression": true,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "(status = 'ACTIVE')",
+          "concurrently": false
+        },
+        "projects_org_idx": {
+          "name": "projects_org_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "projects_purge_due_idx": {
+          "name": "projects_purge_due_idx",
+          "columns": [
+            {
+              "expression": "purge_after",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "status = 'TRASHED'",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "projects_org_id_fkey": {
+          "name": "projects_org_id_fkey",
+          "tableFrom": "projects",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "tableTo": "organizations",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "projects_creator_member_fk": {
+          "name": "projects_creator_member_fk",
+          "tableFrom": "projects",
+          "columnsFrom": [
+            "org_id",
+            "created_by"
+          ],
+          "tableTo": "memberships",
+          "columnsTo": [
+            "org_id",
+            "user_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "projects_id_org_uq": {
+          "name": "projects_id_org_uq",
+          "columns": [
+            "id",
+            "org_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "projects_name_check": {
+          "name": "projects_name_check",
+          "value": "(status = 'DELETED' AND name IS NULL) OR (status <> 'DELETED' AND name IS NOT NULL AND length(name) BETWEEN 1 AND 200)"
+        },
+        "projects_lifecycle": {
+          "name": "projects_lifecycle",
+          "value": "status IN ('ACTIVE','ARCHIVED','TRASHED','PURGE_PENDING','DELETED')\n    AND ((status IN ('TRASHED','PURGE_PENDING','DELETED')) = (trashed_at IS NOT NULL AND purge_after IS NOT NULL))\n    AND ((status = 'DELETED') = (deleted_at IS NOT NULL))\n    AND (status <> 'TRASHED' OR (prior_status IS NOT NULL AND prior_status IN ('ACTIVE','ARCHIVED')))"
+        },
+        "projects_description_check": {
+          "name": "projects_description_check",
+          "value": "(description IS NULL) OR (length(description) <= 2000)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.provider_controls": {
+      "name": "provider_controls",
+      "schema": "",
+      "columns": {
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "paused_reason": {
+          "name": "paused_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paused_at": {
+          "name": "paused_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "provider_controls_updated_by_users_id_fk": {
+          "name": "provider_controls_updated_by_users_id_fk",
+          "tableFrom": "provider_controls",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.storage_inventory": {
+      "name": "storage_inventory",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "state": {
+          "name": "state",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "storage_inventory_singleton_ck": {
+          "name": "storage_inventory_singleton_ck",
+          "value": "id = 'workspace'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issuer": {
+          "name": "issuer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "auth_sub": {
+          "name": "auth_sub",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "users_org_id_fkey": {
+          "name": "users_org_id_fkey",
+          "tableFrom": "users",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "tableTo": "organizations",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "users_org_uq": {
+          "name": "users_org_uq",
+          "columns": [
+            "org_id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "users_identity_uq": {
+          "name": "users_identity_uq",
+          "columns": [
+            "issuer",
+            "auth_sub"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "views": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

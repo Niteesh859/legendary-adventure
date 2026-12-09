@@ -61,6 +61,17 @@ test("mock pricing rounds each meter and the buffer using exact integers", () =>
       },
     ),
   ).toThrow("Pricing is unavailable");
+  const olderPolicy = checkedPrice({
+    ...price,
+    estimation_policy: { ...price.estimation_policy, max_output_ms: 180_000 },
+  });
+  expect(
+    estimateCredits({ text: "x", voice_id: "narrator" }, olderPolicy).snapshot
+      .estimated_output_ms,
+  ).toBe("20000");
+  expect(() =>
+    estimateCredits({ text: "1234567", voice_id: "narrator" }, olderPolicy),
+  ).toThrow("Input exceeds model limits");
   expect(() => checkedPrice({ ...price, estimation_policy: null })).toThrow(
     "Pricing is unavailable",
   );

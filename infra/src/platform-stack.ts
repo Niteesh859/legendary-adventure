@@ -111,6 +111,7 @@ export class PlatformStack extends Stack {
       APP_ENV: stage,
       PROVIDER_MODE: "mock",
       LIVE_GENERATION_ENABLED: "false",
+      PHASE4_DEV_PREVIEW: String(config.phase4DevPreview),
       S3_BUCKET_NAME: bucket.bucketName,
       SQS_QUEUE_URL: generation.queueUrl,
       SSM_PARAMETER_PREFIX: parameterPrefix,
@@ -119,6 +120,12 @@ export class PlatformStack extends Stack {
       parameterName: `${parameterPrefix}/config/live-generation-enabled`,
       stringValue: "false",
     });
+    const previewJob = config.phase4DevPreview
+      ? new ssm.StringParameter(this, "GeminiPreviewJob", {
+          parameterName: `${parameterPrefix}/config/gemini-preview-job`,
+          stringValue: "disabled",
+        })
+      : undefined;
 
     const createFunction = (
       kind: "Api" | "Worker",
@@ -196,9 +203,32 @@ export class PlatformStack extends Stack {
       new iam.PolicyStatement({
         actions: ["s3:ListBucket"],
         resources: [bucket.bucketArn],
-        conditions: { StringLike: { "s3:prefix": ["org/*"] } },
+        conditions: config.phase4DevPreview
+          ? undefined
+          : { StringLike: { "s3:prefix": ["org/*"] } },
       }),
     );
+    if (previewJob) {
+      worker.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ["s3:GetBucketVersioning"],
+          resources: [bucket.bucketArn],
+        }),
+      );
+      worker.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ["ssm:GetParameter"],
+          resources: [
+            previewJob.parameterArn,
+            this.formatArn({
+              service: "ssm",
+              resource: "parameter",
+              resourceName: `${parameterPrefix.slice(1)}/config/live-generation-enabled`,
+            }),
+          ],
+        }),
+      );
+    }
     const readSecrets = (fn: lambda.Function, names: string[]) => {
       const resources = names.map((secret) =>
         this.formatArn({
@@ -226,7 +256,11 @@ export class PlatformStack extends Stack {
     readSecrets(api, ["database-url", "job-digest/*"]);
     readSecrets(worker, ["database-url", "gemini-api-key"]);
     topic.grantPublish(worker);
-    const mapping = { batchSize: 1, maxConcurrency: 2, enabled: false };
+    const mapping = {
+      batchSize: 1,
+      maxConcurrency: 2,
+      enabled: config.phase4DevPreview,
+    };
     worker.addEventSource(new SqsEventSource(generation, mapping));
     worker.addEventSource(new SqsEventSource(deadLetter, mapping));
     worker.configureAsyncInvoke({
@@ -265,7 +299,10 @@ export class PlatformStack extends Stack {
     new scheduler.CfnSchedule(this, "Maintenance", {
       name: `${name}-maintenance`,
       groupName: group.ref,
-      state: config.maintenanceSmoke ? "ENABLED" : "DISABLED",
+      state:
+        config.maintenanceSmoke || config.phase4DevPreview
+          ? "ENABLED"
+          : "DISABLED",
       scheduleExpression: "rate(15 minutes)",
       flexibleTimeWindow: { mode: "OFF" },
       target: {
@@ -341,6 +378,7 @@ export class PlatformStack extends Stack {
       group: group.ref,
       stage,
       topic,
+      maintenanceActive: config.phase4DevPreview,
     });
     if (config.githubRepo)
       configureDeploymentRole(this, config.githubRepo, stage, qualifier);

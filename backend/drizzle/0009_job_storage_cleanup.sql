@@ -1,0 +1,1 @@
+ALTER TABLE "jobs" ADD COLUMN "storage_cleared_at" timestamp with time zone;

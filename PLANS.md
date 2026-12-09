@@ -26,6 +26,10 @@ For a cross-module task, schema change, finance/authorization/recovery feature, 
 
 Stop at genuine approval or decision gates, complete independent local work, then summarize. Do not treat a plan as permission to deploy or an unchecked phase as permission to implement future phases.
 
+## Milestone checks and phase closeout
+
+Record implementation and verification evidence after each milestone. Apply RULES.md R7 when the full phase is ready for review. Record independent findings, fixes, re-review, and phase-level evidence in the active plan. Keep the next phase pending until the operator approves the reviewed outcome.
+
 ## First milestone
 
 Inspect actual repository; if documentation-only, implement Phase 0 local foundation first. Establish the independent package scripts and lockfiles, strict TS, Express app/server separation, health test, local isolated Postgres, validated env and mock configuration. Add minimal frontend directory/skeleton only. Do not implement full credits, live AI or frontend screens in this milestone. Phase 1 begins once Phase 0 evidence is recorded; CDK synth/assertions are local by default and must not rely on live secrets or implicit AWS context lookups.

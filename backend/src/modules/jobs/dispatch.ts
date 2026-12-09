@@ -37,10 +37,11 @@ export async function repairAcceptedJobs(
   send: SendGeneration | undefined,
   cooldown: number,
   batchSize: number,
+  deadline = Infinity,
 ) {
   const select = `SELECT j.id AS job_id,j.org_id FROM jobs j
     WHERE j.status='ACCEPTED' AND j.current_attempt_id IS NULL AND j.execution_token IS NULL
-      AND j.billing_details->>'provider'='mock' AND j.billing_details->>'schema_version'='1'`;
+      AND j.billing_details->>'provider' IN ('mock','gemini') AND j.billing_details->>'schema_version'='1'`;
   const expired = await pool.query<DispatchTarget>(
     `${select} AND j.dispatch_deadline <= statement_timestamp()
       ORDER BY j.dispatch_deadline,j.id LIMIT $1`,
@@ -49,6 +50,7 @@ export async function repairAcceptedJobs(
   const result = { expired: 0, sent: 0, deferred: 0, skipped: 0 };
   let failed = 0;
   for (const { org_id, job_id } of expired.rows) {
+    if (Date.now() >= deadline) break;
     try {
       const { released } = (
         await pool.query<{ released: boolean }>(
@@ -62,11 +64,11 @@ export async function repairAcceptedJobs(
       failed++;
     }
   }
-  if (send) {
+  if (send && Date.now() < deadline) {
     const ready = await pool.query<DispatchTarget>(
       `${select} AND j.dispatch_deadline > statement_timestamp()
         AND (j.dispatch_retry_after IS NULL OR j.dispatch_retry_after <= statement_timestamp())
-        AND EXISTS (SELECT 1 FROM provider_controls WHERE provider='mock' AND enabled)
+        AND EXISTS (SELECT 1 FROM provider_controls WHERE provider=(j.billing_details->>'provider') AND enabled)
         AND EXISTS (SELECT 1 FROM organizations o WHERE o.id=j.org_id AND o.is_active)
         AND (j.project_id IS NULL OR EXISTS (
           SELECT 1 FROM projects p WHERE p.org_id=j.org_id AND p.id=j.project_id AND p.status='ACTIVE'))
@@ -75,6 +77,7 @@ export async function repairAcceptedJobs(
       [batchSize],
     );
     for (const target of ready.rows) {
+      if (Date.now() >= deadline) break;
       try {
         result[await dispatchAcceptedJob(pool, target, send, cooldown)]++;
       } catch {

@@ -12,7 +12,7 @@ export type EmulatorLocation = "host" | "container";
 const hostEndpoint = "https://127.0.0.1:9297";
 const containerEndpoint = "https://emulator:9297";
 
-export async function localSqs(
+export async function localEmulatorConnection(
   location: EmulatorLocation,
   hostStatePath = ".phase1b/emulator-home",
 ) {
@@ -26,10 +26,9 @@ export async function localSqs(
   if (!accessKeyId || !secretAccessKey)
     throw new Error("Missing local emulator credentials");
 
-  return new SQSClient({
+  return {
     region: "ap-southeast-2",
     endpoint: location === "host" ? hostEndpoint : containerEndpoint,
-    useQueueUrlAsEndpoint: false,
     credentials: { accessKeyId, secretAccessKey },
     maxAttempts: 1,
     requestHandler: {
@@ -43,6 +42,16 @@ export async function localSqs(
           checkServerIdentity("127.0.0.1", certificate),
       }),
     },
+  };
+}
+
+export async function localSqs(
+  location: EmulatorLocation,
+  hostStatePath?: string,
+) {
+  return new SQSClient({
+    ...(await localEmulatorConnection(location, hostStatePath)),
+    useQueueUrlAsEndpoint: false,
   });
 }
 
@@ -80,11 +89,30 @@ export function generationSender(
 
 export function localGenerationSender(location: EmulatorLocation) {
   let opening: Promise<SQSClient> | undefined;
+  const scratch = process.env.LOCAL_GENERATION_QUEUE_NAME;
+  const queue =
+    scratch && /^film-local-gemini-[0-9]{4,5}-generation$/.test(scratch)
+      ? scratch
+      : "film-local-generation";
   return generationSender(() => {
     opening ??= localSqs(location).catch((error: unknown) => {
       opening = undefined;
       throw error;
     });
     return opening;
-  }, "film-local-generation");
+  }, queue);
 }
+
+let deployedClient: SQSClient | undefined;
+export const sendDeployedGeneration: SendGeneration = async (jobId) => {
+  const queueUrl = process.env.SQS_QUEUE_URL;
+  if (!queueUrl) throw new Error("Generation queue unavailable");
+  deployedClient ??= new SQSClient({ maxAttempts: 1 });
+  await deployedClient.send(
+    new SendMessageCommand({
+      QueueUrl: queueUrl,
+      MessageBody: JSON.stringify({ schema_version: 1, job_id: jobId }),
+    }),
+    { abortSignal: AbortSignal.timeout(2_500) },
+  );
+};

@@ -39,5 +39,11 @@ Run applicable lint, typecheck, unit tests, integration tests and builds using a
 
 Flag tenant bypass, credit double settlement, missing fences or idempotency, paid-call retries, premature publication or deletion, unknown provider expense treated as zero, secrets/creative data leakage, incompatible schema changes, and unauthorized cloud operations. Require a concrete repro or failure scenario and a test for material findings. Formatting belongs in lint, not review noise.
 
+### Independent phase review
+
+The main agent owns planning, implementation, testing, and documentation. Run and record verification for each milestone. After implementing and verifying the complete phase, spawn a read-only review subagent in a separate context. Use medium reasoning by default and use lower effort when sufficient. Use higher effort only at the operator's explicit request. Give the reviewer the approved scope, baseline, and checkout paths. The reviewer must inspect the requirements, applicable ADRs, milestone plan, source, migrations, API contracts, and test assertions directly. Follow the review and re-review protocol in RULES.md R7.
+
+Fix confirmed issues within the approved scope, rerun affected checks, and request independent re-review of the fixes. Get operator approval before changing the approved requirements or architecture. Keep the phase open while a blocking finding remains or independent review is pending. Present the implementation, findings, fixes, test results, and remaining risks, then stop for explicit operator approval before starting the next phase.
+
 ## Local-first development
 Use the approved Phase 1B environment in LOCAL_DEVELOPMENT.md for local AWS integration. Run local clients with isolated emulator credentials, explicit loopback endpoints and mock AI. Phase 1A remains the deployment contract. Cloud acceptance is deferred until specific operator approval.

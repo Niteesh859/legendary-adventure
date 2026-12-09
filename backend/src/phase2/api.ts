@@ -244,6 +244,19 @@ async function assetAction(
       [org, id],
     );
   } else {
+    if (
+      asset.trashed_by_project &&
+      (
+        await db.query(
+          "SELECT 1 FROM projects WHERE id=$1 AND org_id=$2 AND status IN ('PURGE_PENDING','DELETED')",
+          [asset.trashed_by_project, org],
+        )
+      ).rowCount
+    )
+      throw conflict(
+        "INVALID_STATE",
+        "Parent project purge prevents restoration",
+      );
     await db.query(
       `UPDATE assets SET deletion_status='ACTIVE',deletion_requested_at=NULL,purge_after=NULL,trashed_by_project=NULL,
       project_id=CASE WHEN EXISTS (SELECT 1 FROM projects p WHERE p.id=assets.project_id AND p.org_id=assets.org_id AND p.status IN ('ACTIVE','ARCHIVED')) THEN project_id ELSE NULL END

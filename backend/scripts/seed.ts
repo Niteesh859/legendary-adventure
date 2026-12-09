@@ -657,7 +657,8 @@ try {
     for (const month of months)
       await tx
         .insert(t.platformBudgets)
-        .values({ month, limitMicroUsd: 5_000_000n });
+        .values({ month, limitMicroUsd: 5_000_000n })
+        .onConflictDoNothing();
 
     // 5. Ledger helper -------------------------------------------------------------------------
     type Entry = typeof t.creditLedger.$inferInsert;

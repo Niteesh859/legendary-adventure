@@ -19,6 +19,11 @@ try {
     await db.query(
       "INSERT INTO provider_controls(provider,enabled) VALUES ('mock',true) ON CONFLICT DO NOTHING",
     );
+    await db.query(
+      `INSERT INTO platform_budgets(month,limit_micro_usd)
+       VALUES (date_trunc('month', now() AT TIME ZONE 'UTC')::date, 5000000)
+       ON CONFLICT DO NOTHING`,
+    );
     const inserted = await db.query<{ id: string }>(
       `INSERT INTO pricing_rules(service,provider,model,billing_unit,enabled)
        VALUES ('tts','mock','mock-tts-v1','PER_OUTPUT_MINUTE',true) ON CONFLICT DO NOTHING RETURNING id`,

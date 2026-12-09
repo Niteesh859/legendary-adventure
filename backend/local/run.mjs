@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { readFile } from "node:fs/promises";
+import { parseEnv } from "node:util";
 import { Client } from "pg";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { handler as worker } from "../build/lambda/worker/index.cjs";
 import { clients, seed, queues, localUrl, Bucket } from "./services.mjs";
 import { gateway } from "./gateway.mjs";
+import { pollLocalQueue } from "./queue-poll.mts";
 import { checkEncoding, generateMockAudio } from "./audio.mjs";
 
 const tick = () =>
@@ -117,28 +120,6 @@ async function bundledApiTest() {
   );
 }
 
-async function poll(sqs, queue) {
-  const { Messages = [] } = await sqs.receiveMessage({
-    QueueUrl: localUrl(queue.QueueUrl),
-    MaxNumberOfMessages: 1,
-  });
-  const msg = Messages[0];
-  if (!msg) return;
-  await worker({
-    Records: [
-      {
-        eventSource: "aws:sqs",
-        eventSourceARN: queue.arn,
-        messageId: msg.MessageId,
-        body: msg.Body,
-      },
-    ],
-  });
-  await sqs.deleteMessage({
-    QueueUrl: queue.QueueUrl,
-    ReceiptHandle: msg.ReceiptHandle,
-  });
-}
 async function queueTest(sqs) {
   const { main, dlq } = await queues(sqs, "probe-" + randomUUID());
   process.env.SQS_GENERATION_ARN = main.arn;
@@ -152,13 +133,13 @@ async function queueTest(sqs) {
       deadLetters = 0;
     for (let i = 0; i < 16 && deadLetters < 2; i++) {
       try {
-        await poll(sqs, main);
+        await pollLocalQueue(sqs, main, worker);
       } catch (e) {
         assert.match(e.message, /Generation handling is disabled/);
         failures++;
       }
       try {
-        await poll(sqs, dlq);
+        await pollLocalQueue(sqs, dlq, worker);
       } catch (e) {
         assert.match(e.message, /Dead-letter handling is disabled/);
         deadLetters++;
@@ -339,12 +320,62 @@ switch (process.argv[2]) {
     process.env.LOCAL_DISPATCH_MAINTENANCE = "true";
     await tick();
     break;
+  case "gemini-queue": {
+    const port = process.argv[3];
+    if (!/^[0-9]{4,5}$/.test(port ?? ""))
+      throw Error("Expected the Gemini scratch gateway port");
+    const { sqs } = await clients();
+    await queues(sqs, "film-local-gemini-" + port);
+    sqs.destroy();
+    break;
+  }
+  case "poll-gemini": {
+    const [port, job, ceiling] = process.argv.slice(3);
+    if (
+      !/^[0-9]{4,5}$/.test(port ?? "") ||
+      !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(job ?? "") ||
+      !/^[1-9][0-9]{0,18}$/.test(ceiling ?? "")
+    )
+      throw Error(
+        "Expected the Gemini scratch port, authorized job ID and ceiling in micro-USD",
+      );
+    const key = parseEnv(
+      await readFile(new URL("../.env", import.meta.url), "utf8"),
+    ).GEMINI_API_KEY;
+    if (!key) throw Error("Gemini key is unavailable");
+    const { sqs } = await clients();
+    const { main } = await queues(sqs, "film-local-gemini-" + port);
+    process.env.SQS_GENERATION_ARN = main.arn;
+    process.env.LOCAL_MOCK_WORKER_ENABLED = "true";
+    process.env.LOCAL_GEMINI_JOB_ID = job;
+    process.env.LOCAL_GEMINI_MAX_MICRO_USD = ceiling;
+    process.env.GEMINI_API_KEY = key;
+    try {
+      const received = await pollLocalQueue(sqs, main, (event) => {
+        if (JSON.parse(event.Records[0].body).job_id !== job)
+          throw Error(
+            "Queue delivery does not match the authorized Gemini job",
+          );
+        return worker(event);
+      });
+      if (!received) throw Error("The scratch generation queue is empty");
+    } finally {
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.LOCAL_GEMINI_JOB_ID;
+      delete process.env.LOCAL_GEMINI_MAX_MICRO_USD;
+      sqs.destroy();
+    }
+    break;
+  }
   case "poll": {
     const { sqs } = await clients();
     const { main, dlq } = await queues(sqs, "film-local");
     process.env.SQS_GENERATION_ARN = main.arn;
     process.env.SQS_DLQ_ARN = dlq.arn;
-    const results = await Promise.allSettled([poll(sqs, main), poll(sqs, dlq)]);
+    const results = await Promise.allSettled([
+      pollLocalQueue(sqs, main, worker),
+      pollLocalQueue(sqs, dlq, worker),
+    ]);
     for (const result of results)
       if (result.status === "rejected") throw result.reason;
     break;

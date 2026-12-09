@@ -353,3 +353,64 @@ test("production has retained data and an explicit account and optional environm
     },
   });
 });
+
+test("Phase 4 preview enables only the explicit dev stack and defaults provider spending off", () => {
+  assert.throws(() => readConfig({ FILM_ASSETS_PHASE4_DEV_PREVIEW: "true" }));
+  assert.throws(
+    () =>
+      readConfig({
+        FILM_ASSETS_STAGE: "prod",
+        FILM_ASSETS_ACCOUNT: "111111111111",
+        FILM_ASSETS_PHASE4_DEV_PREVIEW: "true",
+      }),
+    /Phase 4 preview/,
+  );
+  const { stack } = createApp(
+    readConfig({
+      FILM_ASSETS_ACCOUNT: "111111111111",
+      FILM_ASSETS_PHASE4_DEV_PREVIEW: "true",
+    }),
+  );
+  const preview = Template.fromStack(stack);
+  preview.resourceCountIs("AWS::Lambda::Function", 2);
+  preview.resourcePropertiesCountIs(
+    "AWS::Lambda::EventSourceMapping",
+    {
+      Enabled: true,
+      BatchSize: 1,
+      ScalingConfig: { MaximumConcurrency: 2 },
+    },
+    2,
+  );
+  preview.hasResourceProperties("AWS::SSM::Parameter", {
+    Name: "/film-assets/dev/config/gemini-preview-job",
+    Value: "disabled",
+  });
+  preview.hasResourceProperties("AWS::SSM::Parameter", {
+    Name: "/film-assets/dev/config/live-generation-enabled",
+    Value: "false",
+  });
+  preview.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "film-assets-dev-worker",
+    Environment: {
+      Variables: {
+        PHASE4_DEV_PREVIEW: "true",
+        LIVE_GENERATION_ENABLED: "false",
+        GEMINI_API_KEY: Match.absent(),
+      },
+    },
+  });
+  preview.hasResourceProperties("AWS::Scheduler::Schedule", {
+    State: "ENABLED",
+  });
+  preview.hasResourceProperties("AWS::IAM::Policy", {
+    PolicyDocument: {
+      Statement: Match.arrayWith([
+        Match.objectLike({
+          Action: "s3:GetBucketVersioning",
+          Resource: Match.anyValue(),
+        }),
+      ]),
+    },
+  });
+});

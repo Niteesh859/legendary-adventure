@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { maxWavDurationMs } from "../audio/mock-wav.js";
 import { ApiError } from "../../common/api-error.js";
 import {
   maxPgBigint,
@@ -8,6 +9,14 @@ import {
 } from "../jobs/contracts.js";
 
 const nonnegativeDecimal = z.union([z.literal("0"), positiveDecimal]);
+export const geminiModel = "gemini-3.8-flash-tts";
+const geminiVoices = ["Kore"] as const;
+export const geminiRateCard = z.strictObject({
+  input_micro_usd_per_million: positiveDecimal,
+  output_micro_usd_per_million: positiveDecimal,
+  valid_until: z.iso.datetime(),
+  max_output_tokens: z.number().int().min(1).max(3000),
+});
 export const mockPricingPolicy = z.strictObject({
   schema_version: z.literal(1),
   voices: z.array(voiceId).min(1).max(100),
@@ -26,7 +35,10 @@ const priceSchema = z.object({
   credits_per_unit: positiveDecimal,
   output_ms_per_input_token: z.number().int().positive(),
   provider_cost_micro_usd_per_unit: nonnegativeDecimal,
-  estimation_policy: mockPricingPolicy,
+  provider: z.enum(["mock", "gemini"]).default("mock"),
+  estimation_policy: mockPricingPolicy.extend({
+    gemini: geminiRateCard.optional(),
+  }),
 });
 export type Price = z.infer<typeof priceSchema>;
 export function checkedPrice(row: unknown): Price {
@@ -41,21 +53,33 @@ const ceil = (value: bigint, divisor: bigint) =>
 
 export function estimateCredits(input: EstimateRequest["input"], price: Price) {
   const policy = price.estimation_policy;
-  if (!policy.voices.includes(input.voice_id))
+  const rates = policy.gemini;
+  if (
+    price.provider === "gemini" &&
+    (price.model !== geminiModel ||
+      !rates ||
+      Date.parse(rates.valid_until) <= Date.now())
+  )
+    throw new ApiError(503, "PRICING_UNAVAILABLE", "Pricing is unavailable");
+  if (
+    !policy.voices.includes(input.voice_id) ||
+    (price.provider === "gemini" &&
+      !geminiVoices.some((voice) => voice === input.voice_id))
+  )
     throw new ApiError(
       400,
       "VOICE_UNAVAILABLE",
       "Voice is unavailable for this model",
     );
 
-  // The mock meter budgets one synthetic input token per UTF-8 byte.
+  // UTF-8 length is a heuristic for the customer estimate, not provider usage.
   const inputUnits = BigInt(
     Buffer.byteLength(input.text) + Buffer.byteLength(input.style ?? ""),
   );
   const outputMs = inputUnits * BigInt(price.output_ms_per_input_token);
   if (
     inputUnits > BigInt(policy.max_input_bytes) ||
-    outputMs > BigInt(policy.max_output_ms)
+    outputMs > BigInt(Math.min(policy.max_output_ms, maxWavDurationMs))
   )
     throw new ApiError(400, "MODEL_INPUT_LIMIT", "Input exceeds model limits");
 
@@ -68,9 +92,14 @@ export function estimateCredits(input: EstimateRequest["input"], price: Price) {
     10_000n,
   );
   const providerEstimate =
-    ceil(inputUnits * BigInt(policy.input_micro_usd_per_thousand), 1_000n) +
-    ceil(outputMs * BigInt(price.provider_cost_micro_usd_per_unit), 60_000n) +
-    BigInt(policy.fixed_fee_micro_usd);
+    price.provider === "gemini" && rates
+      ? geminiExpense(rates, 8192, 16384)
+      : ceil(inputUnits * BigInt(policy.input_micro_usd_per_thousand), 1_000n) +
+        ceil(
+          outputMs * BigInt(price.provider_cost_micro_usd_per_unit),
+          60_000n,
+        ) +
+        BigInt(policy.fixed_fee_micro_usd);
   if (maximum > maxPgBigint || providerEstimate > maxPgBigint)
     throw new ApiError(503, "PRICING_UNAVAILABLE", "Pricing is unavailable");
 
@@ -84,7 +113,7 @@ export function estimateCredits(input: EstimateRequest["input"], price: Price) {
     snapshot: {
       ...quote,
       schema_version: 1,
-      provider: "mock",
+      provider: price.provider,
       model: price.model,
       billing_unit: "PER_OUTPUT_MINUTE",
       credits_per_unit: price.credits_per_unit,
@@ -96,4 +125,16 @@ export function estimateCredits(input: EstimateRequest["input"], price: Price) {
       estimated_provider_micro_usd: providerEstimate.toString(),
     },
   };
+}
+
+export function geminiExpense(
+  rates: z.infer<typeof geminiRateCard>,
+  inputTokens: number,
+  outputTokens: number,
+) {
+  return ceil(
+    BigInt(inputTokens) * BigInt(rates.input_micro_usd_per_million) +
+      BigInt(outputTokens) * BigInt(rates.output_micro_usd_per_million),
+    1_000_000n,
+  );
 }

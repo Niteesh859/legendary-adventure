@@ -1,8 +1,42 @@
 import { z } from "zod";
 import { createPool } from "../database/client.js";
-import { localGenerationSender } from "../integrations/aws/local-generation-queue.js";
+import {
+  localGenerationSender,
+  sendDeployedGeneration,
+} from "../integrations/aws/local-generation-queue.js";
 import { repairAcceptedJobs } from "../modules/jobs/dispatch.js";
+import {
+  deployedOutputStore,
+  localOutputStore,
+} from "../integrations/aws/local-output-store.js";
+import {
+  deployedDevPreview,
+  deployedPool,
+  previewGemini,
+  runtimeParameter,
+} from "../integrations/aws/runtime-settings.js";
+import {
+  processMockOutput,
+  recoverMockOutputs,
+  type OpenOutputStore,
+} from "../modules/jobs/mock-output.js";
+import {
+  checkWorkspaceInvariants,
+  purgeWorkspaceStorage,
+} from "../modules/jobs/verified-purge.js";
+import {
+  inspectStorageInventory,
+  type OpenInventoryStore,
+} from "../modules/jobs/storage-inventory.js";
 import { dispatchSettings } from "../modules/jobs/dispatch-settings.js";
+import {
+  mockExecutionSettings,
+  mockProvider,
+  processMockGeneration,
+  recoverMockExecutions,
+  type MockProvider,
+} from "../modules/jobs/mock-execution.js";
+import { geminiTts } from "../integrations/gemini/tts.js";
 
 const localSend = localGenerationSender("host");
 let localPool: ReturnType<typeof createPool> | undefined;
@@ -18,11 +52,34 @@ const queueDelivery = z.object({
     z.object({
       eventSource: z.literal("aws:sqs"),
       eventSourceARN: z.string().min(1),
+      body: z.unknown(),
     }),
   ]),
 });
 
-function reportDlqDelivery(environment: string) {
+const generationMessage = z.strictObject({
+  schema_version: z.literal(1),
+  job_id: z.uuid(),
+});
+
+function jobId(body: unknown) {
+  try {
+    return generationMessage.parse(JSON.parse(z.string().max(200).parse(body)))
+      .job_id;
+  } catch {
+    throw new Error("Invalid generation message");
+  }
+}
+
+function getLocalPool() {
+  localPool ??= createPool(
+    "postgres://film_runtime:film_runtime@127.0.0.1:55433/film_local",
+    true,
+  );
+  return localPool;
+}
+
+function reportMetrics(environment: string, metrics: Record<string, number>) {
   console.log(
     JSON.stringify({
       _aws: {
@@ -31,7 +88,7 @@ function reportDlqDelivery(environment: string) {
           {
             Namespace: "FilmAssets",
             Dimensions: [["Environment"]],
-            Metrics: ["JobDeadLettered", "DlqHandlerErrors"].map((Name) => ({
+            Metrics: Object.keys(metrics).map((Name) => ({
               Name,
               Unit: "Count",
             })),
@@ -39,54 +96,250 @@ function reportDlqDelivery(environment: string) {
         ],
       },
       Environment: environment,
-      JobDeadLettered: 1,
-      DlqHandlerErrors: 1,
+      ...metrics,
     }),
   );
 }
 
-export async function handler(event: unknown) {
-  const environment = process.env.APP_ENV;
-  const scheduled = maintenance.safeParse(event);
-  if (scheduled.success && scheduled.data.environment === environment) {
-    if (
+export function createWorkerHandler(
+  database: () =>
+    | ReturnType<typeof getLocalPool>
+    | ReturnType<typeof deployedPool>,
+  artifacts?: OpenOutputStore,
+  purgeStore?: OpenInventoryStore,
+  openGemini: (
+    id: string,
+  ) => MockProvider | undefined | Promise<MockProvider | undefined> = (id) => {
+    if (deployedDevPreview()) return previewGemini(id);
+    const key = process.env.GEMINI_API_KEY;
+    const ceiling = process.env.LOCAL_GEMINI_MAX_MICRO_USD;
+    return key &&
+      process.env.LOCAL_GEMINI_JOB_ID === id &&
+      ceiling &&
+      /^[1-9][0-9]{0,18}$/.test(ceiling)
+      ? geminiTts(key, undefined, BigInt(ceiling))
+      : undefined;
+  },
+) {
+  const requireDatabase = async () => {
+    const pool = await database();
+    if (!pool) throw new Error("Worker database unavailable");
+    return pool;
+  };
+  return async (event: unknown) => {
+    const environment = process.env.APP_ENV;
+    const localMock =
       environment === "dev" &&
-      process.env.LOCAL_DISPATCH_MAINTENANCE === "true" &&
       process.env.PROVIDER_MODE === "mock" &&
       process.env.LIVE_GENERATION_ENABLED === "false" &&
-      !process.env.AWS_LAMBDA_FUNCTION_NAME
-    ) {
-      const config = dispatchSettings(process.env);
-      localPool ??= createPool(
-        "postgres://film_runtime:film_runtime@127.0.0.1:55433/film_local",
-        true,
+      !process.env.AWS_LAMBDA_FUNCTION_NAME;
+    const deployed = deployedDevPreview();
+    const consumes =
+      deployed ||
+      (localMock && process.env.LOCAL_MOCK_WORKER_ENABLED === "true");
+    const scheduled = maintenance.safeParse(event);
+    if (scheduled.success && scheduled.data.environment === environment) {
+      if (
+        deployed ||
+        (localMock && process.env.LOCAL_DISPATCH_MAINTENANCE === "true")
+      ) {
+        try {
+          const config = dispatchSettings(process.env);
+          const pool = await requireDatabase();
+          const execution = mockExecutionSettings(process.env);
+          // Individual storage calls retain their own short timeout. Leave
+          // headroom beneath the Worker limit for the last in-flight operation.
+          const deadline = Date.now() + 115_000;
+          const output =
+            artifacts &&
+            (await recoverMockOutputs(
+              pool,
+              artifacts,
+              execution.WORKER_LEASE_SECONDS,
+              config.DISPATCH_MAINTENANCE_BATCH,
+              deadline,
+            ));
+          const recovery =
+            Date.now() < deadline &&
+            (await recoverMockExecutions(
+              pool,
+              execution.TTS_RECONCILIATION_MINUTES,
+              config.DISPATCH_MAINTENANCE_BATCH,
+              deadline,
+            ));
+          // A pause still allows expiry, reconciliation and cleanup.
+          const repairSend = deployed
+            ? await runtimeParameter("config/live-generation-enabled").then(
+                (flag) => flag === "true" ? sendDeployedGeneration : undefined,
+                () => undefined,
+              )
+            : config.LOCAL_DISPATCH_ENABLED === "true" ? localSend : undefined;
+          const result =
+            Date.now() < deadline
+              ? await repairAcceptedJobs(
+                  pool,
+                  repairSend,
+                  config.DISPATCH_COOLDOWN_SECONDS,
+                  config.DISPATCH_MAINTENANCE_BATCH,
+                  deadline,
+                )
+              : {};
+          const purge =
+            purgeStore &&
+            Date.now() < deadline &&
+            (await purgeWorkspaceStorage(
+              pool,
+              purgeStore,
+              config.DISPATCH_MAINTENANCE_BATCH,
+              deadline,
+            ));
+          const inventory =
+            purgeStore &&
+            Date.now() < deadline &&
+            (await inspectStorageInventory(
+              pool,
+              purgeStore,
+              config.DISPATCH_MAINTENANCE_BATCH,
+              deadline,
+            ));
+          const invariants =
+            purgeStore &&
+            Date.now() < deadline &&
+            (await checkWorkspaceInvariants(pool));
+          const summary = {
+            ...result,
+            recovery,
+            output,
+            purge,
+            inventory,
+            invariants,
+          };
+          console.log(
+            JSON.stringify({ event: "dispatch_maintenance", ...summary }),
+          );
+          if (deployed)
+            reportMetrics(environment ?? "dev", {
+              MaintenanceSucceeded: 1,
+              ...(invariants ? {
+                LedgerMismatch: invariants.wallet_mismatches + invariants.budget_mismatches,
+              } : {}),
+            });
+          return { status: "dispatch_maintenance", ...summary };
+        } catch {
+          throw new Error("Worker maintenance failed");
+        }
+      }
+      console.log(
+        JSON.stringify({ event: "maintenance_wiring_smoke", environment }),
       );
-      const result = await repairAcceptedJobs(
-        localPool,
-        config.LOCAL_DISPATCH_ENABLED === "true" ? localSend : undefined,
-        config.DISPATCH_COOLDOWN_SECONDS,
-        config.DISPATCH_MAINTENANCE_BATCH,
-      );
-      console.log(JSON.stringify({ event: "dispatch_maintenance", ...result }));
-      return { status: "dispatch_maintenance", ...result };
+      return { status: "wiring_only" };
     }
-    console.log(
-      JSON.stringify({ event: "maintenance_wiring_smoke", environment }),
-    );
-    return { status: "wiring_only" };
-  }
 
-  const delivery = queueDelivery.safeParse(event);
-  if (delivery.success) {
-    const [{ eventSourceARN }] = delivery.data.Records;
-    if (eventSourceARN === process.env.SQS_DLQ_ARN) {
-      reportDlqDelivery(environment ?? "unknown");
-      throw new Error("Dead-letter handling is disabled");
+    const delivery = queueDelivery.safeParse(event);
+    if (delivery.success) {
+      const [{ eventSourceARN, body }] = delivery.data.Records;
+      if (eventSourceARN === process.env.SQS_DLQ_ARN) {
+        if (consumes) {
+          let id: string | null;
+          try {
+            id = jobId(body);
+          } catch {
+            id = null;
+          }
+          let failed = true;
+          try {
+            const { disposition } = (
+              await (
+                await requireDatabase()
+              ).query<{ disposition: string }>(
+                "SELECT resolve_mock_dead_letter($1) AS disposition",
+                [id],
+              )
+            ).rows[0];
+            failed = false;
+            return { status: disposition };
+          } catch {
+            throw new Error("Local dead-letter resolution failed");
+          } finally {
+            reportMetrics(environment ?? "unknown", {
+              JobDeadLettered: 1,
+              DlqHandlerErrors: failed ? 1 : 0,
+            });
+          }
+        }
+        reportMetrics(environment ?? "unknown", {
+          JobDeadLettered: 1,
+          DlqHandlerErrors: 1,
+        });
+        throw new Error("Dead-letter handling is disabled");
+      }
+      if (eventSourceARN === process.env.SQS_GENERATION_ARN) {
+        if (consumes) {
+          const id = jobId(body);
+          try {
+            const pool = await requireDatabase();
+            const config = mockExecutionSettings(process.env);
+            const { rows } = await pool.query<{ provider: string }>(
+              "SELECT billing_details->>'provider' AS provider FROM jobs WHERE id=$1 AND status='ACCEPTED'",
+              [id],
+            );
+            const provider = rows[0]?.provider;
+            if (!provider) return { status: "skipped" };
+            const generate =
+              provider === "gemini" ? await openGemini(id) : mockProvider;
+            if (!generate) return { status: "provider_disabled" };
+            const status = await processMockGeneration(
+              pool,
+              id,
+              generate,
+              config,
+              artifacts &&
+                (async (job, attempt, wav) => {
+                  await processMockOutput(
+                    pool,
+                    artifacts,
+                    job,
+                    config.WORKER_LEASE_SECONDS,
+                    attempt,
+                    wav,
+                  );
+                }),
+              (job, reason) => {
+                if (reason === "credential_error")
+                  reportMetrics(environment ?? "unknown", {
+                    ProviderAuthError: 1,
+                  });
+                console.log(
+                  JSON.stringify({
+                    event: "generation_provider_pause_incident",
+                    job_id: job,
+                  }),
+                );
+              },
+            );
+            if (status === "provider_throttled") reportMetrics(environment ?? "unknown", {
+              ProviderThrottled: 1,
+              TerminalFailures: 1,
+            });
+            return { status };
+          } catch {
+            throw new Error(
+              deployed
+                ? "Deployed generation failed"
+                : "Local mock generation failed",
+            );
+          }
+        }
+        throw new Error("Generation handling is disabled");
+      }
     }
-    if (eventSourceARN === process.env.SQS_GENERATION_ARN) {
-      throw new Error("Generation handling is disabled");
-    }
-  }
 
-  throw new Error("Unsupported worker event");
+    throw new Error("Unsupported worker event");
+  };
 }
+
+export const handler = createWorkerHandler(
+  () => (deployedDevPreview() ? deployedPool() : getLocalPool()),
+  () => (deployedDevPreview() ? deployedOutputStore() : localOutputStore()),
+  () => (deployedDevPreview() ? deployedOutputStore() : localOutputStore()),
+);

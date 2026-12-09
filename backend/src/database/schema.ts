@@ -332,6 +332,10 @@ export const jobs = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
       .defaultNow()
       .notNull(),
+    storageClearedAt: timestamp("storage_cleared_at", {
+      withTimezone: true,
+      mode: "string",
+    }),
     finishedAt: timestamp("finished_at", {
       withTimezone: true,
       mode: "string",
@@ -929,3 +933,14 @@ export const providerControls = pgTable("provider_controls", {
   pausedAt: timestamp("paused_at", { withTimezone: true, mode: "string" }),
   updatedBy: uuid("updated_by").references(() => users.id),
 });
+
+// Observational cursor only. This record never authorizes storage or spending.
+export const storageInventory = pgTable(
+  "storage_inventory",
+  {
+    id: text().primaryKey().notNull(),
+    revision: uuid().defaultRandom().notNull(),
+    state: jsonb().default({}).notNull(),
+  },
+  () => [check("storage_inventory_singleton_ck", sql`id = 'workspace'`)],
+);

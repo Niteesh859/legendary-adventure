@@ -188,3 +188,132 @@ Added Drizzle migrations 0004–0005 for the job-row cooldown and scoped databas
 | `bash -n scripts/local` and `git diff --check` | 0 each | Shell syntax and tracked whitespace |
 
 A unit check caught a mismatched sweep batch default during implementation. Aligned configuration and documentation, then reran the suite. Closed the scratch gateway after the send probe. Its synthetic job and emulator message are available for local review. The regular gateway retains paused sends by default. Live AWS, Neon, paid AI, hosted CI and ARM64 execution were outside this run. Next is fenced Worker claims and provider expense.
+
+### 2026-12-09 — Phase 3 fenced Worker claims and provider expense
+
+Started at `627d0d7` with a clean checkout. Reverified the baseline before editing. Backend format, lint, typecheck and build, 7 unit tests, 10 Phase 3 tests, 3 earlier PostgreSQL tests, 2 Lambda bundles, the local emulator harness, and OpenAPI drift checks exited 0.
+
+Added Drizzle migration 0006, narrowly scoped Worker grants, the deterministic mock execution service, scheduled lease and reconciliation recovery, and the opt-in generation branch on the existing Worker. PostgreSQL commits PREPARED, then SUBMITTING with budget exposure, before any mock invocation. Current ownership requires matching job, attempt and token and an unexpired lease. The budget guard includes earlier UTC-month reservations. Confirmed or non-billable outcomes reconcile platform expense against the original attempt month. Credential failure and observed cost above exposure pause mock submission with an audit row. Unknown exposure and confirmed expense survive customer refunds. Synthetic mock success waits in RECONCILING pending verified output. The local seed now provisions the current mock budget without overwriting an existing budget. Historical fixtures remain outside the new Worker paths.
+
+| Command or probe | Exit | Evidence |
+|---|---:|---|
+| `scripts/local up`, `pnpm --dir backend exec drizzle-kit check` | 0 each | Additive upgrade on the marked local database and correct migration metadata |
+| `pnpm --dir backend test` | 0 | 8 unit tests |
+| `pnpm --dir backend test:phase3` | 0 | 16 tests. Six new integration cases checked early and duplicate delivery, PREPARED replacement, ownership and deadline fencing, lost outcome recording, prior-month budget contention, and provider pause and overage |
+| `pnpm --dir backend test:phase2`, `test:integration`, `test:lambda` | 0 each | 3 earlier real PostgreSQL tests and 2 Lambda bundle tests |
+| `scripts/local test` | 0 | Signed API and AWS Emulator regression suite |
+| Bundled Worker and fresh network-isolated PostgreSQL 17.7 | 0 | Full migration, fixture seed, safe malformed-message rejection, initial claim, duplicate no-op and one refund across two scheduler invocations. Confirmed provider expense survived refund |
+| `pnpm --dir backend format:check`, `lint`, `typecheck`, `build` | 0 each | Backend checks |
+| Backend and frontend OpenAPI generators and frontend typecheck | 0 each | Reviewed contract and generated client drift check passed |
+| `pnpm --dir infra test` and `synth` with AWS credentials and metadata disabled | 0 each | 7 CDK assertions and strict no-lookup synthesis, exactly two Lambdas |
+| `bash -n scripts/local` and `git diff --check` | 0 each | Shell syntax and tracked whitespace |
+
+Replaced a test barrier using an API outside the configured TypeScript lib with a bounded ES2022-compatible Promise. Live AWS, Neon, paid inference, ARM64 execution and hosted CI were outside this run. The next gate implements verified WAV recovery and settlement with DLQ resolution.
+
+### 2026-12-09 — Independent milestone review workflow and first gate
+
+Added the operator's standing workflow to AGENTS.md, RULES.md R7, and PLANS.md. Applied it to the current fenced Worker milestone. A separate-context, read-only reviewer worked at medium reasoning against the code and assertions from `627d0d7`. It found no CRITICAL or HIGH issue and identified two MEDIUM gate blockers. The existing emulator test bypassed the bundled Worker and runtime role, and a second in-flight provider incident could lose its audit and signal after an initial pause. It also found insufficient confirmed-usage validation, a PREPARED recovery deadline race, and a later test setup dependency. The finding dispositions are in the [Phase 3 plan](docs/plans/phase-3.md).
+
+Added migration 0007 for per-attempt incident evidence, bounded confirmed usage and the post-lock deadline check. The TypeScript mock adapter validates the same usage envelope. The local harness and tests now share the receive, invoke, and acknowledge path. The new test uses the actual CJS Worker bundle with the same runtime-role grants as the local launcher. It proves success is acknowledged, a database failure retains the message, and redelivery does not repeat payment authorization. Added regression coverage for invalid usage, cost incidents, lease-lock contention, archived projects, and revoked memberships. Independent re-review confirmed both blockers and the secondary findings resolved.
+
+| Command or probe | Exit | Evidence |
+|---|---:|---|
+| Pre-fix `pnpm --dir backend test` and `test:phase3` | 0 each | 8 unit and 16 Phase 3 tests passed alongside the first static review |
+| `scripts/local up` | 0 | Applied 0007 to the marked local database |
+| Post-fix `pnpm --dir backend test`, `test:phase3` | 0 each | 8 unit and 21 final Phase 3 tests passed |
+| `pnpm --dir backend exec vitest run tests/phase3/dispatch.test.ts -t 'polls the real queue'` | 0 | Focused bundled Worker test passed independently of the other cases |
+| `pnpm --dir backend test:phase2`, `test:integration`, `test:lambda`, `scripts/local test` | 0 each | 3 earlier PostgreSQL tests, 2 Lambda smoke tests, and the local gateway/emulator checks |
+| `pnpm --dir backend format:check`, `lint`, `typecheck`, `build`, `exec drizzle-kit check` and `git diff --check` | 0 each | Source, migration journal, and whitespace checks |
+
+The final review found no blocker. Operator approval is pending. WAV settlement and DLQ recovery did not begin. The paused accepted-job expiry path remains bounded by the existing deadline. Cloud verification and late provider cost review remain future gates.
+
+### 2026-12-09 — Phase 3 WAV settlement, DLQ recovery and phase review cadence
+
+The operator approved milestone 4 and changed the standing review cadence from each milestone to each completed phase. Updated AGENTS.md, RULES.md R7 and PLANS.md without replacing the prior acceptance or authorization rules. Kept the completed milestone 3 review as historical evidence. No review subagent was spawned at this milestone boundary.
+
+Rechecked the prior Worker with 8 unit tests, 21 Phase 3 tests, two Phase 2 cases, two bundle tests and the emulator harness. All exited 0 before implementation. Added migration 0008, a bounded original PCM WAV generator, private emulator S3 checkpoint storage, output-lease recovery, atomic asset publication and capped credit settlement, and durable DLQ disposition on the existing Worker. Updated the API developer guide and local runbook. Manifest and byte verification stay outside the database transaction. Confirmed and unknown provider costs remain independent of customer refunds. Partially written or unreferenced objects remain private pending cleanup in milestone 5.
+
+| Command or probe | Exit | Evidence |
+|---|---:|---|
+| `scripts/local up` | 0 | Applied migration 0008 to the marked local database |
+| `pnpm --dir backend test` | 0 | 9 unit tests including PCM WAV validation |
+| `pnpm --dir backend test:phase3` | 0 | 26 tests on real PostgreSQL 17.7 and the emulator. Added publication and excess release, stale-token and corrupt-byte rejection, checkpoint recovery after settlement rollback, missing-manifest refund, charge cap, and durable DLQ redelivery and refund |
+| `pnpm --dir backend test:phase2`, `test:integration`, `test:lambda`, `scripts/local test` | 0 each | 3 earlier PostgreSQL tests, 2 bundle tests, and the signed gateway and emulator regression harness |
+| Backend format, lint, typecheck, build and Drizzle check | 0 each | Checked source, types and migration metadata |
+| Backend and frontend OpenAPI generation, frontend typecheck and drift comparison | 0 each | Contract and generated client checks passed |
+| `pnpm --dir infra test` and `synth`, with AWS credentials and metadata disabled | 0 each | 7 CDK assertions and strict no-lookup synthesis |
+| `git diff --check` | 0 | Tracked whitespace check |
+
+The mock audio is a local tone with an 8 kHz, 16-bit, mono format and a 120-second bound. No live provider calls, cloud deployment, automatic physical purge, external IAM checks or native ARM64 execution were performed. The next implementation milestone is automatic expiration and verified physical cleanup. Full Phase 3 review follows that milestone.
+
+### 2026-12-09 — Phase 3 verified purge, inventory and independent phase review
+
+Continued from the green milestone 4 suite. Added migrations 0009–0012, expiry fencing for projects and assets, the parent-purge restoration guard, verified job-prefix removal, credit and budget diagnostics, and an observational S3 inventory cursor. The existing Worker advances stored 15-day deadlines and bolts physical verification to existing pending states. It erases metadata only after confirming the unversioned prefix is empty. The tests protect moved and independently trashed assets, verify a retained replay after erasure, keep pending state on partial failure, and preserve confirmed or unknown expense.
+
+The independent reviewer inspected the full local phase read-only with separate context and medium reasoning. No CRITICAL or HIGH findings. Three MEDIUM findings blocked the initial gate: incomplete storage inventory, shared cleanup capacity and missing time bound, and a provider-pause signal suppressed by failed publication. Addressed those issues, aligned the pricing admission cap to the WAV format, and added exact generated-file download assertions. The final independent re-review found no blocker. Detailed findings and dispositions are in the [Phase 3 plan](docs/plans/phase-3.md).
+
+| Command or probe | Exit | Evidence |
+|---|---:|---|
+| `scripts/local up` | 0 | Upgrade through migrations 0012 on the marked local DB |
+| `pnpm --dir backend test`, `test:phase3` | 0 each | 9 unit and 32 Phase 3 tests on real PostgreSQL 17.7 and the AWS Emulator |
+| `pnpm --dir backend test:phase2`, `test:integration`, `test:lambda`, `scripts/local test` | 0 each | 3 earlier PostgreSQL tests, 2 Lambda bundle smoke tests, and the local gateway/emulator suite |
+| Backend format, lint, typecheck, build and Drizzle metadata check | 0 each | Source, types and migrations validated |
+| Backend and frontend OpenAPI generation, frontend typecheck and contract drift check | 0 each | Contract and generated types stayed in sync |
+| `pnpm --dir infra test` and `synth`, with credentials and metadata disabled | 0 each | 7 CDK assertions and strict no-lookup synthesis |
+| `git diff --check` | 0 | Whitespace check |
+
+The local inventory report is a rolling observation, with a completion timestamp and an exact sum of object sizes observed across its pages. Unknown paths and extras under retained jobs are reported for investigation. Known terminal orphan prefixes remain subject to the safety grace and deadline. Physical verification fails closed on a versioned bucket. No live AWS, Neon, paid generation, hosted CI or native ARM64 runtime test was performed. Stop at the Phase 3 approval gate before Phase 4.
+
+### 2026-12-09 — Phase 3 checklist and API documentation reconciliation
+
+Reconciled the Phase 3 implementation rows against the completed local phase evidence. Checked off local settlement and release, the five-state mock lifecycle, the bounded mock reconciliation policy, and the local concurrence and failure suite. Mapped separate live provider, deployment, and production checks to their existing Phase 4 or Phase 7 gates and retained unverified acceptance evidence in §19. Updated the API developer guide with scratch dispatch setup, the status and wallet fields clients should read, completed WAV download, irreversible purge and replay, and a focused DLQ command. No endpoint or runtime behavior changed.
+
+The filtered `pnpm --dir backend test:phase3` run passed the three selected cases for signed generated WAV and settlement, DLQ retry and refund, and purge and replay. The remaining 29 cases were filtered out. All 15 Bash blocks passed `bash -n`, the guide's local links resolved, and `git diff --check` exited 0. The manual curl walkthrough itself was not rerun. Phase 4 remains pending operator approval.
+
+### 2026-12-09 — Phase 4 Gemini TTS initialization
+
+The operator approved Phase 4 initialization. Inspected `git status --short` and preserved the existing tracked and untracked Phase 3 work. Added the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md) and [provider spike record](docs/provider-spikes.md). Recorded the candidate Google model and unary API, documented native WAV and usage, the dated Standard rate change, and the account-specific evidence needed for a bounded dev spike. Updated PROJECT_CONTEXT.md and the API developer guide. Application code, API contracts, runtime dependencies, pricing and migrations received no changes in this session.
+
+| Command or check | Exit | Evidence |
+| --- | ---: | --- |
+| `pnpm --dir backend test` | 0 on rerun | All 9 unit tests passed. The first sandboxed run failed to bind Supertest sockets with `EPERM`. |
+| `pnpm --dir backend test:phase3` | 0 on rerun | Rebuilt API and Worker bundles. All 32 cases passed on local PostgreSQL and the AWS Emulator with local socket access. |
+| `git diff --check` and local link and whitespace check | 0 | Verified 22 repository links in the two new docs, the API guide and project context. Checked whitespace in both new docs. |
+
+The developer API remains mock-only. No credentialed Gemini requests, live AWS access, or Neon mutations occurred. Phase 4 implementation and live acceptance items remain open. The next gate is explicit authorization and scope for the controlled spike. Independent review is scheduled at full phase completion.
+
+### 2026-12-09 — Phase 4 controlled spike preparation
+
+Added an isolated Gemini REST probe and documented its authorized invocation. It sends one unary request with a 20-second deadline, stops at a 1 MiB response, and writes native WAV bytes to a private file. The transport does not follow redirects or retry. The spike record includes the December and January conservative token-rate estimates using documented model limits. A 250-token output request limit remains unverified on the live model. The Worker, API contract, wallet policy and runtime dependencies received no changes.
+
+`pnpm --dir backend test` passed all 14 cases, including 5 loopback scenarios for success, redirect, rate limit, stalled body and oversized body. Backend lint, typecheck and format checks passed. The documented `ffprobe` fields were checked against the synthetic fixture. The live project, execution owner and call and spending limits remain pending. No credentialed Gemini request or live AWS or Neon access occurred.
+
+The operator then supplied the dev project and authorized Codex to run one request for up to USD 0.05. The project's billing tier remains unverified. Public billing documentation confirms that project caps can lag and allow overage, and the candidate's conservative Standard paid estimate exceeds the ceiling. Recorded the constraint in the spike notes. No credential was read and no request was sent.
+
+### 2026-12-09 — One authorized Gemini TTS sample
+
+The operator authorized one paid dev request with a USD 0.16 ceiling. Rechecked the published Standard prices and model limits before using the configured key. The REST probe exited 0 after one HTTP 200 response in 3,014 ms. It saved a 98,960-byte original with mode 0600. `ffprobe`, `ffmpeg -xerror`, chunk inspection and SHA-256 verification all passed. Audio was 1.900 seconds of mono 24 kHz signed 16-bit PCM. The file includes a 7,708-byte `C2PA` chunk. Reported usage was 7 input and 48 output tokens. Estimated expense at published rates is USD 0.0004355. The billing dashboard charge and account limits remain unverified. No further request or live AWS or Neon access occurred.
+
+Before submission, restricted probe failure logging to known safe diagnostics. Syntax, targeted lint and formatting, and all 14 backend unit tests passed. Updated the spike notes, Phase 4 plan and project context. The Phase 4 checklist remains open for actual billing reconciliation, account quota, the SDK and recovery checks, and the Worker implementation.
+
+The operator later reported 7 input tokens, 31 output tokens and USD 0.08 spent. Kept that observation separate from the probe's raw response totals of 7 input and 48 output. At published December Standard rates, the two token counts imply USD 0.0002825 and USD 0.0004355 respectively. Billing reconciliation remains open pending the reporting window and SKU. No further provider call occurred.
+
+### 2026-12-09 — Phase 4 Gemini integration and signed emulator run
+
+The operator asked to proceed with local defaults and defer invoice reconciliation, and authorized one additional paid call at a USD 0.16 ceiling. Added migration 0013 and extended the existing admission, dispatch, fences and publication path. Added a direct Gemini adapter and native RIFF validator and preserved the provider's exact bytes, including ancillary chunks. The local fixture uses the established integer credit estimation, buffer, refund and capped settlement policy. It keeps provider budget exposure separate from credit holds and meters reported tokens with a versioned rate card. The paid poll takes an isolated queue, job ID and explicit micro-USD ceiling. No live AWS deployment or Neon mutation occurred.
+
+Notified the operator before the signed scratch submission and again before the paid poll. The API granted ten fixture credits, quoted two with a three-credit maximum, and returned HTTP 202 for `d5ad1352-1123-4d4b-8f01-00159f0a399b`. PostgreSQL showed the hold and acknowledged SQS dispatch. The Worker made one Gemini submission under the 151,552 micro-USD exposure bound. Its 8 input and 55 output tokens gave 499 micro-USD of rate-card expense. The native WAV was 112,400 bytes and 2.180 seconds. One RESERVE and one SETTLE capped the charge at three, leaving seven available and zero reserved. An initial readback expected two charged credits and stopped on that assumption. A second readback matched the duration-based formula, the authorized cap, and the unchanged paid-call count.
+
+The signed download returned HTTP 200 and passed full decode and SHA-256 matching against PostgreSQL and the S3 manifest. The unsigned request returned HTTP 403. The emulator job prefix contained exactly one original and one manifest, replay returned the same settled job and both scratch queues were empty. Confirmed the Gemini control was disabled after the run.
+
+| Check | Result |
+| --- | --- |
+| `pnpm --dir backend test` | 17 passed |
+| `pnpm --dir backend test:phase3` | 35 passed on local PostgreSQL 17.7 and AWS Emulator. Initial mock admission compatibility failure fixed by retaining the existing mock SQL entry point. |
+| `pnpm --dir backend test:phase2` and `test:integration` | 2 and 1 passed respectively |
+| `pnpm --dir backend test:lambda` and `scripts/local test` | 2 bundle checks and signed local emulator harness passed |
+| `scripts/local migrate` | Successfully applied 0013 to the marked local database |
+| Backend lint, typecheck, format, build and Drizzle check | All exited 0 |
+| `git diff --check`, `bash -n`, documentation link checks | Passed. All 19 Bash examples in the API guide parsed. |
+
+Updated the API developer guide and Phase 4 plan with the verified flow. Deployed Worker settings, dev/cloud performance and account quotas, commercial pricing and phase-level independent review remain open. Automated tests used mock AI.
