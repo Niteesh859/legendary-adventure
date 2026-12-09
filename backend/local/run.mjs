@@ -1,0 +1,299 @@
+import assert from "node:assert/strict";
+import { randomUUID, createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { Client } from "pg";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { handler as worker } from "../build/lambda/worker/index.cjs";
+import { clients, seed, queues, localUrl, Bucket } from "./services.mjs";
+import { gateway } from "./gateway.mjs";
+import { checkEncoding, generateMockAudio } from "./audio.mjs";
+
+const tick = () =>
+  worker({
+    source: "film-assets.scheduler",
+    schema_version: 1,
+    environment: "dev",
+  });
+async function identityTest() {
+  const g = await gateway();
+  try {
+    assert.deepEqual(await (await fetch(g.issuer + "/health")).json(), {
+      status: "ok",
+    });
+    for (const [claims, status] of [
+      [{}, 404],
+      [{ iss: "https://wrong.invalid" }, 401],
+      [{ exp: 1 }, 401],
+      [{ client_id: "other" }, 401],
+      [{ token_use: "id" }, 401],
+      [{ scope: "other" }, 403],
+    ]) {
+      const response = await fetch(g.issuer + "/v1/me", {
+        headers: { Authorization: "Bearer " + (await g.sign(claims)) },
+      });
+      assert.equal(response.status, status);
+    }
+    const token = await g.sign();
+    assert.equal(
+      (
+        await fetch(g.issuer + "/v1/me", {
+          headers: {
+            Authorization:
+              "Bearer " +
+              token.slice(0, token.lastIndexOf(".") + 1) +
+              "invalid",
+          },
+        })
+      ).status,
+      401,
+    );
+    const preflight = await fetch(g.issuer + "/v1/me", {
+      method: "OPTIONS",
+      headers: { Origin: "http://localhost:3000" },
+    });
+    assert.equal(
+      preflight.headers.get("access-control-allow-origin"),
+      "http://localhost:3000",
+    );
+  } finally {
+    await g.close();
+  }
+}
+
+async function poll(sqs, queue) {
+  const { Messages = [] } = await sqs.receiveMessage({
+    QueueUrl: localUrl(queue.QueueUrl),
+    MaxNumberOfMessages: 1,
+  });
+  const msg = Messages[0];
+  if (!msg) return;
+  await worker({
+    Records: [
+      {
+        eventSource: "aws:sqs",
+        eventSourceARN: queue.arn,
+        messageId: msg.MessageId,
+        body: msg.Body,
+      },
+    ],
+  });
+  await sqs.deleteMessage({
+    QueueUrl: queue.QueueUrl,
+    ReceiptHandle: msg.ReceiptHandle,
+  });
+}
+async function queueTest(sqs) {
+  const { main, dlq } = await queues(sqs, "probe-" + randomUUID());
+  process.env.SQS_GENERATION_ARN = main.arn;
+  process.env.SQS_DLQ_ARN = dlq.arn;
+  try {
+    await sqs.sendMessage({
+      QueueUrl: main.QueueUrl,
+      MessageBody: JSON.stringify({ schema_version: 1, job_id: randomUUID() }),
+    });
+    let failures = 0,
+      deadLetters = 0;
+    for (let i = 0; i < 16 && deadLetters < 2; i++) {
+      try {
+        await poll(sqs, main);
+      } catch (e) {
+        assert.match(e.message, /Generation handling is disabled/);
+        failures++;
+      }
+      try {
+        await poll(sqs, dlq);
+      } catch (e) {
+        assert.match(e.message, /Dead-letter handling is disabled/);
+        deadLetters++;
+      }
+      await delay(1100);
+    }
+    assert.ok(failures >= 2, "expected queue redelivery");
+    assert.equal(deadLetters, 2, "failed DLQ handler must retain its message");
+  } finally {
+    for (const q of [main, dlq])
+      await sqs.deleteQueue({ QueueUrl: q.QueueUrl });
+  }
+}
+async function storageTest(s3) {
+  const Key = "probe/" + randomUUID() + "/original.wav",
+    Body = generateMockAudio();
+  const checksum = createHash("sha256").update(Body).digest("base64");
+  const put = { Bucket, Key, Body, IfNoneMatch: "*", ChecksumSHA256: checksum };
+  await s3.putObject(put);
+  try {
+    await assert.rejects(
+      s3.putObject(put),
+      (e) => e.$metadata?.httpStatusCode === 412,
+    );
+    assert.equal(
+      (await s3.headObject({ Bucket, Key })).ContentLength,
+      Body.length,
+    );
+    assert.ok(
+      (
+        await s3.listObjectsV2({ Bucket, Prefix: Key, MaxKeys: 1 })
+      ).Contents.some((obj) => obj.Key === Key),
+    );
+    const url = localUrl(
+      await getSignedUrl(s3, new GetObjectCommand({ Bucket, Key }), {
+        expiresIn: 60,
+      }),
+    );
+    const response = await fetch(url, {
+      headers: { Range: "bytes=0-3" },
+      redirect: "error",
+    });
+    assert.equal(response.status, 206);
+    assert.equal(await response.text(), "RIFF");
+    const all = await s3.getObject({ Bucket, Key });
+    assert.equal(
+      createHash("sha256")
+        .update(await all.Body.transformToByteArray())
+        .digest("base64"),
+      checksum,
+    );
+  } finally {
+    await s3.deleteObject({ Bucket, Key });
+  }
+  await assert.rejects(
+    s3.headObject({ Bucket, Key }),
+    (e) => e.$metadata?.httpStatusCode === 404,
+  );
+}
+async function notifications(c) {
+  const { TopicArn } = await c.sns.createTopic({
+    Name: "probe-" + randomUUID(),
+  });
+  const { QueueUrl } = await c.sqs.createQueue({
+    QueueName: "probe-" + randomUUID(),
+  });
+  localUrl(QueueUrl);
+  try {
+    const { Attributes } = await c.sqs.getQueueAttributes({
+      QueueUrl,
+      AttributeNames: ["QueueArn"],
+    });
+    await c.sqs.setQueueAttributes({
+      QueueUrl,
+      Attributes: {
+        Policy: JSON.stringify({
+          Version: "2012-10-17",
+          Statement: [
+            {
+              Effect: "Allow",
+              Principal: { Service: "sns.amazonaws.com" },
+              Action: "sqs:SendMessage",
+              Resource: Attributes.QueueArn,
+              Condition: { ArnEquals: { "aws:SourceArn": TopicArn } },
+            },
+          ],
+        }),
+      },
+    });
+    await c.sns.subscribe({
+      TopicArn,
+      Protocol: "sqs",
+      Endpoint: Attributes.QueueArn,
+      Attributes: { RawMessageDelivery: "true" },
+    });
+    await c.sns.publish({ TopicArn, Message: "local-alert" });
+    for (let i = 0; i < 10; i++) {
+      if (
+        (await c.sqs.receiveMessage({ QueueUrl })).Messages?.some(
+          (m) =>
+            m.Body === "local-alert" ||
+            (m.Body.startsWith("{") &&
+              JSON.parse(m.Body).Message === "local-alert"),
+        )
+      )
+        return;
+      await delay(250);
+    }
+    throw Error("SNS delivery missing");
+  } finally {
+    await c.sns.deleteTopic({ TopicArn });
+    await c.sqs.deleteQueue({ QueueUrl });
+  }
+}
+async function test() {
+  for (const url of [
+    undefined,
+    "https://sqs.ap-southeast-2.amazonaws.com",
+    "https://user@127.0.0.1:9297",
+  ])
+    assert.throws(() => localUrl(url));
+  process.env.AWS_PROFILE = "synthetic-canary";
+  await assert.rejects(clients(), /Unsafe/);
+  delete process.env.AWS_PROFILE;
+  const c = await clients();
+  await seed(c);
+  await seed(c);
+  const pg = new Client({
+    host: "127.0.0.1",
+    port: 55433,
+    user: "film_local",
+    password: "film_local",
+    database: "film_local",
+  });
+  await pg.connect();
+  try {
+    assert.match(
+      (await pg.query("SHOW server_version")).rows[0].server_version,
+      /^17\./,
+    );
+  } finally {
+    await pg.end();
+  }
+  assert.deepEqual(await (await fetch("http://127.0.0.1:5001/health")).json(), {
+    status: "ok",
+  });
+  await identityTest();
+  checkEncoding();
+  await tick();
+  assert.equal(
+    (
+      await c.ssm.getParameter({
+        Name: "/film-assets/local/secrets/example",
+        WithDecryption: true,
+      })
+    ).Parameter.Value,
+    "dummy",
+  );
+  assert.equal(
+    (
+      await c.secrets.getSecretValue({
+        SecretId: "film-assets-local/cognito/google",
+      })
+    ).SecretString,
+    "dummy",
+  );
+  await storageTest(c.s3);
+  await queueTest(c.sqs);
+  await notifications(c);
+  console.log("Phase 1B local integration passed");
+}
+switch (process.argv[2]) {
+  case "seed":
+    await seed(await clients());
+    break;
+  case "tick":
+    await tick();
+    break;
+  case "poll": {
+    const { sqs } = await clients();
+    const { main, dlq } = await queues(sqs, "film-local");
+    process.env.SQS_GENERATION_ARN = main.arn;
+    process.env.SQS_DLQ_ARN = dlq.arn;
+    const results = await Promise.allSettled([poll(sqs, main), poll(sqs, dlq)]);
+    for (const result of results)
+      if (result.status === "rejected") throw result.reason;
+    break;
+  }
+  case "test":
+    await test();
+    break;
+  default:
+    throw Error("Unknown harness command");
+}

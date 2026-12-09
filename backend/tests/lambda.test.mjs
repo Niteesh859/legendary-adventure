@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { handler as api } from "../build/lambda/api/index.cjs";
+import { handler as worker } from "../build/lambda/worker/index.cjs";
+
+test("bundled Express handler serves API Gateway v2 health", async () => {
+  const result = await api(
+    {
+      version: "2.0",
+      routeKey: "GET /health",
+      rawPath: "/health",
+      rawQueryString: "",
+      headers: {},
+      requestContext: {
+        http: { method: "GET", path: "/health", sourceIp: "127.0.0.1" },
+      },
+      isBase64Encoded: false,
+    },
+    {},
+  );
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(JSON.parse(result.body), { status: "ok" });
+  assert.ok(result.headers["x-request-id"]);
+});
+
+test("bundled worker recognizes only the configured queue identities and schedule envelope", async (t) => {
+  t.mock.method(console, "log", () => {});
+  process.env.APP_ENV = "dev";
+  process.env.SQS_GENERATION_ARN = "arn:example:generation";
+  process.env.SQS_DLQ_ARN = "arn:example:dead-letter";
+  t.after(() => {
+    delete process.env.APP_ENV;
+    delete process.env.SQS_GENERATION_ARN;
+    delete process.env.SQS_DLQ_ARN;
+  });
+
+  const scheduled = {
+    source: "film-assets.scheduler",
+    schema_version: 1,
+    environment: "dev",
+  };
+  assert.deepEqual(await worker(scheduled), { status: "wiring_only" });
+  await assert.rejects(
+    worker({ ...scheduled, environment: "prod" }),
+    /Unsupported worker event/,
+  );
+
+  const delivery = (eventSourceARN) => ({
+    Records: [{ eventSourceARN, eventSource: "aws:sqs", body: "opaque body" }],
+  });
+  await assert.rejects(
+    worker(delivery(process.env.SQS_GENERATION_ARN)),
+    /Generation handling is disabled/,
+  );
+  await assert.rejects(
+    worker(delivery(process.env.SQS_DLQ_ARN)),
+    /Dead-letter handling is disabled/,
+  );
+  await assert.rejects(
+    worker(delivery("arn:example:unrelated")),
+    /Unsupported worker event/,
+  );
+  await assert.rejects(
+    worker({
+      Records: [
+        ...delivery(process.env.SQS_DLQ_ARN).Records,
+        ...delivery(process.env.SQS_GENERATION_ARN).Records,
+      ],
+    }),
+    /Unsupported worker event/,
+  );
+  const messages = console.log.mock.calls.map(
+    ({ arguments: [value] }) => value,
+  );
+  assert.ok(messages.every((entry) => !entry.includes("opaque body")));
+  const metric = messages
+    .map((entry) => JSON.parse(entry))
+    .find((entry) => entry.JobDeadLettered);
+  assert.equal(metric.DlqHandlerErrors, 1);
+  assert.equal(metric.Environment, "dev");
+});
