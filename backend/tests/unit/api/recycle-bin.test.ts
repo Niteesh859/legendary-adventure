@@ -47,6 +47,7 @@ import {
   sent,
   makesOutputNames,
   sentWord,
+  statusFilterKeeps,
   setClause,
   whereClause,
   type SignerSpy,
@@ -793,7 +794,11 @@ test("RB-44 Restore clip: from TRASHED, its project ACTIVE", async () => {
 
 test("RB-45 Restore clip: its project is still in the bin, so it comes back in no project", async () => {
   assetRow({ ...RA_ROW, trashed_by_project: P1 });
-  fake.respond(isProjectStatusRead, [{ status: "TRASHED" }]);
+  // Answer as Postgres would: the TRASHED project row comes back only if the
+  // statement's status filter keeps it.
+  fake.respond(isProjectStatusRead, (c: QueryCall) =>
+    statusFilterKeeps(c, "TRASHED") ? [{ status: "TRASHED" }] : [],
+  );
 
   const res = await call(RA);
 

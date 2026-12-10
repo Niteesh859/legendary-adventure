@@ -18,6 +18,7 @@ import {
   norm,
   phase2Caller,
   setClause,
+  statusFilterKeeps,
 } from "../helpers/assets.helpers.js";
 
 beforeEach(() => {
@@ -54,29 +55,6 @@ const is = {
 /** The statement is about project `id`: sent as a parameter or written as a literal. */
 const asksFor = (c: QueryCall, id: string) =>
   (c.values ?? []).includes(id) || norm(c.text).includes(id);
-
-/**
- * Whether a row with `status` survives the statement's WHERE status filter.
- * Recognises `status in (...)`, `status not in (...)`, `status = x` and
- * `status <> x` / `status != x`. A statement with no status filter keeps the
- * row (the code then compares the status itself).
- */
-function statusFilterKeeps(c: QueryCall, status: string) {
-  const t = norm(c.text);
-  const at = t.indexOf(" where ");
-  const where = at < 0 ? "" : t.slice(at);
-  const s = status.toLowerCase();
-  const list = (body: string) => body.split(",").map((v) => v.trim());
-  let m = /\bstatus not in \(([^)]*)\)/.exec(where);
-  if (m) return !list(m[1]).includes(s);
-  m = /\bstatus in \(([^)]*)\)/.exec(where);
-  if (m) return list(m[1]).includes(s);
-  m = /\bstatus ?(?:<>|!=) ?(\w+)/.exec(where);
-  if (m) return m[1] !== s;
-  m = /\bstatus ?= ?(\w+)/.exec(where);
-  if (m) return m[1] === s;
-  return true;
-}
 
 /** V-RA: the asset locked read row and the project status read answer. */
 function restorePool(o: {

@@ -95,6 +95,29 @@ export function setClause(call: QueryCall): string {
   return lastWhere > start ? t.slice(start + 5, lastWhere) : t.slice(start + 5);
 }
 
+/**
+ * Whether a row with `status` survives the statement's WHERE status filter.
+ * Recognises `status in (...)`, `status not in (...)`, `status = x` and
+ * `status <> x` / `status != x`. A statement with no status filter keeps the
+ * row (the code then compares the status itself).
+ */
+export function statusFilterKeeps(c: QueryCall, status: string) {
+  const t = norm(c.text);
+  const at = t.indexOf(" where ");
+  const where = at < 0 ? "" : t.slice(at);
+  const s = status.toLowerCase();
+  const list = (body: string) => body.split(",").map((v) => v.trim());
+  let m = /\bstatus not in \(([^)]*)\)/.exec(where);
+  if (m) return !list(m[1]).includes(s);
+  m = /\bstatus in \(([^)]*)\)/.exec(where);
+  if (m) return list(m[1]).includes(s);
+  m = /\bstatus ?(?:<>|!=) ?(\w+)/.exec(where);
+  if (m) return m[1] !== s;
+  m = /\bstatus ?= ?(\w+)/.exec(where);
+  if (m) return m[1] === s;
+  return true;
+}
+
 /** Text after the last top-level WHERE of an UPDATE (normalised). */
 export function whereClause(call: QueryCall): string {
   const t = norm(call.text);
