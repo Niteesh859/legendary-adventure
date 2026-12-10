@@ -16,6 +16,7 @@ import {
   primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { OriginalGenerationInput } from "../modules/jobs/contracts.js";
 
 export const organizations = pgTable(
   "organizations",
@@ -287,6 +288,7 @@ export const jobs = pgTable(
     requestedBy: uuid("requested_by").notNull(),
     service: text().notNull(),
     normalizedInput: jsonb("normalized_input"),
+    originalInput: jsonb("original_input").$type<OriginalGenerationInput>(),
     requestDigest: text("request_digest").notNull(),
     digestKeyVersion: integer("digest_key_version").notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
@@ -411,6 +413,10 @@ export const jobs = pgTable(
     check(
       "jobs_billing_details_check",
       sql`jsonb_typeof(billing_details) = 'object'::text`,
+    ),
+    check(
+      "jobs_original_input_check",
+      sql`original_input IS NULL OR (normalized_input IS NOT NULL AND jsonb_typeof(original_input) = 'object')`,
     ),
     check(
       "jobs_status_check",

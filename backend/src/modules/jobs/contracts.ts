@@ -63,6 +63,20 @@ export const creditGrantResponse = z.object({
 export type EstimateRequest = z.infer<typeof estimateRequest>;
 export type AdmissionRequest = z.infer<typeof admissionRequest>;
 
+export const ttsWavMimeType = "audio/wav";
+
+export type OriginalGenerationInput = {
+  schema_version: 1;
+  text: string;
+  style: string | null;
+  voice_id: string;
+  model_id: string;
+  parameters: { response_mime_type: typeof ttsWavMimeType } & (
+    | { max_output_tokens: number }
+    | { duration_ms: number }
+  );
+};
+
 export function normalizeContent(value: string) {
   return value.replace(/\r\n?/g, "\n").normalize("NFC").trim();
 }

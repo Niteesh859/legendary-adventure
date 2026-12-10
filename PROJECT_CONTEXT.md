@@ -4,7 +4,7 @@
 **Revision:** 2026-12-09 — optional projects, WAV-only storage and 15-day recycle bin
 **Audience:** Codex / coding agents and project developers  
 **Repository starting point:** Empty repository (per team confirmation)  
-**Current assignment:** Phase 4 Gemini TTS initialization approved. See the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).
+**Current assignment:** Phase 4 repository review passed. Deployed Sydney acceptance is on hold. See the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).
 **AWS region:** `ap-southeast-2` — Asia Pacific (Sydney), Australia.
 
 ## 0. Instructions for Codex
@@ -192,6 +192,8 @@ Projects support ACTIVE, ARCHIVED, TRASHED, PURGE_PENDING and DELETED. Assets su
 
 Recycle-bin retention defaults to **15 days**, after which existing Worker maintenance requests irreversible purge. The owner may request earlier purge. Phase 3 implements physical cleanup and automatic expiration. PURGE_PENDING closes restoration. Delete physical objects and confirm cleanup before erasing creative data and tombstoning. Keep financial and versioned HMAC replay evidence. Preserve creative input needed by a retained asset moved elsewhere. No stale publication or restoration after purge.
 
+At job admission, store the original script and style alongside the selected voice, model, and effective generation parameters in a private, immutable job snapshot. Keep the normalized input for execution and canonical replay. Verified purge erases both input fields together.
+
 Use organization-scoped jobs, estimates, history and assets with optional project IDs or filters. Use cursor pagination, consistent authorization and error contracts. The URL endpoint signs the original WAV. The browser plays and downloads WAV directly. Phase 5 evaluates lazy browser-side 128 kbps MP3 conversion, using a Web Worker where appropriate. Verify browser support, licensing, size, quality, memory, mobile performance and time before choosing an encoder. Conversion failure leaves WAV, job state and credits intact.
 
 See [ADR 0003](docs/adr/0003-optional-projects-wav-retention.md) and the [revised task map](docs/phase-2-task-map.md).
@@ -328,7 +330,7 @@ Use UUIDs, UTC `timestamptz`, explicit units, migrations and constraints. Bytes 
 | `credit_reservations` | job_id PK with same-org FK, org_id, authorized_amount, settled_amount, RESERVED/SETTLED/RELEASED |
 | `credit_ledger` | id, org_id, job_id nullable (shared reservation identity), kind GRANT/RESERVE/SETTLE/RELEASE/ADJUST, available_delta, reserved_delta, unique operation_key, actor, reason, timestamp; append-only |
 | `projects` | id, org_id, name, lifecycle state and lifecycle timestamps, timestamps; tenant-scoped UUID, tombstone |
-| `jobs` | id, org_id, project_id, requested_by, service, media_type, model, normalized_input (erasable), request_digest (HMAC), digest_key_version, idempotency_key, pricing_version/snapshot, estimate, max_authorized_credits, status, current_attempt_id, execution_token, lease_expires_at, last_dispatch_at, dispatch_retry_after, dispatch_deadline, resolution_deadline (nullable until reconciliation), safe_error_code, timestamps |
+| `jobs` | id, org_id, project_id, requested_by, service, media_type, model, original_input (immutable and erasable), normalized_input (erasable), request_digest (HMAC), digest_key_version, idempotency_key, pricing_version/snapshot, estimate, max_authorized_credits, status, current_attempt_id, execution_token, lease_expires_at, last_dispatch_at, dispatch_retry_after, dispatch_deadline, resolution_deadline (nullable until reconciliation), safe_error_code, timestamps |
 | `job_attempts` | id, org_id, project_id, job_id, provider, model, phase, provider_request_id nullable, result/manifest key, usage JSON, estimated/actual micro-USD, cost status, exposure amount, budget period, failure reason, timestamps |
 | `assets` | id, org_id, project_id, job_id unique, attempt_id, media_type AUDIO, editable title, duration_ms, s3_key, MIME type, bytes, checksum, format metadata, lifecycle state and lifecycle timestamps, timestamps; minimal tombstone |
 | `pricing_rules` | immutable version, service/model, meter/unit, unit_price_micro_usd, fees, credit conversion policy, effective date |
@@ -797,11 +799,15 @@ Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. 
 
 The initialization baseline and candidate contract are recorded in the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md) and [provider spike record](docs/provider-spikes.md).
 
-- [ ] Authorized provider spike: exact model/endpoint, SDK, paid pricing, rate quotas, output format, usage, timeout, idempotency and recovery; record in `docs/provider-spikes.md`.
-- [ ] Approve credit denomination, multiplier, estimate buffer, refund/unknown cost policy, provider spending cap.
+- [x] Run the authorized provider spike and record the model, endpoint, direct HTTPS transport, published rate card, native WAV, usage, timeout, idempotency, and recovery evidence.
+- [ ] Record the deployed Google project tier and active rate quotas. Verify quota and spending controls for the hosted preview.
+- [x] Record the approved dev credit defaults, refund and unknown-cost behavior, and USD 10 monthly PostgreSQL cap.
+- [ ] Approve commercial credit denomination and multiplier.
 - [x] Implement Gemini TTS adapter and configurable prebuilt voice catalog; validate payload/output, native WAV handling and bounded output.
 - [x] Enable only explicitly validated models; test adapter failure/unknown behavior with mocks.
-- [ ] Persist real usage and cost reconciliation; verify provider costs with authorized controlled calls.
+- [x] Preserve the original generation inputs on each new job and erase them through verified purge.
+- [x] Persist real provider usage and verify rate-card expense accounting in the authorized emulator run.
+- [ ] Verify recording late provider cost evidence after a customer refund. Invoice matching remains deferred at the operator's direction.
 - [ ] Verify end-to-end API, queue, S3, playback URL and settlement in approved dev environment.
 
 The [local emulator run](docs/plans/phase-4-gemini-tts.md#signed-api-and-emulator-evidence) covers signed admission and replay, queue acknowledgment, PostgreSQL accounting, private WAV and manifest storage, and playback. Operator-approved local credit defaults and published-rate metering were used. Invoice reconciliation is deferred at the operator's direction. Cloud setup, account limits and commercial pricing remain open.
@@ -942,7 +948,7 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 - [ ] Concurrent project delete vs admission/claim/finalization cannot publish after pending; project delete with any active/reconciling job returns 409 without hiding project.
 - [ ] Oversized output fails and publishes nothing. Terminal failures and duplicate DLQ release credits once.
 - [x] Successful local mock TTS creates one logical asset and one original WAV whose metadata matches the bytes.
-- [ ] Verify this with the approved real TTS provider.
+- [x] Verify this with the approved real TTS provider. The signed emulator run stored one original Gemini WAV and verified the manifest, checksum and download.
 - [x] Recover the verified mock WAV after injected finalization rollback under a fresh fence without inference or a deadline extension.
 - [ ] Stale worker cannot overwrite immutable WAV, finalize partial assets or resurrect deleted objects; late uploads swept as orphans.
 - [x] A presigned local GET returns all original generated WAV bytes.
@@ -993,6 +999,10 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 | 2026-12-09 | Phase 4 authorized Gemini sample | One HTTP 200 response, 1.900-second native PCM WAV and reported token totals. Digest and audio decode verified. 14 unit tests passed | Native format confirmed for one sample. Actual charge, account quotas, SDK and recovery remain open | Reconcile billing and document the pricing policy |
 | 2026-12-09 | Phase 4 billing observation | Operator reported 7 input, 31 output and USD 0.08 spent. Probe response recorded 7 input and 48 output | Recorded both sources. Neither token count reconciles to USD 0.08 at the published Standard rates | Match the project, Gemini SKU and reporting window before setting the pricing policy |
 | 2026-12-09 | Phase 4 Gemini emulator integration | 17 unit, 35 Phase 3, 2 Phase 2, 1 PostgreSQL baseline and 2 bundle tests passed. Signed API and emulator checks verified one live Gemini job and capped settlement | Local Gemini flow verified and switched off after the paid call. Published-rate metering uses local credit defaults. Invoice matching is deferred | Prepare approved dev infrastructure and acceptance |
+| 2026-12-10 | Phase 4 deployed-dev preparation and independent review | 22 unit, 39 local Phase 3, 2 Phase 2, 1 PostgreSQL baseline, 2 Lambda bundle and 8 CDK checks passed. Independent re-review cleared repository findings | Operator placed the PostgreSQL monthly cap on hold. Deployed acceptance, quotas and metrics remain unverified | Resume the Sydney handoff when the operator lifts the hold |
+| 2026-12-10 | Phase 4 dev budget default | Verified the USD 10 setup and limit-only update in a temporary PostgreSQL table | USD 10 per UTC month approved for deployed dev. Live setup and acceptance remain pending | Apply the cap during the operator's dev setup |
+| 2026-12-10 | Immutable original generation inputs | Migration 0015 applied on PostgreSQL 17.7. 22 unit and 40 Phase 3 tests passed, along with prior backend and emulator checks | New jobs retain exact input and effective parameters. Verified purge clears both input fields and preserves replay | Resume deployed acceptance when separately authorized |
+| 2026-12-10 | Phase 4 repository closeout | Final independent re-review of 0015 and the dev cap found no new blocker. 22 unit, 40 PostgreSQL/emulator, 2 bundle and 8 CDK tests passed. Both templates synthesized offline and the readback commands passed on the existing emulator job | Repository verification complete for current scope. The hosted acceptance gate remains open | Operator deploys Sydney dev and supplies quota, hosted smoke and monitoring evidence |
 
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
@@ -1021,4 +1031,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Prepare the approved dev Worker configuration and handoff, then verify cloud behavior after separate authorization. See the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).
+**Immediate next action:** Resume the [Sydney dev acceptance handoff](docs/phase-4-dev-handoff.md) when the operator is ready. The approved default is USD 10 per UTC month for deployed dev. The hosted paid smoke requires separate authorization.

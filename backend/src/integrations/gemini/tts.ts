@@ -10,6 +10,7 @@ import {
   geminiRateCard,
 } from "../../modules/pricing/estimate.js";
 import type { MockProvider } from "../../modules/jobs/mock-execution.js";
+import { ttsWavMimeType } from "../../modules/jobs/contracts.js";
 
 const endpoint =
   "https://generativelanguage.googleapis.com/v1beta/interactions";
@@ -50,7 +51,7 @@ const envelope = z.object({
 });
 const audio = z.object({
   type: z.literal("audio"),
-  mime_type: z.literal("audio/wav"),
+  mime_type: z.literal(ttsWavMimeType),
   data: z.string().min(1).max(maxEncodedBytes),
 });
 
@@ -101,7 +102,7 @@ export function geminiTts(
             ],
           },
         ],
-        response_format: { type: "audio", mime_type: "audio/wav" },
+        response_format: { type: "audio", mime_type: ttsWavMimeType },
         generation_config: {
           speech_config: [{ voice: selected.input.voice_id }],
           max_output_tokens: policy.gemini.max_output_tokens,
@@ -129,8 +130,12 @@ export function geminiTts(
             if (res.statusCode !== 200) {
               res.destroy();
               if (res.statusCode === 429) resolve(providerThrottled);
-              else resolve(res.statusCode === 401 || res.statusCode === 403
-                ? authorizationRejected : undefined);
+              else
+                resolve(
+                  res.statusCode === 401 || res.statusCode === 403
+                    ? authorizationRejected
+                    : undefined,
+                );
               return;
             }
             const chunks: Buffer[] = [];

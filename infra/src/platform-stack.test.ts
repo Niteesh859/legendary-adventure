@@ -403,6 +403,10 @@ test("Phase 4 preview enables only the explicit dev stack and defaults provider 
   preview.hasResourceProperties("AWS::Scheduler::Schedule", {
     State: "ENABLED",
   });
+  preview.hasResourceProperties("AWS::CloudWatch::Alarm", {
+    MetricName: "MaintenanceSucceeded",
+    ActionsEnabled: true,
+  });
   preview.hasResourceProperties("AWS::IAM::Policy", {
     PolicyDocument: {
       Statement: Match.arrayWith([

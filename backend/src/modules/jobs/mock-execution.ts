@@ -52,7 +52,9 @@ const mockOutcome = z.union([
     usage: generationUsage,
     wav: z.instanceof(Buffer).optional(),
   }),
-  z.strictObject({ kind: z.enum(["unknown", "rejected", "credential_error", "throttled"]) }),
+  z.strictObject({
+    kind: z.enum(["unknown", "rejected", "credential_error", "throttled"]),
+  }),
 ]);
 export type MockOutcome = z.infer<typeof mockOutcome>;
 export type MockProvider = (snapshot: unknown) => Promise<MockOutcome>;

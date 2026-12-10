@@ -170,10 +170,13 @@ export function createWorkerHandler(
           // A pause still allows expiry, reconciliation and cleanup.
           const repairSend = deployed
             ? await runtimeParameter("config/live-generation-enabled").then(
-                (flag) => flag === "true" ? sendDeployedGeneration : undefined,
+                (flag) =>
+                  flag === "true" ? sendDeployedGeneration : undefined,
                 () => undefined,
               )
-            : config.LOCAL_DISPATCH_ENABLED === "true" ? localSend : undefined;
+            : config.LOCAL_DISPATCH_ENABLED === "true"
+              ? localSend
+              : undefined;
           const result =
             Date.now() < deadline
               ? await repairAcceptedJobs(
@@ -220,9 +223,13 @@ export function createWorkerHandler(
           if (deployed)
             reportMetrics(environment ?? "dev", {
               MaintenanceSucceeded: 1,
-              ...(invariants ? {
-                LedgerMismatch: invariants.wallet_mismatches + invariants.budget_mismatches,
-              } : {}),
+              ...(invariants
+                ? {
+                    LedgerMismatch:
+                      invariants.wallet_mismatches +
+                      invariants.budget_mismatches,
+                  }
+                : {}),
             });
           return { status: "dispatch_maintenance", ...summary };
         } catch {
@@ -317,10 +324,11 @@ export function createWorkerHandler(
                 );
               },
             );
-            if (status === "provider_throttled") reportMetrics(environment ?? "unknown", {
-              ProviderThrottled: 1,
-              TerminalFailures: 1,
-            });
+            if (status === "provider_throttled")
+              reportMetrics(environment ?? "unknown", {
+                ProviderThrottled: 1,
+                TerminalFailures: 1,
+              });
             return { status };
           } catch {
             throw new Error(

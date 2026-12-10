@@ -317,3 +317,23 @@ The signed download returned HTTP 200 and passed full decode and SHA-256 matchin
 | `git diff --check`, `bash -n`, documentation link checks | Passed. All 19 Bash examples in the API guide parsed. |
 
 Updated the API developer guide and Phase 4 plan with the verified flow. Deployed Worker settings, dev/cloud performance and account quotas, commercial pricing and phase-level independent review remain open. Automated tests used mock AI.
+
+### 2026-12-10 — Phase 4 dev preparation and independent re-review
+
+Prepared the dev-only opt-in on the existing two Lambda bundles, including Worker-only SSM selection of one approved paid job, real queue and S3 clients, and the paused-redispatch recovery path. Added the operator handoff for the designated Sydney dev account. No live AWS access, Neon change or additional paid provider request occurred. The operator confirmed the Google console cap and put the separate PostgreSQL monthly cap on hold.
+
+The independent reviewer reported no critical or high findings. Addressed the medium findings for no-call provider exposure, immediate throttling refund, global budget rollover serialization, missing adapter and native recovery tests, and maintenance metrics. Fixed the operator handoff for first deployment, account checks and admin bootstrap. Independent re-review found the repository blockers resolved. The [Phase 4 review record](docs/plans/phase-4-gemini-tts.md#independent-review-and-disposition) records the full disposition.
+
+`pnpm --dir backend test` passed 22 cases. `test:phase3` passed 39, `test:phase2` passed 2, `test:integration` passed 1, and `test:lambda` passed both bundle smoke tests. `scripts/local migrate` applied 0014 to marked PostgreSQL and `scripts/local test` passed. The 8 CDK assertions and default and dev-preview no-lookup synth passed with credentials disabled. Lint, typecheck, formatting, build, Drizzle, OpenAPI generation and diff checks passed. Live quota, hosted Cognito/SQS/S3 and Worker metrics and alerts remain open.
+
+The operator later approved USD 10 per UTC month as the default deployed dev PostgreSQL cap. Added the default and limit-only update steps to the operator handoff. Verified the SQL in a temporary PostgreSQL table. The initial USD 10 row was created, and an update to USD 12 preserved 499 committed and 151,552 reserved micro-USD. `git diff --check` passed. Activation and paid acceptance remain pending. No deployed database or AWS setting was changed.
+
+### 2026-12-10 — Immutable original generation inputs
+
+Added nullable `jobs.original_input` and its erase-together constraint in Drizzle and migration 0015. Admission saves the first validated script and style before normalization, the selected voice and model, and the effective generation options. For Gemini the token bound comes from the admitted rate card. For mock it is the generated duration. The Worker and HMAC continue to use canonical input. The admission guard rejects rewrites or restoration of original input. Verified purge clears both input columns, preserving financial and digest evidence and respecting retained assets.
+
+`scripts/local migrate` applied 0015 on the marked PostgreSQL 17.7 database. The pre-existing completed Gemini emulator job still has a null original snapshot. `pnpm --dir backend test` passed 22 tests and `test:phase3` passed 40. Phase 2, PostgreSQL baseline and Lambda smoke checks passed 2, 1 and 2 cases, respectively. The signed gateway and emulator harness, backend lint, typecheck, format, build, Drizzle check, OpenAPI drift and 19 Bash documentation syntax checks passed. No paid Gemini request or deployed service change occurred.
+
+### 2026-12-10 — Phase 4 repository closeout
+
+The independent reviewer inspected the approved original-input change and USD 10 cap handoff and found no new repository blocker. The final run passed 22 unit, 40 PostgreSQL/emulator, 2 Lambda bundle and 8 CDK tests. The signed emulator harness and strict no-lookup synthesis of the default and explicit Sydney preview templates passed. Added exact admission and readback steps to the operator handoff. All six handoff Bash blocks parsed. Rehearsed the read-only API, PostgreSQL and signed WAV checks on the existing emulator job. The checkout has no remaining local Phase 4 blocker. Live quotas, deployed smoke and monitoring evidence remain open. No AWS or hosted database access and no new Gemini call occurred.

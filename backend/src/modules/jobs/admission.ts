@@ -1,7 +1,12 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { checkedPrice, estimateCredits } from "../pricing/estimate.js";
-import { type AdmissionRequest, type EstimateRequest } from "./contracts.js";
+import {
+  normalizeRequest,
+  type AdmissionRequest,
+  type EstimateRequest,
+  type OriginalGenerationInput,
+} from "./contracts.js";
 import {
   equalDigest,
   requestDigest,
@@ -57,10 +62,14 @@ export async function estimateJob(
 export async function admitJob(
   db: PoolClient,
   identity: JobIdentity,
-  request: AdmissionRequest,
+  submitted: AdmissionRequest,
   { digests, settings }: AdmissionConfig,
 ) {
   const { org, user, key } = identity;
+  const request = {
+    ...normalizeRequest(submitted),
+    max_authorized_credits: submitted.max_authorized_credits,
+  };
   // All job transitions affecting admission counts must also take the org lock.
   const existing = (
     await db.query<{
@@ -122,7 +131,10 @@ export async function admitJob(
       "Too many jobs are reconciling",
     );
 
-  const { price, quote, snapshot } = await priceRequest(db, request);
+  const { price, quote, snapshot, generationParameters } = await priceRequest(
+    db,
+    request,
+  );
   const provider = await db.query<{ enabled: boolean }>(
     price.provider === "mock"
       ? "SELECT lock_mock_provider() AS enabled"
@@ -144,13 +156,21 @@ export async function admitJob(
     );
 
   const digest = requestDigest(digests, digests.current, identity, request);
+  const original: OriginalGenerationInput = {
+    schema_version: 1,
+    text: submitted.input.text,
+    style: submitted.input.style ?? null,
+    voice_id: submitted.input.voice_id,
+    model_id: price.model,
+    parameters: generationParameters,
+  };
   const { job_id } = (
     await db.query<{ job_id: string }>(
       `INSERT INTO jobs
-       (org_id,project_id,requested_by,service,normalized_input,request_digest,digest_key_version,
+       (org_id,project_id,requested_by,service,normalized_input,original_input,request_digest,digest_key_version,
         idempotency_key,pricing_rule_id,pricing_version,reserved_credits,max_authorized_credits,
         billing_details,dispatch_deadline)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,clock_timestamp()+make_interval(mins => $14))
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,clock_timestamp()+make_interval(mins => $15))
      RETURNING id AS job_id`,
       [
         org,
@@ -158,6 +178,7 @@ export async function admitJob(
         user,
         request.service,
         request.input,
+        original,
         digest,
         digests.current,
         key,

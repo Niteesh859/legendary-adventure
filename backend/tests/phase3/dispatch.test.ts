@@ -52,6 +52,7 @@ import {
 import { pollLocalQueue } from "../../local/queue-poll.mts";
 import { grantLocalRuntime } from "../../scripts/local-runtime-grants.js";
 import { enableLocalGemini } from "../../scripts/local-gemini-pricing.js";
+import { geminiTts } from "../../src/integrations/gemini/tts.js";
 
 import { s3OutputStore } from "../../src/integrations/aws/local-output-store.js";
 import {
@@ -1606,9 +1607,16 @@ test("automatic project purge races restore, handles partial deletion and retain
   ).toBeUndefined();
   expect(await outputStore.read(erased.s3_key, 6000)).not.toBeUndefined();
   expect(
-    (await db.query("SELECT normalized_input FROM jobs WHERE id=$1", [first]))
-      .rows[0].normalized_input,
-  ).not.toBeNull();
+    (
+      await db.query(
+        "SELECT normalized_input,original_input FROM jobs WHERE id=$1",
+        [first],
+      )
+    ).rows[0],
+  ).toMatchObject({
+    normalized_input: projectInput.input,
+    original_input: projectInput.input,
+  });
 
   const worker = bundledWorker(
     async () => outputStore,
@@ -1635,9 +1643,13 @@ test("automatic project purge races restore, handles partial deletion and retain
   }
   expect(await outputStore.read(failedKey, 6000)).toBeUndefined();
   expect(
-    (await db.query("SELECT normalized_input FROM jobs WHERE id=$1", [noAsset]))
-      .rows[0].normalized_input,
-  ).toBeNull();
+    (
+      await db.query(
+        "SELECT normalized_input,original_input FROM jobs WHERE id=$1",
+        [noAsset],
+      )
+    ).rows[0],
+  ).toEqual({ normalized_input: null, original_input: null });
   expect((await executionState(noAsset)).cost_status).toBe("CONFIRMED");
   expect(
     (
@@ -1664,11 +1676,14 @@ test("automatic project purge races restore, handles partial deletion and retain
   expect(
     (
       await db.query(
-        "SELECT normalized_input,request_digest,digest_key_version FROM jobs WHERE id=$1",
+        "SELECT normalized_input,original_input,request_digest,digest_key_version FROM jobs WHERE id=$1",
         [first],
       )
     ).rows[0],
-  ).toEqual({ normalized_input: null, ...preserved });
+  ).toEqual({ normalized_input: null, original_input: null, ...preserved });
+  await expect(
+    db.query("UPDATE jobs SET original_input='{}' WHERE id=$1", [first]),
+  ).rejects.toThrow("original job input may only be erased");
   expect((await account.submit(projectInput, "erasable")).body).toMatchObject({
     job_id: first,
     status: "COMPLETED",
@@ -1683,12 +1698,9 @@ test("automatic project purge races restore, handles partial deletion and retain
   expect((await wavAsset(movedJob)).project_id).toBe(retained);
   expect(await outputStore.read(moved.s3_key, 6000)).not.toBeUndefined();
   expect(
-    (
-      await db.query("SELECT normalized_input FROM jobs WHERE id=$1", [
-        movedJob,
-      ])
-    ).rows[0].normalized_input,
-  ).not.toBeNull();
+    (await db.query("SELECT original_input FROM jobs WHERE id=$1", [movedJob]))
+      .rows[0].original_input,
+  ).toMatchObject(payload.input);
   expect(
     (
       await db.query("SELECT deletion_status FROM assets WHERE id=$1", [
@@ -1994,7 +2006,26 @@ test("routes a Gemini API admission through SQS, meters once and publishes nativ
   const poll = () =>
     pollLocalQueue(sqs, { QueueUrl: queueUrl!, arn: queueArn }, worker);
   try {
+    await db.query(`
+      CREATE FUNCTION reject_native_settlement() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'Injected native settlement failure'; END; $$;
+      CREATE TRIGGER reject_native_asset BEFORE INSERT ON assets FOR EACH ROW
+        EXECUTE FUNCTION reject_native_settlement();
+    `);
+    try {
+      await expect(poll()).rejects.toThrow("Deployed generation failed");
+      expect(await state(id)).toMatchObject({
+        status: "RECONCILING",
+        hold: "RESERVED",
+      });
+      expect(await wavAsset(id)).toBeUndefined();
+    } finally {
+      await db.query("DROP TRIGGER reject_native_asset ON assets");
+    }
     await expect(poll()).resolves.toBe(true);
+    await expect(
+      processMockOutput(runtime, async () => outputStore, id, 180),
+    ).resolves.toBe("completed");
     await send(id);
     await expect(poll()).resolves.toBe(true);
     expect(provider).toHaveBeenCalledExactlyOnceWith(
@@ -2135,3 +2166,200 @@ test.each(["unknown", "metered without WAV"] as const)(
     expect(provider).toHaveBeenCalledTimes(1);
   },
 );
+
+test.each(["ceiling", "throttled"] as const)(
+  "releases Gemini customer credits immediately on %s with truthful provider exposure",
+  async (mode) => {
+    await enableLocalGemini(db, "2100-01-01T00:00:00Z");
+    const account = await fixture();
+    const id = (
+      await account.submit({
+        ...payload,
+        model: "gemini-3.8-flash-tts",
+        input: { text: "Preflight fixture", voice_id: "Kore" },
+      })
+    ).body.job_id;
+    const before = await budget();
+    const transport = vi.fn();
+    const provider: MockProvider =
+      mode === "ceiling"
+        ? geminiTts("fixture", transport, 50_000n)
+        : async () => ({ kind: "throttled" });
+    const result = await processMockGeneration(
+      runtime,
+      id,
+      provider,
+      execution,
+    );
+    expect(result).toBe(mode === "ceiling" ? "recorded" : "provider_throttled");
+    expect(transport).not.toHaveBeenCalled();
+    expect(await state(id)).toMatchObject({
+      status: "FAILED",
+      hold: "RELEASED",
+      available: "10",
+      reserved: "0",
+    });
+    expect(await executionState(id)).toMatchObject(
+      mode === "ceiling"
+        ? {
+            cost_status: "NOT_BILLABLE",
+            actual_cost_micro_usd: "0",
+            exposure_micro_usd: "0",
+          }
+        : {
+            cost_status: "UNKNOWN",
+            actual_cost_micro_usd: null,
+            exposure_micro_usd: "151552",
+          },
+    );
+    expect((await budget()).committed_micro_usd).toBe(
+      before.committed_micro_usd,
+    );
+    expect(
+      BigInt((await budget()).reserved_micro_usd) -
+        BigInt(before.reserved_micro_usd),
+    ).toBe(mode === "ceiling" ? 0n : 151552n);
+    expect(await processMockGeneration(runtime, id, provider, execution)).toBe(
+      "skipped",
+    );
+    expect(
+      (
+        await db.query(
+          "SELECT kind FROM credit_ledger WHERE job_id=$1 ORDER BY id",
+          [id],
+        )
+      ).rows,
+    ).toEqual([{ kind: "RESERVE" }, { kind: "RELEASE" }]);
+  },
+);
+
+test("serializes budget authorization across providers before choosing the UTC month", async () => {
+  await enableLocalGemini(db, "2100-01-01T00:00:00Z");
+  const mockId = await admitForWorker();
+  const account = await fixture();
+  const geminiId = (
+    await account.submit({
+      ...payload,
+      model: "gemini-3.8-flash-tts",
+      input: { text: "Budget fixture", voice_id: "Kore" },
+    })
+  ).body.job_id;
+  const ids = [mockId, geminiId];
+  const claims = await Promise.all(ids.map(claim));
+  const held = await db.connect();
+  const contender = await runtime.connect();
+  try {
+    await held.query("BEGIN");
+    await held.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended('film-assets:platform-budget-submission', 0))",
+    );
+    for (const [index, id] of ids.entries()) {
+      await contender.query("BEGIN");
+      await contender.query("SET LOCAL lock_timeout = '120ms'");
+      await expect(
+        contender.query("SELECT begin_mock_submission($1,$2,$3)", [
+          id,
+          claims[index].attempt_id,
+          claims[index].token,
+        ]),
+      ).rejects.toMatchObject({ code: "55P03" });
+      await contender.query("ROLLBACK");
+      expect(await executionState(id)).toMatchObject({
+        phase: "PREPARED",
+        cost_status: "NONE",
+      });
+    }
+  } finally {
+    await contender.query("ROLLBACK");
+    contender.release();
+    await held.query("ROLLBACK");
+    held.release();
+  }
+  for (const [index, id] of ids.entries()) {
+    const attempt = claims[index];
+    const result = await runtime.query(
+      "SELECT begin_mock_submission($1,$2,$3) AS snapshot",
+      [id, attempt.attempt_id, attempt.token],
+    );
+    expect(result.rows[0].snapshot).toBeTruthy();
+    await runtime.query(
+      "SELECT record_mock_outcome($1,$2,$3,'rejected',NULL,NULL,15)",
+      [id, attempt.attempt_id, attempt.token],
+    );
+  }
+});
+
+test("retains the admitted Gemini rate and parameters when a new pricing version becomes effective", async () => {
+  await enableLocalGemini(db, "2100-01-01T00:00:00Z");
+  const account = await fixture();
+  const body = {
+    ...payload,
+    model: "gemini-3.8-flash-tts",
+    input: { text: "Price fixture", voice_id: "Kore" },
+  };
+  const oldId = (await account.submit(body)).body.job_id;
+  await db.query(`
+    INSERT INTO pricing_rule_ledger (pricing_rule_id,version,credits_per_unit,
+      output_ms_per_input_token,provider_cost_micro_usd_per_unit,estimation_policy,reason)
+    SELECT p.pricing_rule_id,2,p.credits_per_unit,p.output_ms_per_input_token,
+      p.provider_cost_micro_usd_per_unit,
+      jsonb_set(
+        jsonb_set(p.estimation_policy,'{gemini,output_micro_usd_per_million}','"18000000"'),
+        '{gemini,max_output_tokens}','350'
+      ),
+      'Test pricing transition'
+    FROM pricing_rule_ledger p JOIN pricing_rules r ON r.id=p.pricing_rule_id
+    WHERE r.model='gemini-3.8-flash-tts' AND p.version=1
+  `);
+  const newAccount = await fixture();
+  const newId = (await newAccount.submit(body)).body.job_id;
+  const rows = (
+    await db.query(
+      `SELECT pricing_version,billing_details->>'estimated_provider_micro_usd' AS estimate,
+        original_input FROM jobs WHERE id=ANY($1) ORDER BY pricing_version`,
+      [[oldId, newId]],
+    )
+  ).rows;
+  expect(rows).toEqual([
+    {
+      pricing_version: 1,
+      estimate: "151552",
+      original_input: {
+        schema_version: 1,
+        ...body.input,
+        style: null,
+        model_id: body.model,
+        parameters: { response_mime_type: "audio/wav", max_output_tokens: 250 },
+      },
+    },
+    {
+      pricing_version: 2,
+      estimate: "299008",
+      original_input: {
+        schema_version: 1,
+        ...body.input,
+        style: null,
+        model_id: body.model,
+        parameters: { response_mime_type: "audio/wav", max_output_tokens: 350 },
+      },
+    },
+  ]);
+  const observed = vi.fn<MockProvider>().mockResolvedValue({
+    kind: "confirmed",
+    actualMicroUsd: "436",
+    usage: { input_units: "7", output_tokens: "48", output_ms: "0" },
+  });
+  await processMockGeneration(runtime, oldId, observed, execution);
+  expect(observed).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      pricing_version: 1,
+      estimation_policy: expect.objectContaining({
+        gemini: expect.objectContaining({ max_output_tokens: 250 }),
+      }),
+    }),
+  );
+  expect(await executionState(oldId)).toMatchObject({
+    cost_status: "CONFIRMED",
+    actual_cost_micro_usd: "436",
+  });
+});

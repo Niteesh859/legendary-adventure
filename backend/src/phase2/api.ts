@@ -367,11 +367,7 @@ export function phase2(options: Phase2Dependencies) {
     );
   });
   router.post("/orgs/:orgId/jobs", async (req, res) => {
-    const parsed = admissionRequest.parse(req.body);
-    const input = {
-      ...normalizeRequest(parsed),
-      max_authorized_credits: parsed.max_authorized_credits,
-    };
+    const input = admissionRequest.parse(req.body);
     const key = idempotencyKey.parse(req.get("Idempotency-Key"));
     const config = await options.admission?.();
     if (!config)

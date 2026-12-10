@@ -169,6 +169,7 @@ ORDER BY l.id;
 SELECT j.status, j.project_id, r.status AS reservation_status,
        r.authorized_amount, j.pricing_version,
        j.billing_details->>'max_credits' AS snapshot_max_credits,
+       j.original_input IS NOT NULL AS original_input_captured,
        j.digest_key_version, length(j.request_digest) AS digest_length,
        j.last_dispatch_at
 FROM jobs j
@@ -178,6 +179,8 @@ SQL
 ```
 
 Expect exactly one `GRANT` row with deltas `+10/0` and audit action `CREDIT_GRANT`, and one `RESERVE` row with deltas `-3/+3`. The job should have one `RESERVED` hold of `3`, snapshot max credits `"3"`, a 64-character digest, and a null project and dispatch timestamp with dispatch paused. With dispatch enabled, the timestamp records a successful send when its acknowledgment is still current. A failed send can leave it null even though admission returned `202`. Scheduled repair can send the same job ID while it is eligible. Pricing and digest key versions are `1` on the default fixtures.
+
+A newly admitted job shows `original_input_captured = t`. This private database snapshot keeps the script and style as submitted, along with the selected voice, model and effective generation parameters. API job responses omit the snapshot. Repeating a matching request keeps the first submission's snapshot. Rows created before this feature may show `f`.
 
 ## Verify the recycle bin and WAV access
 
@@ -320,7 +323,7 @@ request POST "$base/jobs" "$job" review-job | jq
 request GET "$base/credits/balance" | jq
 ```
 
-Expect `204` on trash, a recycle-bin entry with a 15-day `purge_after`, `404` for a new signing request, and `202` for the purge request. Restore returns `409 INVALID_STATE` after purge is requested. After verified cleanup, the asset detail returns `404` and the recycle-bin filter returns `[]`. The original job ID and `COMPLETED`/`SETTLED` replay survive the purge, and the wallet remains at eight available and zero reserved. If the item is still `PURGE_PENDING`, inspect the tick’s `purge.deferred` count and retry after the local storage issue is resolved.
+Expect `204` on trash, a recycle-bin entry with a 15-day `purge_after`, `404` for a new signing request, and `202` for the purge request. Restore returns `409 INVALID_STATE` after purge is requested. After verified cleanup, the asset detail returns `404`, the recycle-bin filter returns `[]`, and PostgreSQL clears the original and normalized inputs. The original job ID and `COMPLETED`/`SETTLED` replay survive the purge, and the wallet remains at eight available and zero reserved. If the item is still `PURGE_PENDING`, inspect the tick’s `purge.deferred` count and retry after the local storage issue is resolved.
 
 ### Verify dead-letter recovery with isolated fixtures
 
