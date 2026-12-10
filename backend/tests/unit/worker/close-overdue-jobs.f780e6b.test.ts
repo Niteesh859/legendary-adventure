@@ -242,6 +242,27 @@ describe("Close overdue jobs (f780e6b)", () => {
     expect(outcome).toEqual({ kind: "resolved", value: RESULT(COUNTS(0)) });
   });
 
+  it("CO-09 goes on to the next job after a false", async () => {
+    // Arrange
+    setPreviewEnv(ENV_V);
+    answer({
+      expiry: [jobRow(J1, ORG), jobRow(J2, ORG2)],
+      expire: byJob({ [J1]: false, [J2]: true }),
+    });
+    spyConsole();
+    const { call } = await loadWorker();
+
+    // Act
+    const outcome = await settle(call(SCHED));
+
+    // Assert
+    const expires = calls(isExpire);
+    expect(expires).toHaveLength(2);
+    expectValues(expires[0], [ORG, J1]);
+    expectValues(expires[1], [ORG2, J2]);
+    expect(outcome).toEqual({ kind: "resolved", value: RESULT(COUNTS(1)) });
+  });
+
   it("CO-11 still expires the other jobs when the function raises for one, then fails the run", async () => {
     // Arrange
     setPreviewEnv(ENV_V);
