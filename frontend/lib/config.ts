@@ -1,0 +1,47 @@
+// Build-time settings from NEXT_PUBLIC_* env variables (see .env.example). None of these is secret.
+// Next.js only inlines process.env.NEXT_PUBLIC_X when it is written out in full, so each one is read by name.
+
+export type AuthMode = "mock" | "local" | "cognito";
+
+const mode = process.env.NEXT_PUBLIC_AUTH_MODE;
+
+// mock    = no network: a built-in fake API with seeded users (UI work without a backend)
+// local   = the real backend from `scripts/local up`, signed in with the local gateway's test token
+// cognito = the real backend behind API Gateway, Cognito hosted sign-in
+export const AUTH_MODE: AuthMode =
+  mode === "local" || mode === "cognito" ? mode : "mock";
+export const MOCK = AUTH_MODE === "mock";
+export const LOCAL = AUTH_MODE === "local";
+
+// Base URL of the API, without a trailing slash. Empty in local mode: the Next.js server forwards /v1, /local
+// and /health to the local gateway (next.config.ts), so the browser makes same-origin calls.
+export const API_URL = String(process.env.NEXT_PUBLIC_API_URL || "").replace(
+  /\/+$/,
+  "",
+);
+
+export const COGNITO = {
+  region: process.env.NEXT_PUBLIC_AWS_REGION || "",
+  userPoolId: process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID || "",
+  clientId: process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID || "",
+  domain: String(process.env.NEXT_PUBLIC_COGNITO_DOMAIN || "")
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, ""),
+};
+
+// What the real backend supports today (docs/openapi.yaml). The mock supports everything, so the UI can still be
+// designed against the full feature set. A feature whose flag is false is shown faded and cannot be used; nothing
+// is filled in by the frontend. When the backend adds the route, set its flag to true.
+export const SUPPORTS = {
+  catalog: MOCK, // GET /v1/catalog: models, prices and limits. Without it there is no model to generate with.
+  voiceLibrary: MOCK, // GET /v1/catalog/voices
+  dialogue: MOCK, // more than one block or speaker per take (TTS input is one text, one voice, one style)
+  jobDetails: MOCK, // script summary, voices and input on jobs and clips; Reuse needs the input
+  jobStatusFilter: MOCK, // ?status= on the jobs list, to pick up a running job after a reload
+  jobAsset: MOCK, // asset_id on a finished job, to play the new take straight away
+  creditHistory: MOCK, // GET .../credits/ledger
+  clipSearch: MOCK, // ?q= on the assets list
+  moveClips: MOCK, // PATCH .../assets/:id with project_id
+  clipCounts: MOCK, // asset_count per project and unfiled_count
+  profile: MOCK, // email on GET /v1/me
+};
