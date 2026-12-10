@@ -607,7 +607,7 @@ Initial values are proposals to validate against actual provider durations/quota
 | Resource | Starting configuration |
 |---|---|
 | Lambda API | Node.js 26 ARM64 (`nodejs26.x`), 256–512 MB, timeout below HTTP integration limit (e.g. 20 sec); no AI generation inline |
-| Generation worker | Node.js 26 ARM64 (`nodejs26.x`), 1 GB, 150 sec timeout, 180 sec lease; bounded /tmp, provider timeout leaves WAV verification, upload and settlement margin; benchmark before live enablement |
+| Generation worker | Node.js 26 ARM64 (`nodejs26.x`), 1,024 MB default, 150 sec timeout, 180 sec lease. The Sydney dev baseline and preview may explicitly use 512 MB. Bounded /tmp and provider timeout leave WAV verification, upload and settlement margin. Verify deployed memory before completing live acceptance. |
 | Worker event routing | Same 1 GB worker for main queue, DLQ and schedule; bounded maintenance batches; no other Lambda |
 | SQS Standard | batch size 1, window 0, visibility 900 sec, retention 4 days, maxReceiveCount 5 |
 | DLQ | retention 14 days, visibility 900 sec (same worker timeout), batch size 1/window 0; same worker consumes; no redrive |
@@ -930,7 +930,7 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 ### Security, storage and operations
 
-- [ ] Verify Cognito access tokens through deployed API Gateway and confirm Lambda claim propagation during approved cloud acceptance.
+- [x] Verify Cognito access tokens through deployed API Gateway and confirm Lambda claim propagation during approved cloud acceptance.
 - [ ] S3 public access blocked, unauthorized signer requests rejected, direct signed downloads work.
 - [ ] Asset deletion persists across crash and retries; successful asset is not accidentally expired.
 - [ ] Orphan cleanup cannot delete recoverable or finalized output; stale workers cannot resurrect deleted assets.
@@ -1003,6 +1003,12 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 | 2026-12-10 | Phase 4 dev budget default | Verified the USD 10 setup and limit-only update in a temporary PostgreSQL table | USD 10 per UTC month approved for deployed dev. Live setup and acceptance remain pending | Apply the cap during the operator's dev setup |
 | 2026-12-10 | Immutable original generation inputs | Migration 0015 applied on PostgreSQL 17.7. 22 unit and 40 Phase 3 tests passed, along with prior backend and emulator checks | New jobs retain exact input and effective parameters. Verified purge clears both input fields and preserves replay | Resume deployed acceptance when separately authorized |
 | 2026-12-10 | Phase 4 repository closeout | Final independent re-review of 0015 and the dev cap found no new blocker. 22 unit, 40 PostgreSQL/emulator, 2 bundle and 8 CDK tests passed. Both templates synthesized offline and the readback commands passed on the existing emulator job | Repository verification complete for current scope. The hosted acceptance gate remains open | Operator deploys Sydney dev and supplies quota, hosted smoke and monitoring evidence |
+| 2026-12-10 | Phase 4 Sydney baseline | 9 CDK assertions, strict synth and live readback passed. `FilmAssets-dev` reached `CREATE_COMPLETE` with a 512 MB Worker. API health returned 200 and tokenless `/v1/me` returned 401 | Queue mappings, maintenance and paid generation disabled. Private bucket verified. Hosted acceptance remains open | Configure the isolated Neon dev branch and runtime settings. Verify 1,024 MB preview eligibility |
+| 2026-12-10 | Phase 4 Sydney database and runtime configuration | Drizzle verified all 16 migration hashes, the USD 10 UTC monthly cap, the restricted pooled login and three KMS-encrypted parameters | No jobs or provider spend. Paid controls and triggers disabled. Lambda-role access and preview eligibility remain open | Verify the approved 1,024 MB Worker preview and hosted configuration |
+| 2026-12-10 | Phase 4 Sydney Worker memory probe | Lambda rejected the authorized 1,024 MB update with a 512 MB ceiling. Readback matched the original Worker revision and returned HTTP 200 from health | Preview deployment remains blocked. Queue mappings, schedule and paid generation disabled | Resume the approved preview when the account accepts 1,024 MB, or review a separately approved memory change |
+| 2026-12-10 | Phase 4 512 MB Sydney preview validation | 10 CDK assertions, strict synth, 22 backend unit, 41 PostgreSQL/emulator integration and 2 bundle tests passed. The largest native WAV fixture settled at 241,140 KiB peak test-process RSS | 512 MB dev preview validated locally. Hosted deployment, Lambda memory and runtime access remain open | Obtain live preview approval and verify the Sydney runtime with paid generation off |
+| 2026-12-10 | Phase 4 hosted 512 MB Sydney preview | CloudFormation `UPDATE_COMPLETE`, health 200, tokenless route 401. Scheduled Worker completed Neon maintenance and S3 inventory at 129 MB and 515.38 ms | Paid controls off, zero jobs and provider expense. Authenticated API and alert delivery remain open | Verify Cognito test users, alerts and quotas before one separately authorized hosted job |
+| 2026-12-10 | Phase 4 hosted browser auth and alert fixes | 10 CDK and 3 bundle checks, strict synth and live AWS update passed. Browser profile 200, preflight 204, ID token and foreign organization 403. CloudWatch published one test alert successfully | Paid controls off. Mailbox receipt and project-specific Gemini quotas pending. Inspected Vercel frontend source from GitHub | Begin staged frontend read-only integration after review. Verify quotas before requesting the hosted paid smoke |
 
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
@@ -1031,4 +1037,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Resume the [Sydney dev acceptance handoff](docs/phase-4-dev-handoff.md) when the operator is ready. The approved default is USD 10 per UTC month for deployed dev. The hosted paid smoke requires separate authorization.
+**Immediate next action:** Confirm alert receipt and Gemini project quotas before the separately authorized hosted paid smoke. Use the [frontend integration handoff](docs/phase-4-dev-handoff.md#frontend-integration-handoff) to align OAuth and exact browser origins for a read-only frontend integration.

@@ -23,6 +23,7 @@ export function createApp(
   app.use(express.json({ limit: "16kb" }));
   app.get("/", (_req, res) => res.send("Hello World!"));
   app.get("/health", (_req, res) => res.json(healthResponse));
+  app.options("/v1/*preflight", (_req, res) => res.status(204).end());
   if (phase2Dependencies) app.use("/v1", phase2(phase2Dependencies));
   app.use((_req, res) =>
     res.status(404).json({

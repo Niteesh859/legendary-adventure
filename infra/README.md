@@ -39,7 +39,10 @@ Before deploying, create a Sydney estimate in AWS Pricing Calculator for HTTP AP
 The dev synthesizer uses qualifier `filmdev`. Bootstrap once using the separate stack name below. Use your approved CloudFormation execution policy ARN with permissions for the resources in the template. Review that policy with the account owner. Stage-specific qualifiers separate bootstrap resources. Use separate AWS accounts for dev and prod where deployment principals must be isolated. [CDK bootstrap security](https://docs.aws.amazon.com/cdk/v2/guide/best-practices-security.html)
 
 ```sh
-read -rp 'Approved CloudFormation execution policy ARN: ' FILM_ASSETS_CFN_POLICY_ARN
+read -rp 'Approved CloudFormation managed policy ARN (arn:aws:iam::…:policy/…): ' FILM_ASSETS_CFN_POLICY_ARN
+[[ "$FILM_ASSETS_CFN_POLICY_ARN" =~ ^arn:aws:iam::(aws|[0-9]{12}):policy/.+ ]] || exit 1
+test "$(aws iam get-policy --policy-arn "$FILM_ASSETS_CFN_POLICY_ARN" \
+  --query Policy.IsAttachable --output json)" = true || exit 1
 pnpm --dir infra exec cdk bootstrap "aws://$FILM_ASSETS_ACCOUNT/$AWS_REGION" \
   --qualifier filmdev --toolkit-stack-name FilmAssetsDevToolkit \
   --cloudformation-execution-policies "$FILM_ASSETS_CFN_POLICY_ARN" --termination-protection

@@ -1,16 +1,176 @@
 # Phase 4 deployed dev acceptance
 
-Target the operator-designated AWS dev account ending in `1846` in `ap-southeast-2`. The operator runs every live step. Use the approved development database branch and a dedicated Cognito test account. Keep production configuration and data out of the exercise. The dev preview uses the existing API Lambda, Worker Lambda, main queue, DLQ, Scheduler and private bucket.
+Target the operator-designated AWS dev account ending in `1846` in `ap-southeast-2`. The operator runs live steps under R5 and explicitly authorized Codex to execute the Milestone 3 baseline deployment and remove its failed stack record while preserving the retained bucket. Use the approved development database branch and a dedicated Cognito test account. Keep production configuration and data out of the exercise. The dev preview uses the existing API Lambda, Worker Lambda, main queue, DLQ, Scheduler and private bucket.
+
+## Milestone 1 — Sydney discovery and database isolation
+
+On 2026-12-10, STS confirmed that the `film-assets-dev` profile targets account `371861911846`. Read-only calls in Sydney found no `FilmAssets-dev`, `FilmAssetsDevToolkit` or default `CDKToolkit` stack, no `/cdk-bootstrap/filmdev/version` parameter, and no parameters under `/film-assets/dev/`. Both expected Lambda functions, both queues and the Scheduler group were absent. A Sydney tag query for `Application=FilmAssets` and `Environment=dev` returned no resources.
+
+At discovery, Neon project `rapid-violet-03171066` had only its default `production` branch. The existing repository connection pointed to that branch. Use the separate Sydney dev endpoint for acceptance.
+
+The operator can create `phase4-sydney-dev` in the existing project via **Branches → New branch → Schema only**. Keep the existing default selection for the project and confirm the new branch has its own read-write endpoint and sufficient time before expiry. Schema-only can inherit database objects without the rows in the migration journal. Inspect its catalog before applying Drizzle. If the new branch already contains copied application objects without their migration history, use a fresh empty database on the dev branch.
+
+Record the new branch ID and direct endpoint hostname, along with the database name. Keep the connection string and passwords private. Branch and compute usage depend on the Neon plan. [Branch setup](https://neon.com/docs/manage/branches#create-a-branch) · [Neon plan allowances](https://neon.com/docs/introduction/plans)
+
+The operator created `phase4-sydney-dev` (`br-dawn-moon-bkbq8opn`). Neon metadata confirms a non-default branch initialized from schema only, with its Sydney read-write endpoint at `ep-long-king-bkusauw8.c-2.ap-southeast-2.aws.neon.tech`. Before setup, `neondb` reported PostgreSQL 18.7 with no public tables, Drizzle journal, application budget table, or `film_runtime` role. The branch expires on 2026-12-17 at 07:08 UTC.
+
+## Milestone 2 — Bootstrap Sydney
+
+The toolkit and its `filmdev` version parameter were absent in discovery. Run the [operator bootstrap command](../infra/README.md#bootstrap-and-deploy-dev) against profile `film-assets-dev`, account `371861911846`, region `ap-southeast-2`, and toolkit stack `FilmAssetsDevToolkit`. Use the approved CloudFormation execution policy. The bootstrap creates asset storage and deployment roles. Check that the toolkit is complete and the version parameter has a value before proceeding to the baseline stack. The database and paid generation are outside this step. [AWS bootstrap resources](https://docs.aws.amazon.com/cdk/v2/guide/bootstrapping.html)
+
+### Recover the failed first bootstrap
+
+The first attempt supplied the operator's STS session ARN in the managed-policy field. CloudFormation rejected it and left `FilmAssetsDevToolkit` at `ROLLBACK_COMPLETE` with termination protection enabled. The `filmdev` version parameter and application stack are absent. CloudFormation retained the exact staging bucket below. A read-only check confirmed its owner, Sydney region, and zero object versions, delete markers, or multipart uploads.
+
+Choose the approved IAM managed policy **before** removing the failed bootstrap. The existing operator role has the AWS-managed `arn:aws:iam::aws:policy/AdministratorAccess` policy, which IAM reports as attachable. It grants broad account access to the CloudFormation execution role. Use it only if that scope is approved for this dev account. No customer-managed IAM policies were listed. An ARN beginning with `arn:aws:sts::` identifies a session, while the execution policy must use the IAM `policy/` resource. [CDK execution-role security](https://docs.aws.amazon.com/cdk/v2/guide/best-practices-security.html)
+
+If you approve removing the failed toolkit and its empty retained bucket, run this operator-only sequence. It validates the policy and checks the failed stack and bucket again before deletion. S3 deletion is non-recursive.
+
+```bash
+(
+  set -euo pipefail
+  export AWS_PROFILE=film-assets-dev
+  export AWS_REGION=ap-southeast-2 AWS_DEFAULT_REGION=ap-southeast-2
+  account=371861911846
+  stack=FilmAssetsDevToolkit
+  bucket=cdk-filmdev-assets-371861911846-ap-southeast-2
+  test "$(aws sts get-caller-identity --query Account --output text)" = "$account"
+
+  read -rp 'Approved CloudFormation managed policy ARN: ' policy
+  [[ "$policy" =~ ^arn:aws:iam::(aws|371861911846):policy/.+ ]]
+  test "$(aws iam get-policy --policy-arn "$policy" --query Policy.IsAttachable --output json)" = true
+
+  test "$(aws cloudformation describe-stacks --stack-name "$stack" \
+    --query 'Stacks[0].StackStatus' --output text)" = ROLLBACK_COMPLETE
+  test "$(aws cloudformation list-stack-resources --stack-name "$stack" \
+    --query 'StackResourceSummaries[?LogicalResourceId==`"StagingBucket"` && ResourceStatus==`"DELETE_SKIPPED"`].PhysicalResourceId | [0]' \
+    --output text)" = "$bucket"
+  test "$(aws s3api get-bucket-location --bucket "$bucket" \
+    --expected-bucket-owner "$account" --query LocationConstraint --output text)" = "$AWS_REGION"
+  aws s3api list-object-versions --bucket "$bucket" --expected-bucket-owner "$account" \
+    --max-keys 1 --no-paginate --output json |
+    jq -e '(.IsTruncated == false) and ((.Versions // []) | length == 0) and ((.DeleteMarkers // []) | length == 0)' >/dev/null
+  aws s3api list-multipart-uploads --bucket "$bucket" --expected-bucket-owner "$account" \
+    --max-uploads 1 --no-paginate --output json |
+    jq -e '(.IsTruncated == false) and ((.Uploads // []) | length == 0)' >/dev/null
+
+  aws cloudformation update-termination-protection --stack-name "$stack" --no-enable-termination-protection
+  aws cloudformation delete-stack --stack-name "$stack"
+  aws cloudformation wait stack-delete-complete --stack-name "$stack"
+  aws s3api delete-bucket --bucket "$bucket" --expected-bucket-owner "$account"
+
+  pnpm --dir infra exec cdk bootstrap "aws://$account/$AWS_REGION" \
+    --profile "$AWS_PROFILE" --qualifier filmdev --toolkit-stack-name "$stack" \
+    --cloudformation-execution-policies "$policy" --termination-protection
+  aws cloudformation describe-stacks --stack-name "$stack" \
+    --query 'Stacks[0].{Status:StackStatus,Protected:EnableTerminationProtection}' --output json
+  aws ssm get-parameter --name /cdk-bootstrap/filmdev/version --query Parameter.Value --output text
+)
+```
+
+Expect `CREATE_COMPLETE`, termination protection enabled and a positive integer bootstrap version. If a guard fails, inspect its output before retrying. The re-created toolkit can incur S3 and ECR charges as deployment assets are used. It sends no Gemini requests. [CloudFormation termination protection](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-protect-stacks.html)
+
+The operator completed the retry. Read-only verification confirmed `FilmAssetsDevToolkit` at `CREATE_COMPLETE`, termination protection enabled, and `/cdk-bootstrap/filmdev/version` set to `34`. The application stack is still absent. Reuse the toolkit.
+
+## Milestone 3 — Deploy the baseline with generation disabled
+
+From the repository root, target the verified Sydney account. Synthesize with preview and maintenance smoke disabled, then review the diff before proceeding.
+
+### Recover from the Sydney Worker memory limit
+
+The first app deployment was rejected when Lambda compared the proposed 1,024 MB Worker with the account's reported 512 MB maximum. `FilmAssets-dev` is at `ROLLBACK_COMPLETE` with termination protection off. The version-34 toolkit remains healthy. CloudFormation rolled back both function resources and retained the private asset bucket and policy. Readback found zero object versions, delete markers, and multipart uploads, and no dev SSM parameters remain. AWS documents reduced memory limits for newer accounts and does not offer a request to raise the memory quota. The reported 400 concurrent executions are a separate quota. [AWS Lambda deployment troubleshooting](https://docs.aws.amazon.com/lambda/latest/dg/troubleshooting-deployment.html)
+
+The CDK override `FILM_ASSETS_WORKER_MEMORY_MB=512` requires an explicit dev account and excludes the standalone maintenance wiring smoke. For the baseline, keep preview and maintenance smoke off so both event mappings and the schedule stay disabled. The default is 1,024 MB.
+
+To retry this failed deployment, check the account, rollback status and exact retained bucket before removing the failed application stack record. Preserve the retained bucket and its policy. The block below is for a stack still in `ROLLBACK_COMPLETE`.
+
+```bash
+(
+  set -euo pipefail
+  export AWS_PROFILE=film-assets-dev
+  export AWS_REGION=ap-southeast-2 AWS_DEFAULT_REGION=ap-southeast-2
+  export FILM_ASSETS_ACCOUNT=371861911846 FILM_ASSETS_STAGE=dev
+  export FILM_ASSETS_PHASE4_DEV_PREVIEW=false FILM_ASSETS_MAINTENANCE_SMOKE=false
+  export FILM_ASSETS_WORKER_MEMORY_MB=512
+
+  test "$(aws sts get-caller-identity --query Account --output text)" = "$FILM_ASSETS_ACCOUNT"
+  test "$(aws cloudformation describe-stacks --stack-name FilmAssets-dev \
+    --query 'Stacks[0].StackStatus' --output text)" = ROLLBACK_COMPLETE
+  test "$(aws cloudformation describe-stacks --stack-name FilmAssets-dev \
+    --query 'Stacks[0].EnableTerminationProtection' --output json)" = false
+  test "$(aws cloudformation list-stack-resources --stack-name FilmAssets-dev \
+    --query 'StackResourceSummaries[?ResourceType==`"AWS::S3::Bucket"` && ResourceStatus==`"DELETE_SKIPPED"`].PhysicalResourceId | [0]' \
+    --output text)" = filmassets-dev-assets9a31d427-xycy9buomnvy
+  aws cloudformation delete-stack --stack-name FilmAssets-dev
+  aws cloudformation wait stack-delete-complete --stack-name FilmAssets-dev
+  pnpm --dir infra synth
+  pnpm --dir infra exec cdk --app cdk.out diff FilmAssets-dev \
+    --method template --profile "$AWS_PROFILE"
+)
+```
+
+Review that the new diff shows 512 MB for Worker memory. Then use the deploy and verification commands below. The synthesized `cdk.out` from the recovery block already includes the 512 MB setting, so a second synth is unnecessary. After deployment, use `aws lambda get-function-configuration --function-name film-assets-dev-worker --query MemorySize --output text` to confirm `512` and check the disabled safeguards.
+
+### Baseline synthesis and deployment
+
+```bash
+export AWS_PROFILE=film-assets-dev
+export AWS_REGION=ap-southeast-2 AWS_DEFAULT_REGION=ap-southeast-2
+export FILM_ASSETS_ACCOUNT=371861911846 FILM_ASSETS_STAGE=dev
+export FILM_ASSETS_PHASE4_DEV_PREVIEW=false FILM_ASSETS_MAINTENANCE_SMOKE=false
+export FILM_ASSETS_WORKER_MEMORY_MB=512
+test "$(aws sts get-caller-identity --query Account --output text)" = "$FILM_ASSETS_ACCOUNT" || exit 1
+pnpm --dir infra synth
+pnpm --dir infra exec cdk --app cdk.out diff FilmAssets-dev \
+  --method template --profile "$AWS_PROFILE"
+```
+
+Expect new baseline resources, including two Lambdas, a private bucket, queues, Cognito, one runtime KMS key, and their monitoring. The locally inspected template contains two disabled event-source mappings, a disabled schedule and `live-generation-enabled=false`. If the diff matches that scope, deploy from the same shell and keep the approval prompt enabled.
+
+```bash
+export AWS_PROFILE=film-assets-dev AWS_REGION=ap-southeast-2 AWS_DEFAULT_REGION=ap-southeast-2
+export FILM_ASSETS_ACCOUNT=371861911846
+test "$(aws sts get-caller-identity --query Account --output text)" = "$FILM_ASSETS_ACCOUNT" || exit 1
+pnpm --dir infra exec cdk --app cdk.out deploy FilmAssets-dev \
+  --toolkit-stack-name FilmAssetsDevToolkit --profile "$AWS_PROFILE" \
+  --require-approval broadening
+```
+
+Read back the deployed safeguards. The runtime key output will be used for the dev SecureString parameters in the next milestone.
+
+```bash
+aws cloudformation describe-stacks --stack-name FilmAssets-dev \
+  --query 'Stacks[0].{Status:StackStatus,Outputs:Outputs[?OutputKey==`"RuntimeSecretsKeyArn"`]}' --output json
+aws lambda list-event-source-mappings --function-name film-assets-dev-worker \
+  --query 'EventSourceMappings[].{State:State,BatchSize:BatchSize}' --output json
+aws scheduler get-schedule --group-name film-assets-dev --name film-assets-dev-maintenance \
+  --query State --output text
+aws ssm get-parameter --name /film-assets/dev/config/live-generation-enabled \
+  --query Parameter.Value --output text
+api_url=$(aws cloudformation describe-stacks --stack-name FilmAssets-dev \
+  --query 'Stacks[0].Outputs[?OutputKey==`"ApiUrl"`].OutputValue | [0]' --output text)
+curl -fsS "$api_url/health"
+```
+
+Pass with `CREATE_COMPLETE`, the runtime key output, two `Disabled` mappings, a `DISABLED` schedule, `false` in SSM, and `{"status":"ok"}` from health. The baseline creates one billable customer-managed KMS key at AWS's published USD 1 per month, prorated. The template also creates 18 CloudWatch alarms. Alarm and usage charges depend on regional pricing and account allowances. This step sends no paid Gemini requests. If the first application deployment fails, capture the first failed CloudFormation event and preserve the toolkit for diagnosis. [KMS pricing](https://aws.amazon.com/kms/pricing/) · [CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)
+
+### Verified Sydney baseline
+
+On 2026-12-10, the approved deployment reached `CREATE_COMPLETE` in account `371861911846`. The deployed API is `https://80n3ucnmg9.execute-api.ap-southeast-2.amazonaws.com`, and the active private bucket is `filmassets-dev-assets9a31d427-qvntxqpzd410`. The original retained bucket `filmassets-dev-assets9a31d427-xycy9buomnvy` and its private policy survived removal of the failed stack.
+
+Readback confirmed the two active ARM64 Node.js 26 functions at 256 MB and 512 MB, both Lambda generation and preview flags set to false, two disabled SQS mappings, the disabled schedule, and `live-generation-enabled=false` as the only dev SSM parameter. The customer-managed runtime KMS key is enabled. The new bucket has all four public-access blocks set and a nonpublic policy. `GET /health` returned HTTP 200 and `{"status":"ok"}`. Unauthenticated `GET /v1/me` returned HTTP 401.
+
+The [dev database and runtime parameters](#verified-dev-database-and-runtime-configuration) were set up on this baseline. The hosted preview will use the separately approved and locally validated 512 MB dev configuration.
 
 ## Prepare and deploy without spending
 
 Complete the [dev account and toolkit preflight](../infra/README.md#operator-preflight-in-the-dev-account) and retain the last deployed CDK assembly. Confirm the active Google AI Studio project, tier, RPM, TPM and RPD. Record the approved monthly application cap in integer micro-USD independently of the Google console cap. The published December exposure bound for one request is 151,552 micro-USD. Revalidate current rates before approving a request. [Provider spike record](provider-spikes.md)
 
-The operator confirmed that the Google console cap is configured and approved a default PostgreSQL cap of USD 10 per UTC month for deployed dev. Apply the default during dev setup when the operator resumes paid acceptance. The per-job smoke ceiling and permission to enable paid generation are separate.
+The operator confirmed that the Google console cap is configured and approved a default PostgreSQL cap of USD 10 per UTC month for deployed dev. Apply it during dev setup using [the cap statement below](#change-or-renew-the-monthly-cap). The per-job smoke ceiling and permission to enable paid generation are separate.
 
 On a first deployment, run the [baseline wiring deployment](../infra/README.md#bootstrap-and-deploy-dev) with `FILM_ASSETS_PHASE4_DEV_PREVIEW=false`. Wait for the stack to create the runtime KMS key and leave both queue mappings disabled. Prepare the database and parameters below before redeploying with the preview enabled.
 
-On the approved isolated dev database, use the direct migration URL and a schema-owner role. Provision a non-owner login named `film_runtime` using the provider's role management UI or your approved role procedure. Supply the direct URL as `PHASE4_DEV_MIGRATION_URL` in a private terminal. Enter the verified database name as `PHASE4_DEV_DB_NAME` and direct endpoint hostname as `PHASE4_DEV_DB_HOST`.
+On the approved isolated dev database, use the direct migration URL and a schema-owner role. Provision `film_runtime` in a direct SQL session as a login without administrator privileges. Issue a temporary random password and use the branch-scoped Neon credential reset to set its final password. Default role creation in the Neon Console grants `neon_superuser` membership. Supply the direct URL as `PHASE4_DEV_MIGRATION_URL` in a private terminal. Enter the verified database name as `PHASE4_DEV_DB_NAME` and direct endpoint hostname as `PHASE4_DEV_DB_HOST`. [Neon role management](https://neon.com/docs/manage/roles)
 
 ```bash
 (
@@ -45,30 +205,81 @@ Apply the migration before deploying the preview bundles. Inspect the Drizzle mi
 
 Use SecureString parameters with the stack's `RuntimeSecretsKeyArn`. Populate `/film-assets/dev/secrets/database-url` with the pooled URL for `film_runtime`, `/film-assets/dev/secrets/job-digest/keyring` with the versioned `{"current":1,"keys":{"1":"…"}}` format using a cryptographically generated 32-byte hex value, and `/film-assets/dev/secrets/gemini-api-key` with the approved dev key. Preserve historical digest versions for replay. Use Parameter Store in a private operator session. Verify names and value types without printing secret values.
 
+### Verified dev database and runtime configuration
+
+On 2026-12-10, the operator authorized Codex to set up the isolated branch `br-dawn-moon-bkbq8opn` and the Sydney dev parameters. All 16 installed migration hashes matched the repository through 0015, and `jobs.original_input` was present as JSONB. The December UTC budget had `10000000` micro-USD of limit and zero committed and reserved. The database Gemini provider control was disabled.
+
+The `film_runtime` role authenticated through the pooled endpoint with TLS verification. It has the repository runtime grants and lacks administrator membership, schema creation and budget update privileges. The three SecureStrings were created at version 1 and each decrypted successfully under the stack's runtime KMS key in the setup session. The application pool opened the stored database URL, read the cap and confirmed zero jobs and a disabled Gemini provider. API health returned HTTP 200. The AWS paid-generation parameter, both SQS mappings and the schedule were disabled after setup. Lambda-role access from a deployed preview still needs a hosted check. The branch expiry remains 2026-12-17 at 07:08 UTC.
+
+To verify the parameter metadata without retrieving any secret values, run the following. Expect three `SecureString` rows using the stack's runtime key.
+
 ```bash
+aws --profile film-assets-dev --region ap-southeast-2 ssm describe-parameters \
+  --parameter-filters 'Key=Name,Option=BeginsWith,Values=/film-assets/dev/secrets/' \
+  --query 'Parameters[].{Name:Name,Type:Type,Key:KeyId,Version:Version}' --output table
+```
+
+### Deploy the preview with the paid flag off
+
+The 2026-12-10 Sydney probe requested 1,024 MB with paid generation and triggers disabled. Lambda returned `ValidationException` and a 512 MB maximum. Readback confirmed the original 512 MB Worker and healthy baseline. The operator then approved local validation at 512 MB. Strict synthesis verified two Lambdas, the preview triggers, and both paid controls disabled. AWS documents automatic promotion for reduced new-account memory limits. [Lambda deployment troubleshooting](https://docs.aws.amazon.com/lambda/latest/dg/troubleshooting-deployment.html) · [Lambda service quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+
+The bundled Worker handled a mocked 6,022,144-byte WAV with 12 seconds of PCM and ancillary padding through local PostgreSQL and the AWS Emulator. It matched the stored bytes and settled within the three-credit hold. The isolated Vitest run on the local host peaked at 241,140 KiB RSS and took 2.82 seconds end to end. Hosted Lambda `REPORT` measurements remain pending. To repeat the local check with the marked PostgreSQL and emulator already running, use the pinned Node 26 runtime.
+
+```bash
+(
+  cd backend
+  pnpm bundle:lambda
+  /usr/bin/time -f 'Peak RSS %M KiB, elapsed %e seconds' \
+    pnpm exec vitest run tests/phase3/dispatch.test.ts -t 'settles a maximum-size native WAV'
+)
+```
+
+Use the deployment commands below after separate approval for the live preview. When reviewing the diff, expect the dev Worker to stay at 512 MB, the preview configuration and triggers to activate, and the paid SSM flag to stay false. Retain the last verified 512 MB baseline assembly for rollback.
+
+```bash
+export AWS_PROFILE=film-assets-dev AWS_REGION=ap-southeast-2 AWS_DEFAULT_REGION=ap-southeast-2
 export FILM_ASSETS_STAGE=dev FILM_ASSETS_PHASE4_DEV_PREVIEW=true
+export FILM_ASSETS_ACCOUNT=371861911846 FILM_ASSETS_WORKER_MEMORY_MB=512
+export FILM_ASSETS_MAINTENANCE_SMOKE=false
 test "$(aws sts get-caller-identity --query Account --output text)" = "$FILM_ASSETS_ACCOUNT" || exit 1
 test "$AWS_REGION" = ap-southeast-2 || exit 1
 pnpm --dir infra synth
-pnpm --dir infra exec cdk --app cdk.out diff FilmAssets-dev \
-  --toolkit-stack-name FilmAssetsDevToolkit
+pnpm --dir infra exec cdk --app cdk.out diff FilmAssets-dev --method template
 pnpm --dir infra exec cdk --app cdk.out deploy FilmAssets-dev \
   --toolkit-stack-name FilmAssetsDevToolkit --require-approval broadening
 ```
 
 The dev preview enables both queue mappings with batch size one and max concurrency two, and activates the existing 15-minute Scheduler. Both the global SSM flag and selected-job setting default to disabled. The Worker may list the dedicated bucket for inventory and inspect its versioning state. API S3 access remains limited to original WAV reads for URL signing.
 
+### Verified hosted 512 MB preview
+
+On 2026-12-10, the operator authorized this deployment. `FilmAssets-dev` reached `UPDATE_COMPLETE` in account `371861911846`, Sydney. Readback showed the 256 MB API and 512 MB Worker active in preview mode, two enabled mappings at batch size one and max concurrency two, and the enabled 15-minute schedule. The global paid flag is `false`, the selected job is `disabled`, and the database Gemini provider control is disabled. All three runtime SecureStrings stayed at version 1, and the existing S3 bucket passed all four public-access block checks.
+
+The scheduled Worker completed the PostgreSQL maintenance and S3 inventory run at 09:26:52 UTC. Its Lambda REPORT recorded **515.38 ms** and **129 MB peak memory** out of **512 MB**. The database confirms the inventory timestamp, zero jobs, and zero committed Gemini expense. This verifies the Worker role can open the encrypted database connection and inspect the private bucket. The paid WAV path still needs hosted measurement.
+
+API health returned HTTP 200 and tokenless `/v1/me` returned HTTP 401. Cognito discovery and the app client authorization-code flow with `film-assets/access` were confirmed. The active API and bucket are the ones listed under [verified baseline](#verified-sydney-baseline).
+
+The approved hosted Cognito email/password test used one synthetic account with delivery suppressed. PKCE yielded a scoped access token, and a real browser at the registered localhost origin returned HTTP 200 from `/v1/me`. The authenticated organization, project, job, asset and balance reads returned HTTP 200. The ID token and foreign organization returned HTTP 403. A browser preflight initially returned 401. The approved AWS update added an unprotected `OPTIONS` route and the deployed preflight returned HTTP 204. Unregistered origins received no CORS allow-origin header.
+
+The SNS topic has one confirmed email subscription. The first test alarm was denied by the topic policy. The approved AWS update allows CloudWatch to publish only from the deployed stack's alarms in this account. CloudWatch reported a successful publish on the retry. Recipient receipt, provider quota evidence and the separately approved paid smoke remain pending. Paid generation and the Gemini job selector remained off throughout the checks.
+
+For a preview rollback, keep the paid flag off and redeploy the verified 512 MB baseline assembly. Verify both mappings and the schedule return to disabled and `/health` returns HTTP 200. Keep the installed migrations, budget, and encrypted parameters for the next attempt.
+
+### Frontend integration handoff
+
+GitHub `main` at `ff0f3c2` contains the Vercel frontend and its existing Cognito adapter. The operator's GitHub push triggers the connected Vercel project. Review and reconcile that branch with the local backend work in an isolated checkout before merging. Start with sign-in and read-only workspace calls while paid generation is off.
+
+The frontend currently requests `openid email profile`; add `film-assets/access` for protected HTTP API routes. Its OAuth return URL is the origin plus `/`, while the Sydney Cognito client currently registers `http://localhost:3000/auth/callback`. Align the frontend callback and logout paths with the Cognito URLs for the approved Vercel origin. Update the exact API and S3 CORS origin, and test browser preflight and WAV fetch. The deployed pool currently supports Cognito email/password. The frontend exposes a Google sign-in path that requires separate federation configuration.
+
+Vercel's configured build needs `NEXT_PUBLIC_AUTH_MODE=cognito`, `NEXT_PUBLIC_API_URL` from `ApiUrl`, `NEXT_PUBLIC_AWS_REGION=ap-southeast-2`, and `NEXT_PUBLIC_COGNITO_USER_POOL_ID`, `NEXT_PUBLIC_COGNITO_CLIENT_ID` and `NEXT_PUBLIC_COGNITO_DOMAIN` from the corresponding stack outputs. Configure the exact intended Vercel environment and rebuild through the linked GitHub workflow. The hosted origin is still needed to register those URLs. The frontend's real-mode model catalog gate keeps Generate disabled until it has a supported catalog. [Frontend at the inspected revision](https://github.com/PAVANTEJ-05/legendary-adventure/tree/ff0f3c23732f7314f96f2751e358c41954d7fcc0/frontend) · [Vercel environment variables](https://vercel.com/docs/environment-variables)
+
 ## Run one separately approved dev job
 
-On the dev database, seed the reviewed Gemini preview rule with the validated prebuilt voice and current versioned provider rate card, enable its provider control and set the approved current UTC monthly budget before admission. These operator SQL steps use the same integer credit defaults as the [local fixture](../backend/scripts/local-gemini-pricing.ts) and the published rate card effective through December 31, 2026. Review current rates before executing. On an existing rule or budget conflict, inspect the active rule and budget before proceeding. Keep historical holds, balances and attempts.
+On the dev database, confirm the approved current UTC monthly budget before admission. Seed the reviewed Gemini preview rule with the validated prebuilt voice and current versioned provider rate card, then enable its database provider control for admission. Keep the AWS paid-generation flag false until the hosted request is separately approved. These SQL steps use the same integer credit defaults as the [local fixture](../backend/scripts/local-gemini-pricing.ts) and the published rate card effective through December 31, 2026. Review current rates before executing. If a rule already exists, inspect it before proceeding. Keep historical holds, balances and attempts.
 
-Run this transaction in psql as the dev migration owner. The default is 10,000,000 micro-USD. Set the psql variable `cap` explicitly before running the block to use a different approved amount.
+Run this transaction in psql as the dev migration owner.
 
 ```sql
-\if :{?cap}
-\else
-\set cap 10000000
-\endif
 BEGIN;
 INSERT INTO pricing_rules (service,provider,model,billing_unit,enabled)
 VALUES ('tts','gemini','gemini-3.8-flash-tts','PER_OUTPUT_MINUTE',true)
@@ -83,8 +294,6 @@ INSERT INTO pricing_rule_ledger (
     "gemini":{"input_micro_usd_per_million":"500000","output_micro_usd_per_million":"9000000",
     "valid_until":"2027-01-01T00:00:00Z","max_output_tokens":250}}',
   'Operator approved dev preview policy');
-INSERT INTO platform_budgets(month,limit_micro_usd)
-VALUES (date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date, :'cap');
 INSERT INTO provider_controls(provider,enabled) VALUES ('gemini',true);
 COMMIT;
 ```

@@ -175,7 +175,7 @@ export class PlatformStack extends Stack {
     });
     const worker = createFunction("Worker", {
       timeout: Duration.seconds(150),
-      memorySize: 1024,
+      memorySize: config.workerMemoryMb,
       reservedConcurrentExecutions: config.workerReservedConcurrency,
       environment: {
         ...settings,
@@ -339,6 +339,11 @@ export class PlatformStack extends Stack {
     http.addRoutes({
       path: "/health",
       methods: [gateway.HttpMethod.GET],
+      integration,
+    });
+    http.addRoutes({
+      path: "/v1/{proxy+}",
+      methods: [gateway.HttpMethod.OPTIONS],
       integration,
     });
     http.addRoutes({

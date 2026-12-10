@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { get } from "node:https";
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -60,6 +62,7 @@ import {
   type OutputStore,
 } from "../../src/modules/jobs/mock-output.js";
 import { mockWav } from "../../src/modules/audio/mock-wav.js";
+import { maxNativeWavBytes } from "../../src/modules/audio/native-wav.js";
 
 import {
   checkWorkspaceInvariants,
@@ -2095,6 +2098,96 @@ test("routes a Gemini API admission through SQS, meters once and publishes nativ
       job_id: id,
       settlement_status: "SETTLED",
     });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test("settles a maximum-size native WAV through the bundled preview Worker", async () => {
+  await enableLocalGemini(db, "2100-01-01T00:00:00Z");
+  const account = await fixture(send);
+  const id = (
+    await account.submit({
+      ...payload,
+      model: "gemini-3.8-flash-tts",
+      input: { text: "Preview memory fixture", voice_id: "Kore" },
+    })
+  ).body.job_id;
+
+  const pcmBytes = 12_000 * 48;
+  const native = Buffer.alloc(maxNativeWavBytes);
+  Buffer.from(
+    "524946460000000057415645666d74201000000001000100c05d000080bb00000200100064617461",
+    "hex",
+  ).copy(native);
+  native.writeUInt32LE(native.length - 8, 4);
+  native.writeUInt32LE(pcmBytes, 40);
+  const ancillaryOffset = 44 + pcmBytes;
+  native.write("JUNK", ancillaryOffset, "ascii");
+  native.writeUInt32LE(
+    native.length - ancillaryOffset - 8,
+    ancillaryOffset + 4,
+  );
+  const response = Buffer.from(
+    JSON.stringify({
+      status: "completed",
+      steps: [
+        {
+          type: "model_output",
+          content: [
+            {
+              type: "audio",
+              mime_type: "audio/wav",
+              data: native.toString("base64"),
+            },
+          ],
+        },
+      ],
+      usage: { total_input_tokens: 7, total_output_tokens: 48 },
+    }),
+  );
+  const transport = vi.fn((_url, _options, onResponse) =>
+    Object.assign(new EventEmitter(), {
+      end() {
+        onResponse(
+          Object.assign(Readable.from([response]), { statusCode: 200 }),
+        );
+      },
+    }),
+  );
+  const adapter = geminiTts(
+    "fixture",
+    transport as unknown as typeof import("node:https").request,
+    160_000n,
+  );
+  const worker = bundledWorker(
+    async () => outputStore,
+    undefined,
+    (job) => (job === id ? adapter : undefined),
+  );
+  vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "film-assets-dev-worker");
+  vi.stubEnv("SSM_PARAMETER_PREFIX", "/film-assets/dev");
+  vi.stubEnv("PHASE4_DEV_PREVIEW", "true");
+  vi.stubEnv("LOCAL_PHASE2", undefined);
+  vi.stubEnv("SQS_GENERATION_ARN", queueArn);
+  try {
+    await expect(
+      pollLocalQueue(sqs, { QueueUrl: queueUrl!, arn: queueArn }, worker),
+    ).resolves.toBe(true);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(await state(id)).toMatchObject({
+      status: "COMPLETED",
+      hold: "SETTLED",
+      reserved: "0",
+      available: "7",
+    });
+    const asset = await wavAsset(id);
+    expect(asset).toMatchObject({
+      bytes: native.length.toString(),
+      details: { duration_ms: 12_000 },
+    });
+    const stored = await outputStore.read(asset.s3_key, maxNativeWavBytes);
+    expect(stored?.equals(native)).toBe(true);
   } finally {
     vi.unstubAllEnvs();
   }
