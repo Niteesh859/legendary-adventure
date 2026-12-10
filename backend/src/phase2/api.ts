@@ -119,17 +119,20 @@ async function list(
 ) {
   const { limit, cursor, project_id } = listQuery.parse(req.query);
   const where = listing(table, trash);
+  const unfiled = project_id === "unfiled";
   const filter =
     table === "projects"
       ? "$4::text IS NULL"
-      : "($4::text IS NULL OR ($4='unfiled' AND project_id IS NULL) OR project_id::text=$4)";
+      : unfiled
+        ? "$4::text IS NULL AND project_id IS NULL"
+        : "($4::text IS NULL OR project_id::text=$4)";
   const result = await db.query(
     `SELECT ${projections[table]} FROM ${table}
      WHERE org_id=$1 AND (${where}) AND (${filter})
        AND ($2::uuid IS NULL OR (created_at,id) <
          (SELECT created_at,id FROM ${table} WHERE org_id=$1 AND id=$2))
      ORDER BY created_at DESC,id DESC LIMIT $3`,
-    [org, cursor ?? null, limit + 1, project_id ?? null],
+    [org, cursor ?? null, limit + 1, unfiled ? null : (project_id ?? null)],
   );
   return {
     items: result.rows.slice(0, limit),
