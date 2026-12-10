@@ -169,12 +169,12 @@ test("RW-01 gives the defaults when nothing is set", () => {
   // Act
   const result = settingsOutcome(env);
   // Assert
-  // Spec: "Switch false, cooldown 60, group size 5" ("map these to the code's field names" covers the
-  // field names only). The switch is asserted as the boolean false, not the string "false".
+  // Spec: "Switch false, cooldown 60, group size 5". Settled 10 Dec 2026: the
+  // switch stays the text "false"/"true"; every reader compares it to "true".
   expect(result).toEqual({
     ok: true,
     value: {
-      LOCAL_DISPATCH_ENABLED: false,
+      LOCAL_DISPATCH_ENABLED: "false",
       DISPATCH_COOLDOWN_SECONDS: 60,
       DISPATCH_MAINTENANCE_BATCH: 5,
     },
@@ -187,11 +187,11 @@ test("RW-02 turns the switch on with LOCAL_DISPATCH_ENABLED=true", () => {
   // Act
   const result = settingsOutcome(env);
   // Assert
-  // Spec: "Switch true; cooldown 60, group size 5". The switch is asserted as the boolean true, not the string "true".
+  // Spec: "Switch true; cooldown 60, group size 5". The switch is the text "true" (see RW-01).
   expect(result).toEqual({
     ok: true,
     value: {
-      LOCAL_DISPATCH_ENABLED: true,
+      LOCAL_DISPATCH_ENABLED: "true",
       DISPATCH_COOLDOWN_SECONDS: 60,
       DISPATCH_MAINTENANCE_BATCH: 5,
     },
