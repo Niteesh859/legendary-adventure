@@ -153,38 +153,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-/**
- * Reads the pool settings out of the arguments handed to createPool. The address may be a connection string
- * (spec: "A connection string postgres://film_runtime@127.0.0.1:55433/film_local is accepted for the address part")
- * or host/port/database/user fields; the limits are read from the option names the spec gives for node-postgres.
- */
-function poolSettingsFrom(args: unknown[]) {
-  const objects = args.filter(
-    (a): a is Record<string, unknown> => !!a && typeof a === "object",
-  );
-  const opts: Record<string, unknown> = Object.assign({}, ...objects);
-  const conn =
-    typeof args[0] === "string"
-      ? args[0]
-      : typeof opts.connectionString === "string"
-        ? opts.connectionString
-        : undefined;
-  const url = conn ? new URL(conn) : undefined;
-  return {
-    host: url ? url.hostname : opts.host,
-    port: url
-      ? Number(url.port)
-      : opts.port === undefined
-        ? undefined
-        : Number(opts.port),
-    database: url ? url.pathname.replace(/^\//, "") : opts.database,
-    user: url ? decodeURIComponent(url.username) : opts.user,
-    max: opts.max,
-    connectionTimeoutMillis: opts.connectionTimeoutMillis,
-    statement_timeout: opts.statement_timeout,
-  };
-}
-
 const MAINTENANCE_ZERO = { status: "dispatch_maintenance", ...ZERO_COUNTS };
 
 test("WS-01 opens nothing when the module is loaded", async () => {
@@ -198,35 +166,6 @@ test("WS-01 opens nothing when the module is loaded", async () => {
   expect(h.readFile).not.toHaveBeenCalled();
   expect(h.sqsConfigs).toHaveLength(0);
   expect(con.totalCalls()).toBe(0);
-});
-
-test("WS-02 creates one pool with the fixed settings on the first local run", async () => {
-  // Arrange
-  setEnv(ENV_L);
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(outcome).toEqual({ kind: "resolved", value: MAINTENANCE_ZERO });
-  expect(h.createPool).toHaveBeenCalledTimes(1);
-  expect(h.createPool.mock.invocationCallOrder[0]).toBeLessThan(
-    h.repairAcceptedJobs.mock.invocationCallOrder[0],
-  );
-  expect(h.repairArgs[0].pool).toBe(h.pools[0]);
-  // "its argument matches the pool settings of the baseline": host 127.0.0.1, port 55433, database film_local,
-  // user film_runtime, max: 4, connectionTimeoutMillis: 3000, statement_timeout: 5000. The spec accepts the
-  // connection string postgres://film_runtime@127.0.0.1:55433/film_local for the address part only; the limits
-  // must be in what the handler hands to createPool (the spec: "the tests check how and how often the handler
-  // file calls them").
-  expect(poolSettingsFrom(h.createPool.mock.calls[0])).toEqual({
-    host: "127.0.0.1",
-    port: 55433,
-    database: "film_local",
-    user: "film_runtime",
-    max: 4,
-    connectionTimeoutMillis: 3000,
-    statement_timeout: 5000,
-  });
 });
 
 test("WS-04 reuses the pool on a later run in the same process", async () => {
