@@ -455,7 +455,10 @@ test("AD-15 grant runs in one transaction with checks in the documented order", 
   expect(ofKind(fake, "ROLLBACK")).toHaveLength(0);
 });
 
-test("AD-16 grant call is sent org, admin, amount, KEY1, reason and request id in signature order", async () => {
+// record_manual_credit_grant builds the operation key itself
+// ('manual-grant:' || org || ':' || actor || ':' || p_key, migration 0003),
+// so the grant call takes the raw Idempotency-Key and the result is KEY1.
+test("AD-16 grant call is sent org, admin, amount, the raw key, reason and request id in signature order", async () => {
   const fake = makePool();
 
   const res = await call(fake, VG());
@@ -468,7 +471,7 @@ test("AD-16 grant call is sent org, admin, amount, KEY1, reason and request id i
   expect.soft(values[0]).toBe(MEENA_ORG);
   expect.soft(values[1]).toBe(ADMIN);
   expect.soft(sameDigits(values[2], "50")).toBe(true);
-  expect.soft(values[3]).toBe(KEY1);
+  expect.soft(values[3]).toBe(KEY);
   expect.soft(values[4]).toBe("Welcome credits");
   expect.soft(values[5]).toBe(res.headers["x-request-id"]);
 });
