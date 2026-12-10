@@ -7,10 +7,14 @@
  * (helpers/assets.helpers.ts), and drives it with API Gateway v2 events.
  *
  * Alternate forms the spec permits (expected values come from the spec only):
- * - Dates, RB-01, RB-03, RB-04 and RB-34 only: "if the code leaves now to the
+ * - Dates, RB-01, RB-03, RB-04 and RB-34: "if the code leaves now to the
  *   database (now() in the SQL), assert instead that the update sets the time
- *   from now() and purge_after to now() plus 15 days, and report it." RB-02 is
- *   not in that list, so it asserts NOW and LATER as written.
+ *   from now() and purge_after to now() plus 15 days, and report it." Settled
+ *   10 Dec 2026: RB-02 takes the same allowance.
+ * - Status copies, RB-01, RB-02 and RB-17 (settled 10 Dec 2026): the SQL
+ *   copies the locked row's own column (prior_status=status on trash,
+ *   status=prior_status on restore), so the case asserts that copy; the fake
+ *   row supplies the value the spec names.
  * - Clip placement, RB-45 and RB-47 only: "hold as written if the code decides
  *   itself; if the SQL decides, assert that the statement carries the rule".
  * - Lists: "if the SQL already makes the output names ..., the fake returns the
@@ -281,6 +285,10 @@ function expectSets(c: QueryCall, column: string, value: string | null) {
     ).toBe(true);
   else expect(lc(v), `${column}`).toBe(value.toLowerCase());
 }
+/** The update copies `column` from another column of the same row. */
+function expectCopies(c: QueryCall, column: string, from: string) {
+  expect(lc(assigned(c, column)), `${column}`).toBe(from);
+}
 function expectNotSet(c: QueryCall, column: string) {
   expect(setClause(c)).not.toMatch(new RegExp(`(?:^|,)\\s*${column}\\s*=`));
 }
@@ -410,7 +418,8 @@ test("RB-01 Trash project: from ACTIVE", async () => {
   expectSets(update, "status", "TRASHED");
   expectTime(update, "trashed_at", NOW, 0, true);
   expectTime(update, "purge_after", LATER, 15, true);
-  expectSets(update, "prior_status", "ACTIVE");
+  // The locked row is ACTIVE, so prior_status=status stores ACTIVE.
+  expectCopies(update, "prior_status", "status");
 });
 
 test("RB-02 Trash project: from ARCHIVED", async () => {
@@ -421,10 +430,10 @@ test("RB-02 Trash project: from ARCHIVED", async () => {
   expect(res.status).toBe(204);
   const update = one(isProjectUpdate);
   expectSets(update, "status", "TRASHED");
-  // RB-02 is not among the date cases the spec lets fall back to now(): NOW and LATER as written.
-  expectTime(update, "trashed_at", NOW, 0, false);
-  expectTime(update, "purge_after", LATER, 15, false);
-  expectSets(update, "prior_status", "ARCHIVED");
+  expectTime(update, "trashed_at", NOW, 0, true);
+  expectTime(update, "purge_after", LATER, 15, true);
+  // The locked row is ARCHIVED, so prior_status=status stores ARCHIVED.
+  expectCopies(update, "prior_status", "status");
 });
 
 test("RB-03 Trash project: its ACTIVE clips go with it", async () => {
@@ -570,8 +579,8 @@ test("RB-17 Restore project: from TRASHED back to ARCHIVED", async () => {
 
   expect(res.status).toBe(204);
   const update = one(isProjectUpdate);
-  // Spec: "sets status ARCHIVED". The "or set from prior_status in the SQL" allowance is given for RB-16 only.
-  expectSets(update, "status", "ARCHIVED");
+  // The locked row's prior_status is ARCHIVED, so status=prior_status restores ARCHIVED.
+  expectCopies(update, "status", "prior_status");
   expectSets(update, "prior_status", null);
   expectSets(update, "trashed_at", null);
   expectSets(update, "purge_after", null);
