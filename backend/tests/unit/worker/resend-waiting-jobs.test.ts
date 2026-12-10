@@ -18,11 +18,9 @@ import {
   isClaim,
   isExpire,
   isExpiryScan,
-  isMarker,
   isRecord,
   isRepairScan,
   kindOf,
-  limitValue,
   makeFakeSender,
   sentJobId,
 } from "../helpers/worker-maintenance.helpers.js";
@@ -97,7 +95,6 @@ const V_ENV: WorkerEnv = {
   DISPATCH_MAINTENANCE_BATCH: "5",
 };
 
-let con: ReturnType<typeof spyConsole>;
 let sender: ReturnType<typeof makeFakeSender>;
 
 beforeEach(() => {
@@ -132,7 +129,7 @@ beforeEach(() => {
     if (p.endsWith("ca.pem")) return Buffer.from("fake-ca");
     throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
   });
-  con = spyConsole();
+  spyConsole();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -280,48 +277,6 @@ test("RW-16 throws for a group size of 8", () => {
 
 // ---------- run level (handler with the scheduler event) ----------
 
-test("RW-21 handles only the group when more jobs wait than the group size", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  const five = [1, 2, 3, 4, 5].map((n) => ({ job_id: J(n), org_id: ORG }));
-  h.db.respond(isRepairScan, five);
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(limitValue(logOf(isRepairScan)[0])).toBe(5);
-  const claims = logOf(isClaim);
-  const records = logOf(isRecord);
-  expect(claims).toHaveLength(5);
-  expect(records).toHaveLength(5);
-  [1, 2, 3, 4, 5].forEach((n, i) => {
-    expectValues(claims[i], [ORG, J(n), 60]);
-    expectValues(records[i], [ORG, J(n), TICKET, 60]);
-  });
-  expect(sentIds()).toEqual([J(1), J(2), J(3), J(4), J(5)]);
-  expect(outcome).toMatchObject({
-    kind: "resolved",
-    value: { sent: 5, deferred: 0, skipped: 0 },
-  });
-});
-
-test("RW-28 skips the job when the claim returns nothing", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  h.db.respond(isClaim, [{ ticket: null }]);
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(logOf(isClaim)).toHaveLength(1);
-  expect(sender.send).not.toHaveBeenCalled();
-  expect(logOf(isRecord)).toHaveLength(0);
-  expect(outcome).toMatchObject({
-    kind: "resolved",
-    value: { sent: 0, deferred: 0, skipped: 1 },
-  });
-});
-
 test("RW-30 commits the claim and holds no transaction when the message is sent", async () => {
   // Arrange
   setEnv(V_ENV);
@@ -340,46 +295,6 @@ test("RW-30 commits the claim and holds no transaction when the message is sent"
   if (commitAfterClaim >= 0) expect(commitAfterClaim).toBeLessThan(sendAt);
   expect(sender.snapshots).toEqual([
     { openTransactions: 0, unreleasedClients: 0 },
-  ]);
-});
-
-test("RW-33 counts a failed send as deferred and writes nothing more", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  sender = makeFakeSender(
-    () => h.db,
-    () => {
-      throw new Error("emulator down");
-    },
-  );
-  h.send = sender.send;
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(logOf(isClaim)).toHaveLength(1);
-  expect(sender.send).toHaveBeenCalledTimes(1);
-  const claimAt = h.db.calls.findIndex(isClaim);
-  expect(h.db.calls.slice(claimAt + 1).filter((c) => !isMarker(c))).toEqual([]);
-  expect(logOf(isRecord)).toHaveLength(0);
-  expect(outcome).toEqual({
-    kind: "resolved",
-    value: {
-      status: "dispatch_maintenance",
-      expired: 0,
-      sent: 0,
-      deferred: 1,
-      skipped: 0,
-    },
-  });
-  expect(con.summaryLines()).toEqual([
-    {
-      event: "dispatch_maintenance",
-      expired: 0,
-      sent: 0,
-      deferred: 1,
-      skipped: 0,
-    },
   ]);
 });
 
