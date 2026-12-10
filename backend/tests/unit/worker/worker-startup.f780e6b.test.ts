@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DLQ_ARN,
   GEN_ARN,
@@ -22,7 +22,7 @@ import type {
 
 /**
  * Function 22: Startup (Worker), cases new or changed at f780e6b
- * (WS-01, 02, 12 and WS-14 to WS-23, Build rows only).
+ * (WS-01, 02, 04, 06, 08, 12 and WS-14 to WS-23, Build rows only).
  */
 
 vi.mock("../../../src/database/client.js", async (io) =>
@@ -122,6 +122,61 @@ beforeEach(() => {
 
 const ssmParam = (value: string) => ({ Parameter: { Value: value } });
 
+/** Local queue URL the emulator answers to GetQueueUrl. */
+const LOCAL_QURL = "https://127.0.0.1:9297/000000000000/film-local-generation";
+
+/**
+ * The queue opener is localSqs, which reads the emulator key and certificate
+ * files before building the SQS client. Those reads are faked here; a key
+ * read counts as one opener call. `failFirst` makes the first key read throw.
+ */
+function fakeEmulatorFiles(failFirst?: Error) {
+  let keyReads = 0;
+  const readFile = vi.fn(async (path: unknown) => {
+    const file = String(path);
+    if (file.endsWith("emulator_credentials")) {
+      keyReads++;
+      if (failFirst && keyReads === 1) throw failFirst;
+      return "aws_access_key_id = LOCALUNITKEY01\naws_secret_access_key = local-unit-secret\n";
+    }
+    if (file.endsWith("ca.pem")) return "LOCAL UNIT CA";
+    throw new Error(`unexpected read of ${file}`);
+  });
+  vi.doMock("node:fs/promises", async (io) => ({
+    ...(await io<object>()),
+    readFile,
+  }));
+  return { readFile, openerCalls: () => keyReads };
+}
+
+/** The real local-generation-queue module, with the faked files and SQS client. */
+async function realQueueModule() {
+  vi.resetModules();
+  fakes.sqsSend.mockImplementation(async (command: unknown) =>
+    (command as object).constructor.name === "GetQueueUrlCommand"
+      ? { QueueUrl: LOCAL_QURL }
+      : { MessageId: "m-0101" },
+  );
+  return vi.importActual<
+    typeof import("../../../src/integrations/aws/local-generation-queue.js")
+  >(QUEUE_MODULE);
+}
+
+type SqsCommand = {
+  constructor: { name: string };
+  input: { MessageBody?: string };
+};
+/** Job ids of the SendMessage commands the fake SQS client recorded, in order. */
+const sentJobs = () =>
+  fakes.sqsSend.mock.calls
+    .map(([command]) => command as SqsCommand)
+    .filter((command) => command.constructor.name === "SendMessageCommand")
+    .map((command) => JSON.parse(command.input.MessageBody ?? "{}").job_id);
+
+afterEach(() => {
+  vi.doUnmock("node:fs/promises");
+});
+
 describe("Startup (Worker) (f780e6b)", () => {
   it("WS-01 opens nothing when the module loads", async () => {
     // Arrange
@@ -173,6 +228,75 @@ describe("Startup (Worker) (f780e6b)", () => {
       expect(fakes[name], name).toHaveBeenCalled();
       expect(fakes[name].mock.calls[0][0], name).toBe(POOL1);
     }
+  });
+
+  it("WS-04 reuses the local pool on a later run in the same process", async () => {
+    // Arrange
+    setPreviewEnv(ENV_L);
+    spyConsole();
+    const { call } = await loadWorker();
+
+    // Act
+    const first = await settle(call(SCHED));
+    const second = await settle(call(SCHED));
+
+    // Assert
+    expect(fakes.createPool).toHaveBeenCalledTimes(1);
+    const POOL1 = fakes.createPool.mock.results[0].value;
+    expect(fakes.repairAcceptedJobs).toHaveBeenCalledTimes(2);
+    expect(fakes.repairAcceptedJobs.mock.calls[0][0]).toBe(POOL1);
+    expect(fakes.repairAcceptedJobs.mock.calls[1][0]).toBe(POOL1);
+    for (const outcome of [first, second])
+      expect(outcome).toMatchObject({
+        kind: "resolved",
+        value: { status: "dispatch_maintenance" },
+      });
+  });
+
+  // WS-06 and WS-08: the lazy opening and the retry live in
+  // local-generation-queue.ts, so (as the spec allows) they run against that
+  // module with its SQS client and file reads faked.
+  it("WS-06 opens the queue client on the first send", async () => {
+    // Arrange
+    const files = fakeEmulatorFiles();
+    const { localGenerationSender } = await realQueueModule();
+    const send = localGenerationSender("host");
+
+    // Act
+    const outcome = await settle(send(JOB_L));
+
+    // Assert
+    expect(outcome.kind).toBe("resolved");
+    expect(files.openerCalls()).toBe(1);
+    expect(fakes.sqsOptions).toHaveLength(1);
+    expect(sentJobs()).toEqual([JOB_L]);
+    const openedAt = Math.min(...files.readFile.mock.invocationCallOrder);
+    const sendIndex = fakes.sqsSend.mock.calls.findIndex(
+      ([command]) =>
+        (command as SqsCommand).constructor.name === "SendMessageCommand",
+    );
+    expect(openedAt).toBeLessThan(
+      fakes.sqsSend.mock.invocationCallOrder[sendIndex],
+    );
+  });
+
+  it("WS-08 forgets a failed client opening so the next send tries again", async () => {
+    // Arrange
+    const files = fakeEmulatorFiles(new Error("emulator down"));
+    const { localGenerationSender } = await realQueueModule();
+    const send = localGenerationSender("host");
+
+    // Act
+    const run1 = await settle(send(JOB_L));
+    const afterRun1 = { opener: files.openerCalls(), jobs: sentJobs() };
+    const run2 = await settle(send(JOB_L));
+
+    // Assert
+    expect(run1.kind).toBe("rejected");
+    expect(afterRun1).toEqual({ opener: 1, jobs: [] });
+    expect(run2.kind).toBe("resolved");
+    expect(files.openerCalls()).toBe(2);
+    expect(sentJobs()).toEqual([JOB_L]);
   });
 
   it("WS-14 reads the dev-preview database address from SSM once and keeps the pool", async () => {
