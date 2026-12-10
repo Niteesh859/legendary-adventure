@@ -52,7 +52,6 @@ const queueDelivery = z.object({
     z.object({
       eventSource: z.literal("aws:sqs"),
       eventSourceARN: z.string().min(1),
-      body: z.unknown(),
     }),
   ]),
 });
@@ -237,12 +236,15 @@ export function createWorkerHandler(
 
     const delivery = queueDelivery.safeParse(event);
     if (delivery.success) {
-      const [{ eventSourceARN, body }] = delivery.data.Records;
+      const [{ eventSourceARN }] = delivery.data.Records;
+      // Read the body only when a handler consumes the message.
+      const body = () =>
+        (event as { Records: [{ body?: unknown }] }).Records[0].body;
       if (eventSourceARN === process.env.SQS_DLQ_ARN) {
         if (consumes) {
           let id: string | null;
           try {
-            id = jobId(body);
+            id = jobId(body());
           } catch {
             id = null;
           }
@@ -275,7 +277,7 @@ export function createWorkerHandler(
       }
       if (eventSourceARN === process.env.SQS_GENERATION_ARN) {
         if (consumes) {
-          const id = jobId(body);
+          const id = jobId(body());
           try {
             const pool = await requireDatabase();
             const config = mockExecutionSettings(process.env);
