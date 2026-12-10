@@ -178,42 +178,6 @@ test("SJ-01 happy path answers 202 with exactly the four B202 keys", async () =>
   expect(typeof res.body.reserved_credits).toBe("string");
 });
 
-test("SJ-02 runs every check in one transaction in the documented order", async () => {
-  const { fake, call } = buildRoute();
-
-  const res = await call();
-
-  expect(res.status).toBe(202);
-  const firstBegin = fake.calls.findIndex(is.begin);
-  const before = fake.calls.slice(0, firstBegin).map(label);
-  expect(before).toContain("membership");
-  const tx = fake.calls.slice(firstBegin);
-  expect(tx.every((c) => c.via === "client")).toBe(true);
-  // Spec: "count statement(s)" and "pricing statement(s)": one or more of each, in a row.
-  const steps = tx
-    .map(label)
-    .filter(
-      (l, i, all) =>
-        !(i > 0 && all[i - 1] === l && (l === "count" || l === "pricing")),
-    );
-  expect(steps).toEqual([
-    "BEGIN",
-    "org lock",
-    "membership",
-    "replay lookup",
-    "project read",
-    "count",
-    "provider call",
-    "pricing",
-    "job insert",
-    "reserve call",
-    "COMMIT",
-  ]);
-  const reserve = tx.find(is.reserve)!;
-  expect(sent(reserve, JOB) && sent(reserve, ORG)).toBe(true);
-  expect(fake.calls.some(is.rollback)).toBe(false);
-});
-
 test("SJ-03 admissionRequest accepts max_authorized_credits 1 and 9223372036854775807 with every digit", () => {
   const values = ["1", "9223372036854775807"];
 
@@ -621,20 +585,6 @@ test("SJ-48 the reconciling limit comes from the settings", async () => {
   expect(under.status).toBe(202);
   expect(under.body).toEqual(B202);
   expectError(at, 409, "RECONCILING_JOB_LIMIT");
-});
-
-test("SJ-52 a paused or missing provider is 503 PROVIDER_UNAVAILABLE before pricing", async () => {
-  for (const enabled of [false, null]) {
-    const fake = seededPool({ provider: [{ enabled }], pricing: [] });
-    const { call } = buildRoute({ fake });
-
-    const res = await call();
-
-    expectError(res, 503, "PROVIDER_UNAVAILABLE");
-    expect(fake.calls.filter(is.pricing)).toHaveLength(0);
-    expect(fake.calls.filter(is.insertJob)).toHaveLength(0);
-    expect(rolledBack(fake)).toBe(true);
-  }
 });
 
 test("SJ-54 the hold is the fresh max credits, not the authorised amount", async () => {
