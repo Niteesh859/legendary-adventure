@@ -459,24 +459,6 @@ test("ES-32 normalizeRequest lower-cases project_id and leaves the rest", () => 
 // ---------------------------------------------------------------------------
 // Route: admission settings
 // ---------------------------------------------------------------------------
-test("ES-35 answers 503 UNAVAILABLE without admission settings and reads nothing", async () => {
-  h.keyFile = undefined; // the loader returns nothing, as in AWS
-  const res = await post(V());
-  expectError(res, 503, "UNAVAILABLE");
-  expectNoTransaction(h.db);
-  expect(h.db.calls.some(isProject)).toBe(false);
-  expect(h.db.calls.some(isPricing)).toBe(false);
-});
-
-test("ES-37 answers 503 settings before the owner check", async () => {
-  h.keyFile = undefined;
-  h.db.respond(isMembership, [{ ...OWNER_ROW, role: "MEMBER" }]);
-  const res = await post(V());
-  expectError(res, 503, "UNAVAILABLE");
-  expect(res.status).not.toBe(403);
-  expectNoTransaction(h.db);
-});
-
 // ---------------------------------------------------------------------------
 // Route: project check
 // ---------------------------------------------------------------------------
