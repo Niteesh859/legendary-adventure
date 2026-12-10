@@ -118,6 +118,37 @@ export function statusFilterKeeps(c: QueryCall, status: string) {
   return true;
 }
 
+/**
+ * Output column names of a SELECT, as Postgres would name them: the alias
+ * after AS, otherwise the bare column (table prefix and ::cast dropped).
+ * Fakes use it to return only the columns the statement asks for.
+ */
+export function selectedColumns(call: QueryCall): string[] {
+  const t = norm(call.text);
+  if (!t.startsWith("select ")) return [];
+  const items: string[] = [];
+  let depth = 0;
+  let start = 7;
+  for (let i = 7; i < t.length; i++) {
+    const ch = t[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (depth === 0 && ch === ",") {
+      items.push(t.slice(start, i));
+      start = i + 1;
+    } else if (depth === 0 && t.startsWith(" from ", i)) {
+      items.push(t.slice(start, i));
+      break;
+    }
+  }
+  return items.map((item) => {
+    const words = item.trim().split(/\s+/);
+    const as = words.lastIndexOf("as");
+    const name = as >= 0 ? words[as + 1] : words[words.length - 1];
+    return name.replace(/^.*\./, "").replace(/::.*$/, "");
+  });
+}
+
 /** Text after the last top-level WHERE of an UPDATE (normalised). */
 export function whereClause(call: QueryCall): string {
   const t = norm(call.text);

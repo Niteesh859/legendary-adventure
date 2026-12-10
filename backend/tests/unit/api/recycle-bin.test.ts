@@ -46,6 +46,7 @@ import {
   phase2Caller,
   sent,
   makesOutputNames,
+  selectedColumns,
   sentWord,
   statusFilterKeeps,
   setClause,
@@ -885,10 +886,16 @@ test("RB-55 Purge clip: from ACTIVE gets 409 state", async () => {
 // ================= Lists =================
 
 test("RB-60 Bin list of projects: lists trashed projects without prior_status", async () => {
-  fake.respond(isListOf("projects"), [
-    { ...TP3out, prior_status: "ACTIVE" },
-    { ...TP4out, prior_status: "ACTIVE" },
-  ]);
+  // Like Postgres, prior_status comes back only if the SELECT names it.
+  fake.respond(isListOf("projects"), (c: QueryCall) => {
+    const extra = selectedColumns(c).includes("prior_status")
+      ? { prior_status: "ACTIVE" }
+      : {};
+    return [
+      { ...TP3out, ...extra },
+      { ...TP4out, ...extra },
+    ];
+  });
 
   const res = await call({ path: `/v1/orgs/${ORG}/recycle-bin/projects` });
 
