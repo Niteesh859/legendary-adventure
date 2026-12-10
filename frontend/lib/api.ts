@@ -3,7 +3,7 @@
 // Every call carries the auth header and fails with an ApiError that has an error code. Branch on err.code,
 // never on the status or the message.
 
-import { API_URL, MOCK, READ_ONLY } from "./config";
+import { API_URL, MOCK, READ_ONLY, devTtsPreview } from "./config";
 import {
   authHeaders,
   ensureFreshToken,
@@ -68,7 +68,11 @@ async function send(
   { method, body, signal, idempotencyKey }: ApiRequest,
   headers: Record<string, string>,
 ): Promise<{ status: number; data: any }> {
-  if (READ_ONLY && method !== "GET") {
+  const previewWrite =
+    method === "POST" &&
+    devTtsPreview() &&
+    /^\/v1\/orgs\/[a-f0-9-]{36}\/(estimates|jobs)$/.test(path);
+  if (READ_ONLY && method !== "GET" && !previewWrite) {
     throw new ApiError("This workspace is read-only.", {
       code: "NOT_SUPPORTED",
     });
@@ -219,6 +223,8 @@ const MESSAGES: Record<string, string> = {
   ACTIVE_JOB_EXISTS: "A generation is already running in this workspace.",
   IDEMPOTENCY_CONFLICT: "Something changed. Please try again.",
   MODEL_DISABLED: "This model is unavailable right now.",
+  PRICING_UNAVAILABLE: "No active pricing is available for this model.",
+  PROVIDER_UNAVAILABLE: "The speech provider is disabled or paused.",
   PROJECT_NOT_ACTIVE:
     "That project is archived. Unarchive it or pick another project.",
   PROJECT_HAS_ACTIVE_JOBS:

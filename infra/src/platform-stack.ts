@@ -169,6 +169,7 @@ export class PlatformStack extends Stack {
       environment: {
         ...settings,
         COGNITO_ISSUER: auth.issuer,
+        COGNITO_DOMAIN: auth.domain,
         COGNITO_CLIENT_ID: auth.audience,
         COGNITO_API_SCOPE: auth.scope,
       },

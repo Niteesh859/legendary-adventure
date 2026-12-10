@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import { createApp } from "../app.js";
+import { cognitoEmail } from "../phase2/cognito-email.js";
 import { signWav } from "../phase2/wav.js";
 import { createPool } from "../database/client.js";
 
@@ -85,6 +86,7 @@ const proxy = serverlessExpress({
     clientId: process.env.COGNITO_CLIENT_ID ?? "",
     scope: process.env.COGNITO_API_SCOPE ?? "film-assets/access",
     signWav,
+    resolveEmail: cognitoEmail(process.env.COGNITO_DOMAIN),
     admission: openAdmission,
     dispatch: async (pool, org_id, job_id) => {
       const deployed = deployedDevPreview();

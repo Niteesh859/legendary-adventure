@@ -239,6 +239,14 @@ test("Cognito and HTTP API require a custom OAuth scope on the v1 routes", () =>
     CallbackURLs: ["http://localhost:3000/auth/callback"],
     LogoutURLs: ["http://localhost:3000"],
   });
+  template.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "film-assets-dev-api",
+    Environment: { Variables: { COGNITO_DOMAIN: Match.anyValue() } },
+  });
+  template.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "film-assets-dev-worker",
+    Environment: { Variables: { COGNITO_DOMAIN: Match.absent() } },
+  });
   template.resourceCountIs("AWS::Cognito::ManagedLoginBranding", 1);
   template.hasResourceProperties("AWS::ApiGatewayV2::Authorizer", {
     AuthorizerType: "JWT",

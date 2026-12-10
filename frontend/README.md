@@ -64,7 +64,6 @@ Each has a flag in `SUPPORTS` in `lib/config.ts`. When the backend adds the rout
 | `clipSearch` | `?q=` on the assets list | Clip search box |
 | `moveClips` | `project_id` in `PATCH .../assets/:id` | Move to project |
 | `clipCounts` | `asset_count`, `unfiled_count` | Not shown: clip counts in the sidebar |
-| `profile` | `email` on `GET /v1/me` | Email on the Account page |
 
 The backend also has features the UI does not use yet: the recycle bin (restore and purge for projects and
 clips), clip titles, and project trash (`DELETE` on a project).

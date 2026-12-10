@@ -21,5 +21,5 @@ GRANT EXECUTE ON FUNCTION advance_project_purge(uuid, uuid), advance_asset_purge
 GRANT SELECT, INSERT, UPDATE ON storage_inventory TO film_runtime;
 GRANT SELECT ON platform_budgets TO film_runtime;
 GRANT SELECT (budget_month,actual_cost_micro_usd,exposure_micro_usd) ON job_attempts TO film_runtime;
-GRANT UPDATE (is_active) ON users TO film_runtime;
+GRANT UPDATE (is_active, email) ON users TO film_runtime;
 GRANT UPDATE ON organizations, projects, assets TO film_runtime;

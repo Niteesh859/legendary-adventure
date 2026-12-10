@@ -3,14 +3,17 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 
-const { PLAYWRIGHT_MODULE, CHROMIUM_PATH } = process.env;
+const { PLAYWRIGHT_MODULE, CHROMIUM_PATH, NEXT_PUBLIC_DEV_TTS_PREVIEW } =
+  process.env;
+const preview = NEXT_PUBLIC_DEV_TTS_PREVIEW === "true";
 assert.ok(
   PLAYWRIGHT_MODULE,
   "Set PLAYWRIGHT_MODULE to an installed playwright-core entry point.",
 );
 const { chromium } = await import(pathToFileURL(PLAYWRIGHT_MODULE).href);
 
-const origin = "http://localhost:3000";
+const origin = process.env.SMOKE_FRONTEND_ORIGIN ?? "http://localhost:3000";
+assert.match(origin, /^http:\/\/localhost:\d+$/);
 const login = "https://login.fixture.test";
 const org = "10000000-0000-4000-8000-000000000001";
 const project = "10000000-0000-4000-8000-000000000002";
@@ -40,7 +43,11 @@ wav.write("data", 36);
 wav.writeUInt32LE(wav.length - 44, 40);
 const walletBalance = "9007199254740993";
 const fixtures = {
-  "/v1/me": { id: "10000000-0000-4000-8000-000000000005", org_id: org },
+  "/v1/me": {
+    id: "10000000-0000-4000-8000-000000000005",
+    org_id: org,
+    email: "fixture@example.test",
+  },
   "/v1/orgs": { items: [{ id: org, name: "Fixture Studio", role: "OWNER" }] },
   [jobList]: {
     items: [
@@ -98,17 +105,22 @@ const lastProject = {
 };
 const allProjects = [...archivedProjects, lastProject];
 const requests = [];
+const submissions = [];
+const queuedJob = "10000000-0000-4000-8000-000000000099";
 const issued = new Set();
 let denyOrigin = false;
 let denyAccess = false;
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   const { pathname: path, searchParams } = new URL(req.url, origin);
   const { method, headers } = req;
   requests.push({ method, path });
   if (!denyOrigin && headers.origin === origin) {
     res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Access-Control-Allow-Headers", "Authorization");
-    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Authorization, Content-Type, Idempotency-Key",
+    );
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader("Access-Control-Max-Age", "0");
   }
   if (method === "OPTIONS") return res.writeHead(204).end();
@@ -121,7 +133,35 @@ const server = createServer((req, res) => {
       .writeHead(401, { "Content-Type": "application/json" })
       .end('{"message":"Unauthorized"}');
   }
+  if (method === "POST") {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    submissions.push({ path, body, key: headers["idempotency-key"] });
+    if (path === workspace + "/estimates") {
+      return res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          estimated_credits: "2",
+          max_credits: "3",
+          pricing_version: 1,
+        }),
+      );
+    }
+    if (path === jobList) {
+      return res.writeHead(202, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          job_id: queuedJob,
+          status: "ACCEPTED",
+          reserved_credits: "3",
+        }),
+      );
+    }
+    return res.writeHead(405).end();
+  }
   let data = fixtures[path];
+  if (path === jobList + "/" + queuedJob) {
+    data = { ...fixtures[jobList].items[0], id: queuedJob, status: "ACCEPTED" };
+  }
   if (path === projectList) {
     const cursor = searchParams.get("cursor");
     const start = cursor
@@ -288,12 +328,35 @@ try {
   assert.equal(new URL(page.url()).pathname, "/speak");
   assert.equal(new URL(page.url()).search, "");
   assert.equal(exchanges, 1);
-  assert.ok(
+  const generate = page.locator("#speak-submit");
+  if (preview) {
     await page
-      .getByRole("button", { name: /Generate/ })
-      .first()
-      .isDisabled(),
-  );
+      .getByRole("textbox", { name: "Block 1 text" })
+      .fill("Sydney sound check.");
+    await page.getByText("About 2 credits", { exact: true }).waitFor();
+    await generate.click();
+    await page
+      .getByText("Reserve up to 3 credits.", { exact: false })
+      .waitFor();
+    await page.getByRole("button", { name: "Queue job", exact: true }).click();
+    await page.getByText(`Dev job ID: ${queuedJob}`, { exact: true }).waitFor();
+    const jobs = submissions.filter(({ path }) => path === jobList);
+    assert.equal(jobs.length, 1);
+    assert.match(jobs[0].key, /^[a-f0-9-]{36}$/i);
+    for (const submission of submissions) {
+      assert.deepEqual(submission.body.input, {
+        text: "Sydney sound check.",
+        voice_id: "Kore",
+      });
+      assert.equal(submission.body.model, "gemini-3.8-flash-tts");
+    }
+    assert.equal(jobs[0].body.max_authorized_credits, "3");
+  } else {
+    assert.ok(await generate.isDisabled());
+  }
+
+  await page.goto(origin + "/settings/account");
+  await page.getByText("fixture@example.test", { exact: true }).waitFor();
 
   await page.goto(origin + "/clips");
   await page
@@ -429,12 +492,16 @@ try {
     false,
   );
   assert.deepEqual(pageErrors, []);
-  assert.deepEqual([...new Set(requests.map((r) => r.method))].sort(), [
-    "GET",
-    "OPTIONS",
-  ]);
+  assert.deepEqual(
+    [...new Set(requests.map((r) => r.method))].sort(),
+    preview ? ["GET", "OPTIONS", "POST"] : ["GET", "OPTIONS"],
+  );
+  if (preview)
+    console.log(
+      "PASS localhost Gemini estimate, confirmed job admission and selected-job handoff",
+    );
   console.log(
-    "PASS signed-out, callback state and S256 PKCE, workspace reads, project/job/asset pagination, job detail, unfiled asset filter, WAV delivery, exact bigint credits, restore, refresh, missing CORS, bare API 401, failed refresh, logout, read-only UI and GET-only workspace traffic",
+    "PASS signed-out, callback state and S256 PKCE, workspace reads, project/job/asset pagination, job detail, unfiled asset filter, WAV delivery, exact bigint credits, restore, refresh, missing CORS, bare API 401, failed refresh, logout and workspace method restrictions",
   );
 } finally {
   await browser?.close();

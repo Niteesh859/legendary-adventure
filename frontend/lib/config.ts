@@ -14,6 +14,19 @@ export const MOCK = AUTH_MODE === "mock";
 export const LOCAL = AUTH_MODE === "local";
 export const READ_ONLY = AUTH_MODE === "cognito";
 
+export const DEV_TTS_MODEL = "gemini-3.8-flash-tts";
+export const DEV_TTS_VOICE = "Kore";
+
+export function devTtsPreview() {
+  return (
+    READ_ONLY &&
+    process.env.NEXT_PUBLIC_DEV_TTS_PREVIEW === "true" &&
+    typeof location !== "undefined" &&
+    location.protocol === "http:" &&
+    location.hostname === "localhost"
+  );
+}
+
 // Base URL of the API, without a trailing slash. Empty in local mode: the Next.js server forwards /v1, /local
 // and /health to the local gateway (next.config.ts), so the browser makes same-origin calls.
 export const API_URL = String(process.env.NEXT_PUBLIC_API_URL || "").replace(
@@ -44,5 +57,4 @@ export const SUPPORTS = {
   clipSearch: MOCK, // ?q= on the assets list
   moveClips: MOCK, // PATCH .../assets/:id with project_id
   clipCounts: MOCK, // asset_count per project and unfiled_count
-  profile: MOCK, // email on GET /v1/me
 };

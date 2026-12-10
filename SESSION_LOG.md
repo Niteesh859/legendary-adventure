@@ -433,3 +433,45 @@ Added the production baseline guide in `infra/README.md`. It uses a separate exp
 ### 2026-12-10 — Read-only production handoff
 
 Created [PRODUCTION_HANDOFF.md](PRODUCTION_HANDOFF.md) and updated the existing checklist and next action. Local source showed that onboarding omits the existing nullable email column and never enriches existing identities. Recorded server-side verified UserInfo, issuer/subject backfill and runtime grant considerations, production Neon isolation and rollback, and dev-only production blockers. Reconciled the two corrected Gemini assertions with the prior 43-test passing rerun. The working tree at `e2cfc41` is a local checkpoint candidate after diff review. No commit, cloud readback, deployment, live mutation, provider submission, test suite or subagent ran.
+
+### 2026-12-10 — Verified email and production baseline rehearsal
+
+Starting from clean `3a0b20c`, implemented best-effort server-side Cognito UserInfo on authenticated profile reads, with scope, subject and verified email checks, bounded network time, and a parameterized NULL-only write using the restricted role. Existing non-NULL values are retained. The grant, compatible OpenAPI response, generated type and Account display were updated. Documented operator grant order, production migration/rollback and staged activation in the production handoff and infra README.
+
+Backend lint, typecheck, build, six focused UserInfo tests, three Phase 2 PostgreSQL cases and three Lambda bundle tests exited 0. Frontend lint, typecheck, formatting, Cognito fixture build and browser smoke exited 0. Backend and frontend OpenAPI generation exited 0. Infra lint, typecheck, format, ten CDK assertions and strict no-lookup production synth exited 0. Fresh PostgreSQL 17.7 rehearsal applied and rechecked all 16 migration hashes, no synthetic customer data and the least-privilege column grant. No cloud access, deployment, paid calls or release activation occurred. The hosted email proof and paid dev acceptance remain pending.
+
+### 2026-12-10 — Profile contract recheck
+
+Regenerated OpenAPI and the frontend types. The manual commented email line disappeared and the optional nullable email field matched the source contract. Reviewed the Cognito resolver, guarded write, column grants, frontend fallback and API-only CDK wiring. Backend lint/typecheck, six UserInfo tests, three local PostgreSQL integration cases, ten CDK assertions, and frontend lint/typecheck/format/build passed. Hosted verification remains pending.
+
+### 2026-12-10 — Sydney dev email rollout prepared
+
+After operator approval of the email milestone, synthesized the 512 MB Sydney dev preview offline to `/tmp/film-assets-dev-profile-email`. Compared the template to the last recorded browser/alert deployment assembly. Only the API Lambda code asset, corresponding asset metadata and the managed Cognito domain environment variable changed. Both operator shell blocks passed Bash syntax checks. The milestone plan records the Neon grant, AWS target, live diff and drift check, browser/DB acceptance and rollback. Hosted grant, deploy and acceptance remain operator steps under R5. No remote changes ran.
+
+### 2026-12-10 — Sydney dev email rollout accepted
+
+Under the operator's explicit R5 exception, verified the non-default Neon dev branch and localhost AWS allowlists. Granted only `UPDATE(email)` on its users table, checked column privileges, and deployed the reviewed API-only CDK diff to `FilmAssets-dev`. CDK and health passed. With separate approval, reset only the existing synthetic Cognito account's password and ran managed email/password PKCE, browser CORS and authenticated workspace reads. Profile 200 returned the verified address, the repeat response kept stable identity IDs, and Neon readback confirmed NULL became populated for that same user. ID token and cross-tenant access returned 403. Paid flag false and job selector disabled. Vercel acceptance and paid smoke remain open.
+
+### 2026-12-10 — Localhost dev Gemini browser admission
+
+The operator reported bootstrapping their dev admin and granting 50 credits. Frontend inspection found Cognito mode blocked all writes and Speak had no real catalog model. Added a localhost-only, opt-in Gemini/Kore preset that uses server quotes, an explicit maximum credit reservation confirmation, idempotent admission, and the existing job watcher. The UI surfaces the job UUID for the approved Worker selector flow. Other mutations remain blocked. The selected-job gate and paid controls were left in place. No live settings changed or provider call ran.
+
+Frontend lint, typecheck, formatting and both Cognito preview-enabled and default builds passed. The preview Chromium fixture on localhost:4102 passed a server quote, confirmed admission with the expected request and idempotency key, and the existing workspace checks. The walkthrough is in the frontend handoff.
+
+### 2026-12-10 — Live diagnosis of dev model unavailability
+
+Verified the running localhost:3000 application serves the opt-in preview and displays Gemini/Kore in a fresh Chromium session. With operator approval, a read-only query on the isolated Sydney dev Neon branch found zero enabled Gemini TTS pricing rules, no active rate card, no Gemini provider-control row, and a December budget limit of 10,000,000 micro-USD. The frontend now reports unavailable pricing and disabled or paused provider separately. Frontend lint and typecheck passed. The local browser fixture exercised unavailable pricing and a subsequent quote. No live writes or provider calls ran.
+
+### 2026-12-10 — Sydney Gemini dev pricing and browser quote
+
+The operator approved the reviewed Gemini pricing policy and authorized installation on the isolated Sydney Neon dev branch. Installed one v1 rule and enabled Gemini admission with no pause reason in one transaction. December Standard rates and preview limits matched the handoff. Readback confirmed the USD 10 budget, zero committed and reserved provider expense, zero unknown attempts, zero wallet and budget mismatches, and the existing 50-credit grant with zero credits reserved. The operator saw “About 2 credits” on the signed-in localhost browser. The estimates preflight returned 204. AWS global paid flag and selected job remained false and disabled. The runbook separates already-completed setup from the operator's one-job activation, verified readback and rollback. No Gemini request, production change or commercial pricing decision occurred.
+
+### 2026-12-10 UTC — One hosted Sydney dev Gemini job
+
+The operator supplied job `73d8651c-3641-443f-ab6d-e1ba0c4374b9`, approved the one-job R5 exception at 151,552 micro-USD and confirmed quota for one request. Verified ACCEPTED with zero attempts, three reserved credits, budget headroom, and eligibility before deadline. The first AWS guard stopped at a stale selector with the global flag off. Confirmed the stale UUID was absent from Neon. Replaced only that selector and sent one SQS message under the approved activation. The job completed with one attempt and a single three-credit settlement. Wallet readback was 47 available, zero held. Provider usage metered 553 micro-USD, with expenditure headroom released and zero reserved.
+
+Downloaded the private WAV and manifest for the exact attempt. Size and SHA-256 matched PostgreSQL and the WAV decoded as 2.420 seconds of 24 kHz mono PCM16. The Worker REPORT correlated by completion time recorded 3,832.49 ms and 132 of 512 MB. The displayed queue counts were zero and the Scheduler remained enabled. Paid SSM readback was false/disabled. Dev admission was left enabled. Billing reconciliation, operator browser playback and independent deployed review remain pending. No production or Vercel change occurred.
+
+### 2026-12-11 — Hosted smoke documentation reconciliation
+
+Reconciled the production checkpoint, Sydney deployment runbook, frontend handoff, Phase 4 and Phase 5 plans and canonical checklist with the verified one-job execution. Preserved the authorization limit, job evidence, guard restoration and rollback workflow. Documented the confirmation styling and differentiated quote errors. The checklist distinguishes verified private WAV integrity from pending operator playback. The phase remains open for deployed review and hosted Vercel acceptance remains separate. No live access, application changes, commit or deployment occurred in this documentation pass.

@@ -64,7 +64,11 @@ export default function SystemDialogs() {
               Cancel
             </button>
             <button
-              className="btn btn-danger-solid"
+              className={
+                req?.kind === "confirm" && req.tone === "primary"
+                  ? "btn btn-primary"
+                  : "btn btn-danger-solid"
+              }
               value="ok"
               id="confirm-ok"
               ref={okRef}

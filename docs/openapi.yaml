@@ -47,6 +47,11 @@ paths:
                   org_id:
                     type: string
                     format: uuid
+                  email:
+                    type:
+                      - string
+                      - "null"
+                    format: email
                 required:
                   - id
                   - org_id

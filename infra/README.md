@@ -176,6 +176,16 @@ aws cloudformation describe-stacks --stack-name FilmAssets-prod \
 ### Connect and verify
 
 1. Apply the reviewed migrations through the promoted revision on the dedicated production Neon database using the migration-owner role. Provision the restricted runtime login with the reviewed grants. Have the operator confirm the exact production endpoint and database before migration. Preserve the migration journal and retained data on rollback.
+   For an existing migrated environment receiving the email release, apply the new grant before deploying the API. In the verified direct database session as the migration owner, run:
+
+   ```sql
+   GRANT UPDATE (email) ON TABLE public.users TO film_runtime;
+   SELECT has_column_privilege('film_runtime', 'public.users', 'email', 'UPDATE') AS email_update,
+          has_column_privilege('film_runtime', 'public.users', 'auth_sub', 'UPDATE') AS identity_update;
+   ```
+
+   Expect true for email and false for identity. The existing nullable column requires no schema change. Deploy the API from the reviewed assembly and verify that a dev test account with a NULL email gains its verified Cognito email on `GET /v1/me`. In production use the authorized production test account. The prior API remains compatible with the column grant and persisted values if rolled back. Revoke the added email grant only after rolling back the API if the operator elects to remove the permission.
+
 2. Under the production stack's `RuntimeSecretsKeyArn`, store `/film-assets/prod/secrets/database-url` as a SecureString containing the pooled production runtime URL. Confirm `/film-assets/prod/config/live-generation-enabled` reads `false`. Verify zero enabled generation/DLQ mappings and the disabled maintenance schedule before connecting the frontend.
 3. Set Vercel's production public variables using `ApiUrl`, `CognitoPoolId`, `CognitoClientId` and `CognitoDomain` from **FilmAssets-prod**, with region `ap-southeast-2` and auth mode `cognito`. Use the existing Git integration and the [frontend browser checklist](../docs/frontend-auth-handoff.md#browser-smoke-after-your-github-push), substituting production values. Verify health, exact CORS, scoped reads from an authorized test account, sign-out, and SNS delivery. The deployment provisions billable AWS resources under the production account.
 4. If the release fails acceptance, pause cutover. On updates, redeploy the last accepted production assembly and restore the previous Vercel alias target through the operator. Preserve the Neon database, private bucket, Cognito pool and bootstrap. For a first deployment, preserve the stack and review failed CloudFormation events before retrying.

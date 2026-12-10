@@ -9,8 +9,8 @@ Target the operator-designated AWS dev account ending in `1846` in `ap-southeast
 | Sydney infrastructure | `FilmAssetsDevToolkit` bootstrap version 34. `FilmAssets-dev` reached `UPDATE_COMPLETE`. The preview uses a 256 MB API, a 512 MB Worker, two enabled queue mappings and the 15-minute schedule. | Recheck the exact target and disabled controls before the paid smoke. |
 | Neon and secrets | 16 migration hashes through 0015, restricted pooled runtime login, three version-1 SecureStrings under the runtime KMS key, and a December application cap of USD 10. | Confirm the isolated branch is active and the current UTC budget has headroom. Its recorded expiry is December 17, 2026 at 07:08 UTC. |
 | Auth and integration | Sydney localhost managed login, scoped API reads, HTTP 204 preflight and delivered SNS test email. Frontend Cognito flow, cursor paging, credit precision and WAV download passed with local browser fixtures. | Confirm the Vercel stable domain and run hosted OAuth, API and S3 checks. [Frontend operator handoff](frontend-auth-handoff.md) |
-| Paid Gemini | The local vertical slice and the repository re-review passed. The latest Sydney readback recorded both SSM controls and the database provider control disabled. | Capture the active Google project tier and model quotas, run one authorized dev job and record settlement, WAV, expense and Lambda REPORT evidence. |
-| Final review | Repository re-review covered Phase 4 code and migration 0015. The browser and alert fixes were verified after deployment. | Independent deployed-phase review is pending the paid job evidence. The full Phase 5 review is separate from the approved read-only milestone. |
+| Gemini TTS | The authorized Sydney dev job completed once, settled 3 credits, and published an original WAV verified against PostgreSQL and its manifest. Paid SSM controls were reset. | Confirm signed-in playback and record project tier and quota values. [Smoke evidence](#verified-sydney-one-job-execution) |
+| Final review | Repository re-review passed. Hosted email backfill, SNS delivery and the one-job execution have evidence. | Complete deployed independent review and the separate Phase 5 hosted acceptance. |
 
 ## Milestone 1 — Sydney discovery and database isolation
 
@@ -277,12 +277,13 @@ For a preview rollback, keep the paid flag off and redeploy the verified 512 MB 
 
 ### Frontend integration handoff
 
-The existing frontend from `ff0f3c2` is present in the local checkout. The operator approved the Phase 5
-email/password and read-only workspace milestone. See the [frontend auth handoff](frontend-auth-handoff.md)
+The operator approved the Phase 5 email/password and read-only workspace milestone. Dev email persistence was deployed and verified. The localhost TTS preview was used to stage the one-job smoke. See the [frontend auth handoff](frontend-auth-handoff.md)
 for Vercel variables, stable-domain selection, proposed Cognito and CORS entries, and hosted browser acceptance.
-The operator confirmed receipt of the Sydney SNS test notification. Paid Gemini stays disabled.
+The operator confirmed receipt of the Sydney SNS test notification. Paid execution was disabled after the smoke.
 
 ## Run one paid Sydney dev smoke
+
+The first run is recorded below. Use these commands for a separately authorized repeat only. Confirm the isolated dev branch is still active.
 
 Use one selected job in the dev preview. The operator executes live AWS, Neon and Gemini steps in the designated dev environment. The frontend stays in its read-only rollout. The Worker uses Parameter Store for the global flag and selected job while continuing to require an enabled database provider rule and sufficient budget. Leave the Lambda environment's `LIVE_GENERATION_ENABLED` value at its deployed default.
 
@@ -350,6 +351,10 @@ RETURNING enabled \gset
 COMMIT;
 ```
 
+### Sydney dev pricing installed
+
+Version 1 is installed on `phase4-sydney-dev` with Gemini admission enabled and no pause reason. Keep the paid flag false and job selector disabled until the single-job smoke. The December UTC budget is USD 10 with zero committed and reserved at readback. The wallet, held reservations and provider budget reconciled with zero mismatches. The existing 50-credit grant and its unreserved wallet were observed. The operator confirmed “About 2 credits” on the signed-in localhost Speak page for the synthetic Sydney sound-check line. API preflight returned HTTP 204 and both paid controls remained off. Reuse this rule and grant. Rerun neither the first-install transaction nor the sample credit grant.
+
 ### Change or renew the monthly cap
 
 In the same dev psql session, set the approved value in integer micro-USD. This statement creates the current UTC month's row if needed or updates only its limit. Existing committed cost and open holds remain recorded. A lower cap takes effect on the next authorization check and can block new submissions while existing exposure exceeds the new limit. An already authorized request can still finish. The Worker requires a budget row for each new UTC month.
@@ -402,22 +407,45 @@ job_id=$(jq -er 'select(.status == "ACCEPTED" and .settlement_status == "RESERVE
 printf 'Admitted job %s\n' "$job_id"
 ```
 
-Use the approved December ceiling shown below and confirm the admitted job is still eligible before its dispatch deadline. Set the selected job first, then enable the global flag. An early disabled delivery may already have been acknowledged. A single new SQS wake-up after authorization is safe because the job's attempt fence is authoritative.
+### Select and execute the admitted job
+
+For localhost browser admission, use the UUID shown by the [frontend smoke flow](frontend-auth-handoff.md#stage-one-gemini-tts-smoke-from-localhost) and skip the preceding CLI grant and admission block.
+
+Use the approved December ceiling and confirm the job is still ACCEPTED, belongs to the intended test organization and is before its dispatch deadline. Check the provider tier and quotas before running this block. Set the selector before the paid flag, and send one SQS wake-up. PostgreSQL fences duplicate deliveries.
+
+In the verified dev database, set psql variables `job_id` and `expected_org_id` to the queued UUID and signed-in test organization. Proceed only if this returns one row.
+
+```sql
+SELECT j.id, j.dispatch_deadline, r.authorized_amount
+FROM jobs j JOIN credit_reservations r ON r.job_id=j.id
+WHERE j.id=:'job_id' AND j.org_id=:'expected_org_id'
+  AND j.status='ACCEPTED' AND r.status='RESERVED'
+  AND j.dispatch_deadline > clock_timestamp()
+  AND j.billing_details->>'provider'='gemini';
+```
 
 ```bash
+set -euo pipefail
+set +x
+export AWS_PROFILE=film-assets-dev AWS_REGION=ap-southeast-2 AWS_DEFAULT_REGION=ap-southeast-2
 test "$(aws sts get-caller-identity --query Account --output text)" = 371861911846
-test "${AWS_REGION:-}" = ap-southeast-2
 test "$(film_output ApiUrl)" = https://80n3ucnmg9.execute-api.ap-southeast-2.amazonaws.com
+test "$(aws ssm get-parameter --name /film-assets/dev/config/live-generation-enabled \
+  --query Parameter.Value --output text)" = false
+test "$(aws ssm get-parameter --name /film-assets/dev/config/gemini-preview-job \
+  --query Parameter.Value --output text)" = disabled
 ceiling=151552
 [[ "$job_id" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]
 [[ "$ceiling" =~ ^[1-9][0-9]{0,18}$ ]]
+queue_url=$(film_output GenerationQueueUrl)
+test "$queue_url" = https://sqs.ap-southeast-2.amazonaws.com/371861911846/film-assets-dev-generation
 selection=$(jq -cn --arg id "$job_id" --arg ceiling "$ceiling" \
   '{job_id:$id,max_exposure_micro_usd:$ceiling}')
 aws ssm put-parameter --name /film-assets/dev/config/gemini-preview-job \
   --type String --value "$selection" --overwrite
 aws ssm put-parameter --name /film-assets/dev/config/live-generation-enabled \
   --type String --value true --overwrite
-aws sqs send-message --queue-url "$(film_output GenerationQueueUrl)" \
+aws sqs send-message --queue-url "$queue_url" \
   --message-body "$(jq -cn --arg id "$job_id" '{schema_version:1,job_id:$id}')"
 ```
 
@@ -490,9 +518,15 @@ RETURNING provider, enabled, paused_reason;
 
 An already submitted request can still complete or enter reconciliation. Keep the Worker running through recovery when healthy. If infrastructure is failing, disable the main mapping using its UUID from `list-event-source-mappings`, preserve queues and ledgers, and restore the last reviewed bundle or deploy with `FILM_ASSETS_PHASE4_DEV_PREVIEW=false`. Retain the database and bucket. Review remaining held jobs before reenabling.
 
+## Verified Sydney one-job execution
+
+The operator authorized the exact dev job `73d8651c-3641-443f-ab6d-e1ba0c4374b9` at 151,552 micro-USD and confirmed quota was available for one request. AWS preflight found a stale selector for a UUID absent from the dev database. Replaced it while the global flag was false. One SQS wake-up was sent and the queued job completed on 2026-12-10 at 18:38:39 UTC with one attempt, one RESERVE and one SETTLE. All 3 reserved credits settled, leaving 47 available and zero held.
+
+The attempt recorded 8 input units, 61 audio tokens, 2.420 seconds and 553 micro-USD at the versioned rate card. The UTC budget showed 553 committed and zero held. This is application metering. Google invoice or credit coverage is unverified. Asset `e0737a8f-df16-4f60-b5b1-1dfae83952d6` was published by attempt `9f73cb88-3e1d-46d1-97cb-b3baa21c8bd1`. The private original WAV and manifest matched PostgreSQL size (123,920 bytes) and SHA-256 `b5657122ee782fc8888757c5b5c99356b5d569ed11367753cd8aee78708e8d94`. The file decoded as 24 kHz mono PCM16. The timestamp-correlated Worker REPORT showed 3,832.49 ms and 132 MB used out of 512 MB. Both queues reported zero visible and in-flight messages. The existing schedule was enabled. Readback confirmed the global paid flag was false and the selector disabled. Dev database admission remains enabled. Browser playback with the operator's signed-in account and final independent review remain pending.
+
 ## Final review and disposition
 
 - **Recorded as passed.** Phase 4 repository independent re-review, Sydney preview deployment at 512 MB, Worker maintenance and private-bucket inventory, scoped browser reads and origin checks from localhost, SNS delivery, and the frontend's local build and browser/API acceptance. See the [review evidence](plans/phase-4-gemini-tts.md#repository-closeout) and [frontend API audit](frontend-auth-handoff.md#frontend-api-coverage-audit).
-- **Pending paid closeout.** Record the dev job UUID, terminal state, attempt count, credit reservation/settlement or release, provider usage and cost status, WAV hash and duration, Lambda REPORT, queue and DLQ disposition, and post-run disabled controls. Capture missing or ambiguous evidence explicitly. Invoice matching remains deferred per the operator's earlier decision.
+- **Hosted job evidence recorded.** Job and attempt, credit settlement, application-metered expense, WAV integrity, timestamp-correlated Worker REPORT and control reset are recorded above. Signed-in browser playback, project tier and quota inventory, late cost reconciliation and independent review remain open. Invoice matching was deferred.
 - **Pending hosted frontend closeout.** Record the stable Vercel domain and deployed revision, browser OAuth and logout, API preflight and workspace reads, and direct WAV playback or download from S3. Apply the proposed allowlist entries through the operator. Registration and Google federation remain outside this staged frontend milestone.
 - **Review gate.** After the applicable deployed acceptance evidence is available, run the independent review under RULES.md R7 and record findings, disposition and re-review. Keep broader generation access and later Phase 5 work behind operator approval.

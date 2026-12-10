@@ -72,9 +72,6 @@ function translateError(status: number, error: any = {}) {
         "VALIDATION_FAILED",
         "This voice is not available for the selected model. Pick another voice.",
       );
-    case "PRICING_UNAVAILABLE":
-    case "PROVIDER_UNAVAILABLE":
-      return new Fail(status, "MODEL_DISABLED", message);
     default:
       return Object.assign(
         new Fail(status, code, message, Object.keys(rest).length ? rest : null),
@@ -258,7 +255,7 @@ async function route(
       get<ReadResult<"listOrganizations">>(ctx, "/v1/orgs"),
     ]);
     return {
-      user: { id: me.id, email: null, is_admin: null }, // the profile has no email or admin flag yet
+      user: { id: me.id, email: me.email ?? null, is_admin: null },
       organizations: orgs.items.map((o) => ({
         id: o.id,
         name: o.name,

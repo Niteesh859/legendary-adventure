@@ -881,7 +881,8 @@ h2.section-title { font-weight: 500; font-size: 17px; }
 .btn-primary:hover { background: linear-gradient(180deg, #E86C3E 0%, #CF5226 100%); border-color: transparent; }
 .btn-quiet { background: transparent; border-color: transparent; box-shadow: none; }
 .btn-quiet:hover { background: rgba(255, 255, 255, .7); border-color: transparent; }
-.btn-danger-solid { border-radius: 999px; }
+.btn-danger-solid { border-radius: 999px; background: var(--rec); border-color: var(--rec); }
+.btn-danger-solid:hover { background: #A02E22; border-color: #A02E22; }
 .input, .select, .textarea { border-radius: 14px; background-color: rgba(255, 255, 255, .8); border: 1px solid rgba(70, 50, 80, .12); }
 .input:hover, .select:hover, .textarea:hover { border-color: rgba(70, 50, 80, .22); }
 .input:focus, .select:focus, .textarea:focus { background-color: #fff; border-color: var(--cue-glow); box-shadow: 0 0 0 4px rgba(232, 102, 58, .14); }

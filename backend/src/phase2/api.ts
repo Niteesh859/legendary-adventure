@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import type { Pool, PoolClient } from "pg";
@@ -28,7 +29,12 @@ import {
 
 type Request = import("express").Request;
 type Query = Pick<Pool, "query">;
-type User = { id: string; org_id: string; is_active: boolean };
+type User = {
+  id: string;
+  org_id: string;
+  is_active: boolean;
+  email: string | null;
+};
 
 const missing = () => new ApiError(404, "NOT_FOUND", "Resource not found");
 const forbidden = () => new ApiError(403, "FORBIDDEN", "Access denied");
@@ -42,7 +48,7 @@ async function onboard(pool: Pool, issuer: string, sub: string): Promise<User> {
   const lookup = async (db: Query) =>
     (
       await db.query<User>(
-        "SELECT id, org_id, is_active FROM users WHERE issuer=$1 AND auth_sub=$2",
+        "SELECT id, org_id, is_active, email FROM users WHERE issuer=$1 AND auth_sub=$2",
         [issuer, sub],
       )
     ).rows[0];
@@ -50,7 +56,12 @@ async function onboard(pool: Pool, issuer: string, sub: string): Promise<User> {
   if (existing) return existing;
   try {
     return await transaction(pool, async (db) => {
-      const user = { id: randomUUID(), org_id: randomUUID(), is_active: true };
+      const user = {
+        id: randomUUID(),
+        org_id: randomUUID(),
+        is_active: true,
+        email: null,
+      };
       await db.query(
         "INSERT INTO organizations (id, kind, name) VALUES ($1,'PERSONAL','Personal workspace')",
         [user.org_id],
@@ -273,6 +284,7 @@ export type Phase2Dependencies = {
   admission?: () => Promise<AdmissionConfig | undefined>;
   signWav?: (key: string) => Promise<string>;
   currentClaims: () => unknown;
+  resolveEmail?: (token: string, subject: string) => Promise<string | null>;
   issuer: string;
   clientId: string;
   scope: string;
@@ -296,12 +308,46 @@ export function phase2(options: Phase2Dependencies) {
     const user = await onboard(pool, parsed.data.iss, parsed.data.sub);
     if (!user.is_active) throw forbidden();
     res.locals.user = user;
+    res.locals.identity = parsed.data;
     res.locals.pool = pool;
     next();
   });
-  router.get("/me", (_req, res) => {
-    const { id, org_id } = res.locals.user as User;
-    res.json({ id, org_id });
+  router.get("/me", async (req, res) => {
+    const { id, org_id, email } = res.locals.user as User;
+    const { iss, sub, scope } = res.locals.identity as z.infer<typeof claims>;
+    const scopes = scope.split(" ");
+    const token = /^Bearer ([A-Za-z0-9._~-]+)$/i.exec(
+      req.get("Authorization") ?? "",
+    )?.[1];
+    let storedEmail = email;
+    if (
+      email === null &&
+      options.resolveEmail &&
+      token &&
+      scopes.includes("openid") &&
+      scopes.includes("email")
+    ) {
+      const verified = await options.resolveEmail(token, sub);
+      if (verified) {
+        const db = res.locals.pool as Pool;
+        const updated = await db.query<{ email: string }>(
+          "UPDATE users SET email=$3 WHERE issuer=$1 AND auth_sub=$2 AND email IS NULL AND is_active RETURNING email",
+          [iss, sub, verified],
+        );
+        if (updated.rowCount) storedEmail = updated.rows[0].email;
+        else {
+          const current = await db.query<{ email: string | null }>(
+            "SELECT email FROM users WHERE issuer=$1 AND auth_sub=$2 AND is_active",
+            [iss, sub],
+          );
+          if (!current.rowCount) throw forbidden();
+          storedEmail = current.rows[0].email;
+        }
+      }
+    }
+    res
+      .set("Cache-Control", "private, no-store")
+      .json({ id, org_id, email: storedEmail });
   });
   router.get("/orgs", async (_req, res) => {
     const db = res.locals.pool as Pool;

@@ -411,6 +411,8 @@ export interface operations {
             id: string;
             /** Format: uuid */
             org_id: string;
+            /** Format: email */
+            email?: string | null;
           };
         };
       };

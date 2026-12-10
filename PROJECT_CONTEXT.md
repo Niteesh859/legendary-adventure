@@ -4,7 +4,7 @@
 **Revision:** 2026-12-09 — optional projects, WAV-only storage and 15-day recycle bin
 **Audience:** Codex / coding agents and project developers  
 **Repository starting point:** Empty repository (per team confirmation)  
-**Current assignment:** Operator-approved Phase 5 email/password sign-in and read-only workspace integration. See the [milestone plan](docs/plans/phase-5-workspace-auth.md) and [operator handoff](docs/frontend-auth-handoff.md). Paid Gemini acceptance stays gated under the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).
+**Current assignment:** Sydney dev email persistence and the one-job Gemini smoke are verified. Signed-in playback, deployed Phase 4 review and hosted Vercel read-only acceptance remain open. See the [production handoff](PRODUCTION_HANDOFF.md).
 **AWS region:** `ap-southeast-2` — Asia Pacific (Sydney), Australia.
 
 ## 0. Instructions for Codex
@@ -808,7 +808,8 @@ The initialization baseline and candidate contract are recorded in the [Phase 4 
 - [x] Preserve the original generation inputs on each new job and erase them through verified purge.
 - [x] Persist real provider usage and verify rate-card expense accounting in the authorized emulator run.
 - [ ] Verify recording late provider cost evidence after a customer refund. Invoice matching remains deferred at the operator's direction.
-- [ ] Verify end-to-end API, queue, S3, playback URL and settlement in approved dev environment.
+- [x] Verify approved hosted dev API admission, queue execution, private S3 WAV/manifest integrity and credit settlement. [Sydney evidence](docs/phase-4-dev-handoff.md#verified-sydney-one-job-execution)
+- [ ] Verify signed playback URL and audio from the operator’s signed-in browser for the completed Sydney job.
 
 The [local emulator run](docs/plans/phase-4-gemini-tts.md#signed-api-and-emulator-evidence) covers signed admission and replay, queue acknowledgment, PostgreSQL accounting, private WAV and manifest storage, and playback. Operator-approved local credit defaults and published-rate metering were used. Invoice reconciliation is deferred at the operator's direction. Cloud setup, account limits and commercial pricing remain open.
 
@@ -819,7 +820,7 @@ The [local emulator run](docs/plans/phase-4-gemini-tts.md#signed-api-and-emulato
 The staged Cognito email/password and read-only workspace milestone passed local browser fixtures. Hosted Vercel sign-in and CORS acceptance are pending. The following items cover the full phase.
 
 - [ ] Implement Next.js shell, Cognito Google/email signup/login/logout, password reset and verified sessions.
-- [ ] Persist verified Cognito email by issuer and subject, including existing users with NULL email. See the [production handoff](PRODUCTION_HANDOFF.md#1-persist-verified-cognito-email).
+- [x] Implement and verify locally the verified Cognito email write by issuer and subject, including existing users with NULL email. See the [production handoff](PRODUCTION_HANDOFF.md#1-persist-verified-cognito-email).
 - [ ] Integrate typed API client, TanStack Query, personal organization context (no switching/invitations UI).
 - [ ] Build TTS form, live estimate, authorization confirmation, generation status polling/history.
 - [ ] Build project creation/selection, flat artifact library, title edits, WAV playback/download, browser MP3 feasibility, recycle bin and credit views.
@@ -1018,6 +1019,11 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 | 2026-12-10 | Production Gemini request at USD 0.015 | Six focused ceiling/preview tests passed. Broader provider file exposed two payload assertion failures | Production preview is disabled. The priced 151,552 micro-USD exposure exceeds the requested 15,000 ceiling | Review request assertions and validate a production path and enforceable exposure bound before activation |
 | 2026-12-10 | Accepted dev Gemini ceiling and production baseline guide | Corrected Gemini payload assertions. 43 targeted tests, 10 CDK assertions, strict offline production synth and 23 shell syntax checks passed | One dev job authorized at 151,552 micro-USD. Project quota and operator dispatch pending. Production paid activation requires a reviewed runtime path | Execute the one-job dev runbook and record evidence for deployed review |
 | 2026-12-10 | Read-only production handoff | Traced Cognito email omission and production rollout gates. Reconciled prior test and cloud evidence | Email fix, production migration rehearsal, and hosted acceptance are pending | Start with the verified email path in [PRODUCTION_HANDOFF.md](PRODUCTION_HANDOFF.md) |
+| 2026-12-10 | Profile email and offline production rehearsal | Six UserInfo tests, three PostgreSQL integration cases, browser smoke, 16 migration hashes and strict production synth passed | Hosted grant, email proof, dev paid smoke and production activation remain open | Apply the grant in the verified dev environment and perform operator browser acceptance |
+| 2026-12-10 | Sydney dev email rollout | Scoped grant, API-only CDK deploy, hosted browser profile and Neon NULL-to-email readback passed. ID token and other org returned 403 | Paid controls off. Vercel-origin acceptance remains pending | Continue hosted frontend acceptance and the separately approved paid smoke |
+| 2026-12-10 | Localhost dev Gemini browser admission | Opt-in estimate and confirmed job staging passed a browser fixture, with a returned UUID and idempotency key | Live pricing, selected-job execution and paid settlement remain pending. Hosted read-only rollout stays gated | Follow the [localhost smoke](docs/frontend-auth-handoff.md#stage-one-gemini-tts-smoke-from-localhost) |
+| 2026-12-10 | Sydney dev Gemini pricing enabled | Installed v1 on isolated Neon. Localhost operator quote displayed 2 credits, preflight 204, wallet/budget mismatches zero | Paid controls off. Hosted execution and settlement remain open | Use the guarded one-job runbook |
+| 2026-12-10 | Sydney dev Gemini selected-job smoke | One completed attempt, 3 credits settled, private WAV and manifest checksum verified, 553 micro-USD metered | Paid flags reset. Operator playback, Vercel acceptance and independent deployed review pending | Verify playback and close Phase 4 review |
 
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
@@ -1046,4 +1052,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Use the [production handoff](PRODUCTION_HANDOFF.md) to implement verified email persistence and rehearse the production migration. The Sydney dev paid smoke, hosted Vercel acceptance and production generation remain separate release steps.
+**Immediate next action:** Verify playback of the existing Sydney dev WAV and complete deployed Phase 4 review. Continue stable-domain Vercel acceptance separately. Use the [production handoff](PRODUCTION_HANDOFF.md) for the baseline and gated production path.
