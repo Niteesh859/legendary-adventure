@@ -4,7 +4,7 @@
 **Revision:** 2026-12-09 — optional projects, WAV-only storage and 15-day recycle bin
 **Audience:** Codex / coding agents and project developers  
 **Repository starting point:** Empty repository (per team confirmation)  
-**Current assignment:** Phase 4 repository review passed. Deployed Sydney acceptance is on hold. See the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).
+**Current assignment:** Operator-approved Phase 5 email/password sign-in and read-only workspace integration. See the [milestone plan](docs/plans/phase-5-workspace-auth.md) and [operator handoff](docs/frontend-auth-handoff.md). Paid Gemini acceptance stays gated under the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).
 **AWS region:** `ap-southeast-2` — Asia Pacific (Sydney), Australia.
 
 ## 0. Instructions for Codex
@@ -816,7 +816,10 @@ The [local emulator run](docs/plans/phase-4-gemini-tts.md#signed-api-and-emulato
 
 ### Phase 5 — Frontend, admin dashboard and internal beta
 
+The staged Cognito email/password and read-only workspace milestone passed local browser fixtures. Hosted Vercel sign-in and CORS acceptance are pending. The following items cover the full phase.
+
 - [ ] Implement Next.js shell, Cognito Google/email signup/login/logout, password reset and verified sessions.
+- [ ] Persist verified Cognito email by issuer and subject, including existing users with NULL email. See the [production handoff](PRODUCTION_HANDOFF.md#1-persist-verified-cognito-email).
 - [ ] Integrate typed API client, TanStack Query, personal organization context (no switching/invitations UI).
 - [ ] Build TTS form, live estimate, authorization confirmation, generation status polling/history.
 - [ ] Build project creation/selection, flat artifact library, title edits, WAV playback/download, browser MP3 feasibility, recycle bin and credit views.
@@ -1009,6 +1012,12 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 | 2026-12-10 | Phase 4 512 MB Sydney preview validation | 10 CDK assertions, strict synth, 22 backend unit, 41 PostgreSQL/emulator integration and 2 bundle tests passed. The largest native WAV fixture settled at 241,140 KiB peak test-process RSS | 512 MB dev preview validated locally. Hosted deployment, Lambda memory and runtime access remain open | Obtain live preview approval and verify the Sydney runtime with paid generation off |
 | 2026-12-10 | Phase 4 hosted 512 MB Sydney preview | CloudFormation `UPDATE_COMPLETE`, health 200, tokenless route 401. Scheduled Worker completed Neon maintenance and S3 inventory at 129 MB and 515.38 ms | Paid controls off, zero jobs and provider expense. Authenticated API and alert delivery remain open | Verify Cognito test users, alerts and quotas before one separately authorized hosted job |
 | 2026-12-10 | Phase 4 hosted browser auth and alert fixes | 10 CDK and 3 bundle checks, strict synth and live AWS update passed. Browser profile 200, preflight 204, ID token and foreign organization 403. CloudWatch published one test alert successfully | Paid controls off. Mailbox receipt and project-specific Gemini quotas pending. Inspected Vercel frontend source from GitHub | Begin staged frontend read-only integration after review. Verify quotas before requesting the hosted paid smoke |
+| 2026-12-10 | Phase 5 staged workspace auth | Frontend lint, formatting, typecheck, OpenAPI drift, production builds and local Cognito/browser CORS fixture passed. Operator confirmed Sydney SNS alert receipt | Stable Vercel alias and hosted OAuth/API/S3 CORS acceptance pending. Paid Gemini disabled | Review the milestone and confirm the stable Vercel origin before applying the operator handoff |
+| 2026-12-10 | Frontend API coverage follow-up | Compared all 28 OpenAPI operations. Fixed project pagination and exact credit display. Chromium covered detail reads, cursors, WAV download and auth/CORS | Hosted acceptance pending. Existing write and admin gaps documented | Review the audit and use the hosted smoke checklist after the approved operator changes |
+| 2026-12-10 | Sydney closeout and paid Gemini handoff | Consolidated AWS and frontend evidence. Checked 20 shell examples and stubbed one-job activation ordering | Active Gemini project quotas, hosted ceiling, paid smoke and final deployed review remain open | Confirm the project limits and one-call ceiling, then execute the selected-job operator runbook |
+| 2026-12-10 | Production Gemini request at USD 0.015 | Six focused ceiling/preview tests passed. Broader provider file exposed two payload assertion failures | Production preview is disabled. The priced 151,552 micro-USD exposure exceeds the requested 15,000 ceiling | Review request assertions and validate a production path and enforceable exposure bound before activation |
+| 2026-12-10 | Accepted dev Gemini ceiling and production baseline guide | Corrected Gemini payload assertions. 43 targeted tests, 10 CDK assertions, strict offline production synth and 23 shell syntax checks passed | One dev job authorized at 151,552 micro-USD. Project quota and operator dispatch pending. Production paid activation requires a reviewed runtime path | Execute the one-job dev runbook and record evidence for deployed review |
+| 2026-12-10 | Read-only production handoff | Traced Cognito email omission and production rollout gates. Reconciled prior test and cloud evidence | Email fix, production migration rehearsal, and hosted acceptance are pending | Start with the verified email path in [PRODUCTION_HANDOFF.md](PRODUCTION_HANDOFF.md) |
 
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
@@ -1037,4 +1046,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Confirm alert receipt and Gemini project quotas before the separately authorized hosted paid smoke. Use the [frontend integration handoff](docs/phase-4-dev-handoff.md#frontend-integration-handoff) to align OAuth and exact browser origins for a read-only frontend integration.
+**Immediate next action:** Use the [production handoff](PRODUCTION_HANDOFF.md) to implement verified email persistence and rehearse the production migration. The Sydney dev paid smoke, hosted Vercel acceptance and production generation remain separate release steps.

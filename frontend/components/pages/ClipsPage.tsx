@@ -10,7 +10,7 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, errorText } from "@/lib/api";
 import { useOn } from "@/lib/bus";
 import { isEnabled } from "@/lib/catalog";
-import { SUPPORTS } from "@/lib/config";
+import { READ_ONLY, SUPPORTS } from "@/lib/config";
 import { confirmDialog } from "@/lib/dialogs";
 import { debounce, fmtSeconds, fullTime, relTime } from "@/lib/format";
 import { orgPath } from "@/lib/org";
@@ -322,7 +322,7 @@ export default function ClipsPage({
             </button>
           ) : null}
           {live ? moveMenu(c) : null}
-          {live ? (
+          {live && !READ_ONLY ? (
             <button
               type="button"
               className="btn btn-sm btn-quiet btn-icon btn-danger"
@@ -394,6 +394,7 @@ export default function ClipsPage({
               type="button"
               className="btn btn-sm btn-quiet btn-icon"
               id="new-project"
+              disabled={READ_ONLY}
               aria-label="New project"
               title="New project"
               onClick={addProject}
@@ -412,26 +413,28 @@ export default function ClipsPage({
                 p.name,
                 p.asset_count || null,
                 "folder",
-                <Menu
-                  items={[
-                    ["Rename", () => renameProject(p)],
-                    [
-                      "Archive project",
-                      async () => {
-                        if (
-                          (await archiveProject(p)) &&
-                          projectRef.current === p.id
-                        )
-                          router.push("/clips");
-                      },
-                      "danger",
-                    ],
-                  ]}
-                  label={`Actions for ${p.name}`}
-                />,
+                !READ_ONLY && (
+                  <Menu
+                    items={[
+                      ["Rename", () => renameProject(p)],
+                      [
+                        "Archive project",
+                        async () => {
+                          if (
+                            (await archiveProject(p)) &&
+                            projectRef.current === p.id
+                          )
+                            router.push("/clips");
+                        },
+                        "danger",
+                      ],
+                    ]}
+                    label={`Actions for ${p.name}`}
+                  />
+                ),
               ),
             )}
-            {projects.length ? (
+            {projects.length || READ_ONLY ? (
               ""
             ) : (
               <li className="projects-empty">

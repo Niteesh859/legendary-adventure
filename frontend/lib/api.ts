@@ -3,8 +3,13 @@
 // Every call carries the auth header and fails with an ApiError that has an error code. Branch on err.code,
 // never on the status or the message.
 
-import { API_URL, MOCK } from "./config";
-import { authHeaders, ensureFreshToken, refreshSession, signOut } from "./auth";
+import { API_URL, MOCK, READ_ONLY } from "./config";
+import {
+  authHeaders,
+  ensureFreshToken,
+  refreshSession,
+  clearSession,
+} from "./auth";
 import { handle as backend } from "./backend";
 
 export class ApiError extends Error {
@@ -61,9 +66,16 @@ async function mock() {
 async function send(
   path: string,
   { method, body, signal, idempotencyKey }: ApiRequest,
+  headers: Record<string, string>,
 ): Promise<{ status: number; data: any }> {
-  await ensureFreshToken();
-  const headers: Record<string, string> = { ...authHeaders() };
+  if (READ_ONLY && method !== "GET") {
+    throw new ApiError("This workspace is read-only.", {
+      code: "NOT_SUPPORTED",
+    });
+  }
+  if (READ_ONLY && !headers.Authorization) {
+    return { status: 401, data: null };
+  }
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   if (MOCK) return (await mock())({ method, path, headers, body });
@@ -127,27 +139,35 @@ export async function api(
   { method = "GET", body, signal, idempotencyKey }: ApiRequest = {},
   retried = false,
 ): Promise<any> {
-  const { status, data } = await send(path, {
-    method,
-    body,
-    signal,
-    idempotencyKey,
-  });
+  await ensureFreshToken();
+  const headers = authHeaders();
+  const { status, data } = await send(
+    path,
+    { method, body, signal, idempotencyKey },
+    headers,
+  );
   if (status >= 200 && status < 300) return data;
   const e = data?.error || {};
   const err = new ApiError(
     e.message || `Request failed with status ${status}.`,
     {
-      code: e.code || "UNKNOWN",
+      code: status === 401 ? "UNAUTHENTICATED" : e.code || "UNKNOWN",
       status,
       requestId: e.request_id || null,
       details: e.details || null,
     },
   );
   if (err.code === "UNAUTHENTICATED") {
-    if (!retried && (await refreshSession()))
+    const current = authHeaders().Authorization;
+    const alreadyRenewed = current && current !== headers.Authorization;
+    if (
+      !retried &&
+      (alreadyRenewed ||
+        ((!READ_ONLY || headers.Authorization) && (await refreshSession())))
+    ) {
       return api(path, { method, body, signal, idempotencyKey }, true);
-    signOut();
+    }
+    await clearSession();
   }
   for (const fn of errorHooks) {
     try {
@@ -240,8 +260,10 @@ export function errorText(err: any): string {
   }
 }
 
-/** Credits are decimal strings; Number() is for display only. */
+/** Keep API integer strings exact, including values above Number.MAX_SAFE_INTEGER. */
 export function fmtCredits(value: any) {
+  if (typeof value === "string" && /^-?\d+$/.test(value))
+    return BigInt(value).toLocaleString();
   const n = Number(value);
   return Number.isFinite(n)
     ? n.toLocaleString(undefined, { maximumFractionDigits: 2 })

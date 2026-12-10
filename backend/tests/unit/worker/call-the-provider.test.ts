@@ -40,7 +40,6 @@ import {
   track,
   transport,
   useQueueClock,
-  valuesOfKey,
 } from "../helpers/worker-queue.helpers.js";
 import type { QueueWorld, Settled } from "../helpers/worker-queue.helpers.js";
 
@@ -182,12 +181,9 @@ describe("Call the provider: the Gemini adapter", () => {
       .toBe(true);
     expect.soft(hasString(body, TEXT), "text").toBe(true);
     expect.soft(hasString(body, "Kore"), "voice").toBe(true);
-    expect
-      .soft(
-        hasKeyValue(body, "response_format", "audio/wav"),
-        `response_format ${JSON.stringify(valuesOfKey(body, "response_format"))}`,
-      )
-      .toBe(true);
+    expect.soft(body).toMatchObject({
+      response_format: { type: "audio", mime_type: "audio/wav" },
+    });
     expect
       .soft(hasKeyValue(body, "max_output_tokens", 250), "max_output_tokens")
       .toBe(true);
@@ -204,15 +200,22 @@ describe("Call the provider: the Gemini adapter", () => {
 
     expect(requestCount()).toBe(1);
     const body = JSON.parse(view().body) as unknown;
-    const meta = valuesOfKey(body, "speech_metadata");
-    expect(
-      meta.length,
-      `no key speech_metadata in ${JSON.stringify(body)}`,
-    ).toBeGreaterThan(0);
-    expect(meta.some((m) => JSON.stringify(m).includes("Warm and slow."))).toBe(
-      true,
-    );
-    expect(hasString(body, TEXT)).toBe(true);
+    expect(body).toMatchObject({
+      input: [
+        {
+          type: "user_input",
+          content: [
+            {
+              type: "text",
+              text: TEXT,
+              annotations: [
+                { type: "speech_metadata", style: "Warm and slow." },
+              ],
+            },
+          ],
+        },
+      ],
+    });
   });
 
   it("CP-05 maps a rejected key (401) to credential_error", async () => {

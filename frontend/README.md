@@ -24,7 +24,7 @@ from `../docs/openapi.yaml`), `pnpm format:check`, `pnpm lint`, `pnpm typecheck`
 |---|---|---|
 | `mock` (default) | Built-in fake API in `lib/mock.ts`, kept in this browser | Pick a seeded user |
 | `local` | The local backend stack, through this server (`next.config.ts` rewrites) | The local gateway's test token |
-| `cognito` | `NEXT_PUBLIC_API_URL` | Cognito hosted sign-in (Google or email), code + PKCE |
+| `cognito` | `NEXT_PUBLIC_API_URL` | Cognito managed email/password sign-in, code + PKCE |
 
 `NEXT_PUBLIC_*` values are built into the browser code at build time: rebuild after changing them.
 
@@ -40,8 +40,8 @@ The dev server forwards `/v1`, `/local` and `/health` to the gateway (`LOCAL_API
 `http://127.0.0.1:5001`). Audio links signed for the local S3 (`https://127.0.0.1:9297`, self-signed) are rewritten
 to `/s3-local/...` and served by `app/s3-local/[...path]/route.ts` (local mode only; `LOCAL_S3` to change the host).
 
-Generating speech needs the model catalog route (see below). Until the backend has it, Speak shows the model
-picker and Generate faded.
+Local mode retains the existing workspace behavior. Cognito mode is read-only and blocks workspace writes at
+the API adapter boundary. Speak shows the model picker and Generate faded in both modes.
 
 ## How the UI talks to the backend
 
@@ -92,7 +92,31 @@ clips), clip titles, and project trash (`DELETE` on a project).
 Routes: `/speak` (also `/`), `/design`, `/sfx`, `/music`, `/voices?tab=`, `/clips?project=`,
 `/settings/account|credits|jobs`. Unknown paths open Speak, as the old hash routes did.
 
-Deploy on Vercel with `frontend/` as the project root (Next.js is detected; no `vercel.json`). Set the
-`NEXT_PUBLIC_` variables in the project. A deployed build needs the API's CORS to allow its origin, and the S3
-bucket's CORS too (the player reads the WAV with `fetch()` to draw the waveform). For Cognito, the app's origin
-plus `/` is the sign-in callback URL.
+Vercel builds from the linked GitHub repository with `frontend/` as its project root. See the
+[operator handoff](../docs/frontend-auth-handoff.md) for the exact public build variables, stable-domain selection,
+Cognito callback and logout URLs, API and S3 CORS, and the post-push browser checklist.
+
+## Local browser auth smoke
+
+Use Node 26, pnpm 11, a local Chromium binary and an installed `playwright-core` module.
+Build against the fixture and start Next.js on loopback from `frontend/`.
+
+```sh
+NEXT_PUBLIC_AUTH_MODE=cognito \
+NEXT_PUBLIC_API_URL=http://127.0.0.1:4101 \
+NEXT_PUBLIC_AWS_REGION=ap-southeast-2 \
+NEXT_PUBLIC_COGNITO_USER_POOL_ID=ap-southeast-2_mock \
+NEXT_PUBLIC_COGNITO_CLIENT_ID=fixture-client \
+NEXT_PUBLIC_COGNITO_DOMAIN=login.fixture.test \
+pnpm build
+pnpm start --hostname 127.0.0.1
+```
+
+In a second terminal from `frontend/`, run the smoke with absolute paths to the browser and Playwright entry
+point. The script serves the API fixture on loopback port 4101 and intercepts Cognito traffic inside the browser.
+
+```sh
+PLAYWRIGHT_MODULE=/path/to/playwright-core/index.mjs \
+CHROMIUM_PATH=/path/to/chromium \
+node scripts/auth-smoke.mjs
+```

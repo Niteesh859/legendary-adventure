@@ -12,6 +12,7 @@ export const AUTH_MODE: AuthMode =
   mode === "local" || mode === "cognito" ? mode : "mock";
 export const MOCK = AUTH_MODE === "mock";
 export const LOCAL = AUTH_MODE === "local";
+export const READ_ONLY = AUTH_MODE === "cognito";
 
 // Base URL of the API, without a trailing slash. Empty in local mode: the Next.js server forwards /v1, /local
 // and /health to the local gateway (next.config.ts), so the browser makes same-origin calls.

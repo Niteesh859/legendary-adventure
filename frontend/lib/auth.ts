@@ -2,7 +2,7 @@
 //   mock    - no network; a seeded user picked in this browser (defaults to Ravi).
 //   local   - the local backend's JWT gateway. POST /local/token returns a five-minute access token for its one
 //             synthetic owner (the seeded Ravi account after `scripts/local seed-scenarios`). Renewed as needed.
-//   cognito - Cognito hosted sign-in (Google or email and password), authorization code + PKCE, public client.
+//   cognito - Cognito managed email/password sign-in, authorization code + PKCE, public client.
 // Tokens stay in memory and sessionStorage only, and are never logged.
 
 import type { UserManager } from "oidc-client-ts";
@@ -52,7 +52,11 @@ export const pickableUsers = () =>
 
 const PICK_KEY = "adcuesta:auth-user";
 const listeners = new Set<(signedIn: boolean) => void>();
-let manager: UserManager | null = null; // oidc-client-ts UserManager (cognito mode)
+let manager: UserManager | null = null;
+let renewal: Promise<boolean> | null = null;
+let clearing: Promise<void> | null = null;
+const callbackPath = "/auth/callback";
+const apiScope = "film-assets/access";
 let accessToken: string | null = null;
 let pickedUser: PickableUser | null = null;
 let tokenExp = 0; // local mode: expiry of accessToken, in ms
@@ -98,25 +102,29 @@ async function fetchLocalToken() {
 
 async function cognitoManager() {
   if (manager) return manager;
+  if (!API_URL || Object.values(COGNITO).some((value) => !value)) {
+    throw new Error("Sign-in configuration is incomplete.");
+  }
   const { UserManager, WebStorageStateStore } = await import("oidc-client-ts");
   const authority = `https://cognito-idp.${COGNITO.region}.amazonaws.com/${COGNITO.userPoolId}`;
+  const domain = `https://${COGNITO.domain}`;
   const um = new UserManager({
     authority,
+    metadata: {
+      issuer: authority,
+      authorization_endpoint: `${domain}/oauth2/authorize`,
+      token_endpoint: `${domain}/oauth2/token`,
+    },
     client_id: COGNITO.clientId,
-    redirect_uri: `${location.origin}/`,
-    post_logout_redirect_uri: `${location.origin}/`,
+    redirect_uri: `${location.origin}${callbackPath}`,
     response_type: "code",
-    scope: "openid email profile",
+    scope: `openid email profile ${apiScope}`,
     userStore: new WebStorageStateStore({ store: sessionStorage }),
+    stateStore: new WebStorageStateStore({ store: sessionStorage }),
     automaticSilentRenew: false,
   });
-  um.events.addUserLoaded((u) => {
-    accessToken = u.access_token;
-    notify();
-  });
-  um.events.addUserUnloaded(() => {
-    accessToken = null;
-    notify();
+  um.events.addAccessTokenExpired(async () => {
+    if (accessToken && !(await refreshSession())) await clearSession();
   });
   manager = um;
   return um;
@@ -140,25 +148,36 @@ export async function initAuth() {
     if (pickedUser && !(await fetchLocalToken())) pickedUser = null;
     return isSignedIn();
   }
-  const um = await cognitoManager();
-  const params = new URLSearchParams(location.search);
-  if (params.has("code") && params.has("state")) {
-    const user = await um.signinRedirectCallback();
-    accessToken = user.access_token;
+  if (location.pathname === callbackPath) {
+    const callback = location.href;
     history.replaceState(null, "", "/speak");
+    try {
+      const user = await (
+        await cognitoManager()
+      ).signinRedirectCallback(callback);
+      if (user.expired || !user.scopes.includes(apiScope)) {
+        await clearSession();
+        throw new Error("Invalid session");
+      }
+      accessToken = user.access_token;
+    } catch {
+      throw new Error("Sign-in could not be completed. Please start again.");
+    }
   } else {
-    const user = await um.getUser();
-    accessToken = user && !user.expired ? user.access_token : null;
-    if (user?.expired && !(await refreshSession())) accessToken = null;
+    const user = await (await cognitoManager()).getUser();
+    if (user && !user.scopes.includes(apiScope)) {
+      await clearSession();
+    } else if (user?.expired) {
+      if (!(await refreshSession())) await clearSession();
+    } else {
+      accessToken = user?.access_token ?? null;
+    }
   }
   return isSignedIn();
 }
 
-/** signIn({ provider: 'google' | 'email' }) in cognito mode; signIn({ userId }) in mock and local mode. */
-export async function signIn({
-  provider,
-  userId,
-}: { provider?: string; userId?: string } = {}) {
+/** Cognito uses managed login. Mock and local mode accept a picker user ID. */
+export async function signIn({ userId }: { userId?: string } = {}) {
   if (AUTH_MODE === "mock") {
     pickedUser = SEED_USERS.find((u) => u.id === userId) || null;
     if (pickedUser) sessionStorage.setItem(PICK_KEY, pickedUser.id);
@@ -176,56 +195,90 @@ export async function signIn({
     notify();
     return;
   }
-  const um = await cognitoManager();
-  await um.signinRedirect(
-    provider === "google"
-      ? { extraQueryParams: { identity_provider: "Google" } }
-      : {},
-  );
+  try {
+    await (await cognitoManager()).signinRedirect();
+  } catch {
+    throw new Error("Could not open sign-in. Please try again.");
+  }
 }
 
-export async function signOut() {
+/** Clear the local session on expiry or API rejection without navigating to Cognito. */
+export function clearSession() {
+  if (clearing) return clearing;
   const was = isSignedIn();
   accessToken = null;
   tokenExp = 0;
   pickedUser = null;
-  sessionStorage.setItem(PICK_KEY, "");
-  if (AUTH_MODE === "cognito" && manager) {
-    await manager.removeUser();
-    if (was && COGNITO.domain) {
-      const q = new URLSearchParams({
-        client_id: COGNITO.clientId,
-        logout_uri: `${location.origin}/`,
-      });
-      location.assign(`https://${COGNITO.domain}/logout?${q}`);
-      return;
+  clearing = (async () => {
+    if (AUTH_MODE === "cognito") {
+      await renewal;
+      await manager?.removeUser();
+    } else {
+      sessionStorage.setItem(PICK_KEY, "");
     }
-  }
-  if (was) notify();
+    if (was) notify();
+  })().finally(() => {
+    clearing = null;
+  });
+  return clearing;
 }
 
-/** Try once to get a fresh access token. Resolves to true on success. */
+export async function signOut() {
+  if (AUTH_MODE !== "cognito") return clearSession();
+  if (clearing) return clearing;
+  accessToken = null;
+  clearing = (async () => {
+    await renewal;
+    await manager?.removeUser();
+    const q = new URLSearchParams({
+      client_id: COGNITO.clientId,
+      logout_uri: location.origin,
+    });
+    location.assign(`https://${COGNITO.domain}/logout?${q}`);
+  })().finally(() => {
+    clearing = null;
+  });
+  return clearing;
+}
+
+/** Share one refresh request across concurrent workspace reads. */
 export async function refreshSession(): Promise<boolean> {
   if (AUTH_MODE === "local") return pickedUser ? fetchLocalToken() : false;
-  if (AUTH_MODE !== "cognito" || !manager) return false;
-  try {
-    const user = await manager.signinSilent();
-    accessToken = user?.access_token || null;
-    return Boolean(accessToken);
-  } catch {
-    return false;
-  }
+  if (!manager || clearing) return false;
+  const um = manager;
+  renewal ??= (async () => {
+    try {
+      if (!(await um.getUser())?.refresh_token) return false;
+      const user = await um.signinSilent();
+      if (!user || user.expired || !user.scopes.includes(apiScope) || clearing)
+        return false;
+      accessToken = user.access_token;
+      return true;
+    } catch {
+      return false;
+    }
+  })().finally(() => {
+    renewal = null;
+  });
+  return renewal;
 }
 
-/** Local mode: renew the token shortly before it expires, so calls do not fail and retry. */
 export async function ensureFreshToken() {
   if (
     AUTH_MODE === "local" &&
     pickedUser &&
     tokenExp &&
     tokenExp - Date.now() < 30_000
-  )
+  ) {
     await fetchLocalToken();
+  }
+  if (
+    AUTH_MODE === "cognito" &&
+    accessToken &&
+    expiryOf(accessToken) <= Date.now()
+  ) {
+    if (!(await refreshSession())) await clearSession();
+  }
 }
 
 export function authHeaders(): Record<string, string> {

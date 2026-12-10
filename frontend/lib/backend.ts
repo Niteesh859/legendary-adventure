@@ -6,6 +6,11 @@
 // answers NOT_SUPPORTED. The pages do not call those routes: lib/config.ts SUPPORTS fades the features instead.
 
 import { LOCAL } from "./config";
+import type { operations } from "../src/api/generated/schema";
+
+type ReadResult<
+  Operation extends "getProfile" | "listOrganizations" | "list_projects",
+> = operations[Operation]["responses"][200]["content"]["application/json"];
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -121,7 +126,8 @@ async function call(
   if (status >= 200 && status < 300) return { status, data };
   throw translateError(status, data?.error);
 }
-const get = async (ctx: Ctx, path: string) => (await call(ctx, path)).data;
+const get = async <T = any>(ctx: Ctx, path: string): Promise<T> =>
+  (await call(ctx, path)).data;
 
 const query = (params: Record<string, any>) => {
   const qs = new URLSearchParams();
@@ -213,17 +219,16 @@ function ttsRequest(body: any) {
 }
 
 async function allProjects(ctx: Ctx, org: string) {
-  const items: any[] = [];
+  const items: ReadResult<"list_projects">["items"] = [];
   let cursor: string | null = null;
-  for (let pageNo = 0; pageNo < 10; pageNo++) {
-    const data: any = await get(
+  do {
+    const data: ReadResult<"list_projects"> = await get(
       ctx,
       `/v1/orgs/${org}/projects${query({ limit: 100, cursor })}`,
     );
     items.push(...data.items);
     cursor = data.next_cursor;
-    if (!cursor) break;
-  }
+  } while (cursor);
   return items;
 }
 
@@ -249,15 +254,15 @@ async function route(
 
   if (method === "GET" && url.pathname === "/v1/me") {
     const [me, orgs] = await Promise.all([
-      get(ctx, "/v1/me"),
-      get(ctx, "/v1/orgs"),
+      get<ReadResult<"getProfile">>(ctx, "/v1/me"),
+      get<ReadResult<"listOrganizations">>(ctx, "/v1/orgs"),
     ]);
     return {
       user: { id: me.id, email: null, is_admin: null }, // the profile has no email or admin flag yet
-      organizations: orgs.items.map((o: any) => ({
+      organizations: orgs.items.map((o) => ({
         id: o.id,
         name: o.name,
-        kind: "personal",
+        kind: o.id === me.org_id ? "personal" : null,
         role: String(o.role).toLowerCase(),
       })),
     };

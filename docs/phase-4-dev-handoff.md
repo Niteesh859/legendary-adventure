@@ -2,6 +2,16 @@
 
 Target the operator-designated AWS dev account ending in `1846` in `ap-southeast-2`. The operator runs live steps under R5 and explicitly authorized Codex to execute the Milestone 3 baseline deployment and remove its failed stack record while preserving the retained bucket. Use the approved development database branch and a dedicated Cognito test account. Keep production configuration and data out of the exercise. The dev preview uses the existing API Lambda, Worker Lambda, main queue, DLQ, Scheduler and private bucket.
 
+## Deployment and review status
+
+| Area | Last recorded evidence | Remaining acceptance |
+| --- | --- | --- |
+| Sydney infrastructure | `FilmAssetsDevToolkit` bootstrap version 34. `FilmAssets-dev` reached `UPDATE_COMPLETE`. The preview uses a 256 MB API, a 512 MB Worker, two enabled queue mappings and the 15-minute schedule. | Recheck the exact target and disabled controls before the paid smoke. |
+| Neon and secrets | 16 migration hashes through 0015, restricted pooled runtime login, three version-1 SecureStrings under the runtime KMS key, and a December application cap of USD 10. | Confirm the isolated branch is active and the current UTC budget has headroom. Its recorded expiry is December 17, 2026 at 07:08 UTC. |
+| Auth and integration | Sydney localhost managed login, scoped API reads, HTTP 204 preflight and delivered SNS test email. Frontend Cognito flow, cursor paging, credit precision and WAV download passed with local browser fixtures. | Confirm the Vercel stable domain and run hosted OAuth, API and S3 checks. [Frontend operator handoff](frontend-auth-handoff.md) |
+| Paid Gemini | The local vertical slice and the repository re-review passed. The latest Sydney readback recorded both SSM controls and the database provider control disabled. | Capture the active Google project tier and model quotas, run one authorized dev job and record settlement, WAV, expense and Lambda REPORT evidence. |
+| Final review | Repository re-review covered Phase 4 code and migration 0015. The browser and alert fixes were verified after deployment. | Independent deployed-phase review is pending the paid job evidence. The full Phase 5 review is separate from the approved read-only milestone. |
+
 ## Milestone 1 — Sydney discovery and database isolation
 
 On 2026-12-10, STS confirmed that the `film-assets-dev` profile targets account `371861911846`. Read-only calls in Sydney found no `FilmAssets-dev`, `FilmAssetsDevToolkit` or default `CDKToolkit` stack, no `/cdk-bootstrap/filmdev/version` parameter, and no parameters under `/film-assets/dev/`. Both expected Lambda functions, both queues and the Scheduler group were absent. A Sydney tag query for `Application=FilmAssets` and `Environment=dev` returned no resources.
@@ -261,23 +271,62 @@ API health returned HTTP 200 and tokenless `/v1/me` returned HTTP 401. Cognito d
 
 The approved hosted Cognito email/password test used one synthetic account with delivery suppressed. PKCE yielded a scoped access token, and a real browser at the registered localhost origin returned HTTP 200 from `/v1/me`. The authenticated organization, project, job, asset and balance reads returned HTTP 200. The ID token and foreign organization returned HTTP 403. A browser preflight initially returned 401. The approved AWS update added an unprotected `OPTIONS` route and the deployed preflight returned HTTP 204. Unregistered origins received no CORS allow-origin header.
 
-The SNS topic has one confirmed email subscription. The first test alarm was denied by the topic policy. The approved AWS update allows CloudWatch to publish only from the deployed stack's alarms in this account. CloudWatch reported a successful publish on the retry. Recipient receipt, provider quota evidence and the separately approved paid smoke remain pending. Paid generation and the Gemini job selector remained off throughout the checks.
+The SNS topic has one confirmed email subscription. The first test alarm was denied by the topic policy. The approved AWS update allows CloudWatch to publish only from the deployed stack's alarms in this account. CloudWatch reported a successful publish on the retry. The operator confirmed receipt. Provider quota evidence and the paid smoke remain pending. Paid generation and the Gemini job selector remained off throughout the checks.
 
 For a preview rollback, keep the paid flag off and redeploy the verified 512 MB baseline assembly. Verify both mappings and the schedule return to disabled and `/health` returns HTTP 200. Keep the installed migrations, budget, and encrypted parameters for the next attempt.
 
 ### Frontend integration handoff
 
-GitHub `main` at `ff0f3c2` contains the Vercel frontend and its existing Cognito adapter. The operator's GitHub push triggers the connected Vercel project. Review and reconcile that branch with the local backend work in an isolated checkout before merging. Start with sign-in and read-only workspace calls while paid generation is off.
+The existing frontend from `ff0f3c2` is present in the local checkout. The operator approved the Phase 5
+email/password and read-only workspace milestone. See the [frontend auth handoff](frontend-auth-handoff.md)
+for Vercel variables, stable-domain selection, proposed Cognito and CORS entries, and hosted browser acceptance.
+The operator confirmed receipt of the Sydney SNS test notification. Paid Gemini stays disabled.
 
-The frontend currently requests `openid email profile`; add `film-assets/access` for protected HTTP API routes. Its OAuth return URL is the origin plus `/`, while the Sydney Cognito client currently registers `http://localhost:3000/auth/callback`. Align the frontend callback and logout paths with the Cognito URLs for the approved Vercel origin. Update the exact API and S3 CORS origin, and test browser preflight and WAV fetch. The deployed pool currently supports Cognito email/password. The frontend exposes a Google sign-in path that requires separate federation configuration.
+## Run one paid Sydney dev smoke
 
-Vercel's configured build needs `NEXT_PUBLIC_AUTH_MODE=cognito`, `NEXT_PUBLIC_API_URL` from `ApiUrl`, `NEXT_PUBLIC_AWS_REGION=ap-southeast-2`, and `NEXT_PUBLIC_COGNITO_USER_POOL_ID`, `NEXT_PUBLIC_COGNITO_CLIENT_ID` and `NEXT_PUBLIC_COGNITO_DOMAIN` from the corresponding stack outputs. Configure the exact intended Vercel environment and rebuild through the linked GitHub workflow. The hosted origin is still needed to register those URLs. The frontend's real-mode model catalog gate keeps Generate disabled until it has a supported catalog. [Frontend at the inspected revision](https://github.com/PAVANTEJ-05/legendary-adventure/tree/ff0f3c23732f7314f96f2751e358c41954d7fcc0/frontend) · [Vercel environment variables](https://vercel.com/docs/environment-variables)
+Use one selected job in the dev preview. The operator executes live AWS, Neon and Gemini steps in the designated dev environment. The frontend stays in its read-only rollout. The Worker uses Parameter Store for the global flag and selected job while continuing to require an enabled database provider rule and sufficient budget. Leave the Lambda environment's `LIVE_GENERATION_ENABLED` value at its deployed default.
 
-## Run one separately approved dev job
+### Approved ceiling and production boundary
 
-On the dev database, confirm the approved current UTC monthly budget before admission. Seed the reviewed Gemini preview rule with the validated prebuilt voice and current versioned provider rate card, then enable its database provider control for admission. Keep the AWS paid-generation flag false until the hosted request is separately approved. These SQL steps use the same integer credit defaults as the [local fixture](../backend/scripts/local-gemini-pricing.ts) and the published rate card effective through December 31, 2026. Review current rates before executing. If a rule already exists, inspect it before proceeding. Keep historical holds, balances and attempts.
+The operator accepted USD 0.151552 (151,552 micro-USD) for the next one-job Sydney dev smoke, interpreted as the exact December Standard-rate exposure discussed in the prior review. The earlier USD 0.015 request was below that exposure. The operator reported a free-tier project with credits. Verify the active tier and model quota for the key backing the dev Lambda before dispatch. If the project serves the call on the free tier, the smoke verifies live provider execution and the app's accounting, while paid-tier charging requires separate evidence. [Gemini Standard pricing](https://aistudio.google.com/docs/pricing#gemini-3.8-flash-tts) · [Gemini billing](https://aistudio.google.com/docs/billing)
 
-Run this transaction in psql as the dev migration owner.
+The rate card expires on January 1, 2027 at 00:00 UTC. Use the new rate card and confirm a new ceiling before a later run. CDK and the Worker currently restrict generation to the dev preview. See [deploy the production baseline](../infra/README.md#deploy-the-production-baseline) for the separate Sydney production stack and its release gates.
+
+### Confirm the target and spending bounds
+
+1. In Google AI Studio, confirm the project backing the Sydney dev Gemini key, its current billing tier, and the displayed `gemini-3.8-flash-tts` RPM, TPM and RPD. Record project identity, limits, and the active Google budget or spend control without recording the key. A public rate-limit page cannot establish this project's entitlement. [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
+2. Confirm the one-call ceiling and UTC monthly application cap before the smoke. The existing approved monthly cap is USD 10. At December Standard rates the Worker's full-model exposure calculation is 151,552 micro-USD from 8,192 input and 16,384 output tokens. The approved ceiling for this one dev job equals that bound. Recheck the model rates and use the rate-card version valid at submission. [Model limits](https://aistudio.google.com/docs/models/gemini-3.8-flash-tts) · [Standard pricing](https://aistudio.google.com/docs/pricing#gemini-3.8-flash-tts)
+3. Use a private operator shell with tracing off. Define `film_output` from the [dev wiring guide](../infra/README.md#verify-dev-wiring). Run this preflight in the same shell used for admission and activation.
+
+```bash
+set -euo pipefail
+set +x
+export AWS_PROFILE=film-assets-dev AWS_REGION=ap-southeast-2 AWS_DEFAULT_REGION=ap-southeast-2
+test "$(aws sts get-caller-identity --query Account --output text)" = 371861911846
+test "$(film_output ApiUrl)" = https://80n3ucnmg9.execute-api.ap-southeast-2.amazonaws.com
+test "$(aws ssm get-parameter --name /film-assets/dev/config/live-generation-enabled \
+  --query Parameter.Value --output text)" = false
+test "$(aws ssm get-parameter --name /film-assets/dev/config/gemini-preview-job \
+  --query Parameter.Value --output text)" = disabled
+```
+
+In the approved isolated dev database, confirm the active branch and migration version, then check the current UTC budget and provider control.
+
+```sql
+SELECT month, limit_micro_usd, committed_micro_usd, reserved_micro_usd
+FROM platform_budgets
+WHERE month = date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC')::date;
+
+SELECT provider, enabled, paused_reason
+FROM provider_controls WHERE provider = 'gemini';
+
+SELECT p.id, p.enabled, l.version, l.estimation_policy->'gemini' AS gemini_rate_card
+FROM pricing_rules p JOIN pricing_rule_ledger l ON l.pricing_rule_id=p.id
+WHERE p.service='tts' AND p.provider='gemini' AND p.model='gemini-3.8-flash-tts'
+ORDER BY l.version DESC;
+```
+
+Use the following transaction for a first pricing install in the dev migration-owner psql session with `ON_ERROR_STOP=1`. The provider control supports an existing disabled row. An existing reviewed pricing rule should be reused after verifying its active policy and version. For that case, execute only the provider upsert in its own transaction. If a provider pause reason exists, resolve it before enabling. Preserve all earlier pricing versions and financial evidence. The AWS flag stays false during admission.
 
 ```sql
 BEGIN;
@@ -294,7 +343,10 @@ INSERT INTO pricing_rule_ledger (
     "gemini":{"input_micro_usd_per_million":"500000","output_micro_usd_per_million":"9000000",
     "valid_until":"2027-01-01T00:00:00Z","max_output_tokens":250}}',
   'Operator approved dev preview policy');
-INSERT INTO provider_controls(provider,enabled) VALUES ('gemini',true);
+INSERT INTO provider_controls(provider,enabled) VALUES ('gemini',true)
+ON CONFLICT (provider) DO UPDATE SET enabled=true
+WHERE provider_controls.paused_reason IS NULL
+RETURNING enabled \gset
 COMMIT;
 ```
 
@@ -350,9 +402,15 @@ job_id=$(jq -er 'select(.status == "ACCEPTED" and .settlement_status == "RESERVE
 printf 'Admitted job %s\n' "$job_id"
 ```
 
-Set `ceiling` to the separately approved micro-USD ceiling. Set the selected job first, then enable the global flag. An early disabled delivery may already have been acknowledged. A single new SQS wake-up after authorization is safe because the job's attempt fence is authoritative.
+Use the approved December ceiling shown below and confirm the admitted job is still eligible before its dispatch deadline. Set the selected job first, then enable the global flag. An early disabled delivery may already have been acknowledged. A single new SQS wake-up after authorization is safe because the job's attempt fence is authoritative.
 
 ```bash
+test "$(aws sts get-caller-identity --query Account --output text)" = 371861911846
+test "${AWS_REGION:-}" = ap-southeast-2
+test "$(film_output ApiUrl)" = https://80n3ucnmg9.execute-api.ap-southeast-2.amazonaws.com
+ceiling=151552
+[[ "$job_id" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]
+[[ "$ceiling" =~ ^[1-9][0-9]{0,18}$ ]]
 selection=$(jq -cn --arg id "$job_id" --arg ceiling "$ceiling" \
   '{job_id:$id,max_exposure_micro_usd:$ceiling}')
 aws ssm put-parameter --name /film-assets/dev/config/gemini-preview-job \
@@ -363,7 +421,7 @@ aws sqs send-message --queue-url "$(film_output GenerationQueueUrl)" \
   --message-body "$(jq -cn --arg id "$job_id" '{schema_version:1,job_id:$id}')"
 ```
 
-Poll the authenticated job endpoint and read the matching reservation, attempt, wallet and ledger. Confirm one attempt, one terminal settlement, and customer charge at or below authorization. Read the exact asset key and verify private S3 WAV and manifest, SHA-256 integrity, and playback from a fresh signed URL. Record the job's Worker duration and peak memory from its CloudWatch Lambda REPORT and confirm the SQS queue and DLQ dispositions and Scheduler heartbeat. Record returned usage and rate-card expense. Invoice reconciliation is deferred per operator direction. If a timeout or ambiguous result occurs, leave expense evidence for recovery and stop the smoke. A new paid attempt requires separate authorization.
+Poll the authenticated job endpoint and read the matching reservation, attempt, wallet and ledger. Confirm one attempt, one terminal settlement, and customer charge at or below authorization. Read the exact asset key and verify private S3 WAV and manifest, SHA-256 integrity, and playback from a fresh signed URL. Record the job's Worker duration and peak memory from its CloudWatch Lambda REPORT and confirm the SQS queue and DLQ dispositions and Scheduler heartbeat. Record returned usage and rate-card expense. Run the pause sequence at the end of the window, including after an uncertain result. Invoice reconciliation is deferred per operator direction. If a timeout or ambiguous result occurs, leave expense evidence for recovery and stop the smoke. A new paid attempt requires separate authorization.
 
 ### Readback and pass criteria
 
@@ -407,11 +465,34 @@ Acceptance requires `COMPLETED`, one attempt, one `RESERVE` and one `SETTLE`, an
 
 ## Pause and roll back
 
+Run this in the verified Sydney shell after the smoke or when stopping early.
+
 ```bash
+set -euo pipefail
+test "$(aws sts get-caller-identity --query Account --output text)" = 371861911846
+test "${AWS_REGION:-}" = ap-southeast-2
 aws ssm put-parameter --name /film-assets/dev/config/live-generation-enabled \
   --type String --value false --overwrite
 aws ssm put-parameter --name /film-assets/dev/config/gemini-preview-job \
   --type String --value disabled --overwrite
+test "$(aws ssm get-parameter --name /film-assets/dev/config/live-generation-enabled \
+  --query Parameter.Value --output text)" = false
+test "$(aws ssm get-parameter --name /film-assets/dev/config/gemini-preview-job \
+  --query Parameter.Value --output text)" = disabled
 ```
 
-Verify both values via SSM metadata and value readback for these two nonsecret settings. Pause the Gemini provider in PostgreSQL if continued admission is unsuitable. An already submitted request can complete or enter reconciliation. Keep the Worker running through recovery when healthy. If infrastructure is failing, disable the main mapping using its UUID from `list-event-source-mappings`, preserve queues and ledgers, and restore the last reviewed bundle or deploy with `FILM_ASSETS_PHASE4_DEV_PREVIEW=false`. Retain the database and bucket. Review remaining held jobs before reenabling.
+In the verified dev migration-owner session, close the temporary admission window without clearing any existing pause reason.
+
+```sql
+UPDATE provider_controls SET enabled=false WHERE provider='gemini'
+RETURNING provider, enabled, paused_reason;
+```
+
+An already submitted request can still complete or enter reconciliation. Keep the Worker running through recovery when healthy. If infrastructure is failing, disable the main mapping using its UUID from `list-event-source-mappings`, preserve queues and ledgers, and restore the last reviewed bundle or deploy with `FILM_ASSETS_PHASE4_DEV_PREVIEW=false`. Retain the database and bucket. Review remaining held jobs before reenabling.
+
+## Final review and disposition
+
+- **Recorded as passed.** Phase 4 repository independent re-review, Sydney preview deployment at 512 MB, Worker maintenance and private-bucket inventory, scoped browser reads and origin checks from localhost, SNS delivery, and the frontend's local build and browser/API acceptance. See the [review evidence](plans/phase-4-gemini-tts.md#repository-closeout) and [frontend API audit](frontend-auth-handoff.md#frontend-api-coverage-audit).
+- **Pending paid closeout.** Record the dev job UUID, terminal state, attempt count, credit reservation/settlement or release, provider usage and cost status, WAV hash and duration, Lambda REPORT, queue and DLQ disposition, and post-run disabled controls. Capture missing or ambiguous evidence explicitly. Invoice matching remains deferred per the operator's earlier decision.
+- **Pending hosted frontend closeout.** Record the stable Vercel domain and deployed revision, browser OAuth and logout, API preflight and workspace reads, and direct WAV playback or download from S3. Apply the proposed allowlist entries through the operator. Registration and Google federation remain outside this staged frontend milestone.
+- **Review gate.** After the applicable deployed acceptance evidence is available, run the independent review under RULES.md R7 and record findings, disposition and re-review. Keep broader generation access and later Phase 5 work behind operator approval.
