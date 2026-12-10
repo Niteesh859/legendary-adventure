@@ -189,10 +189,10 @@ describe("Clean up stray files", () => {
     expect(sends(update, "r-1")).toBe(true);
     expect(savedState(update)?.latest).toEqual(REPORT_V);
     expect(result).toEqual({ complete: true, report: REPORT_V });
-    expect(
-      sends(begin, "orphan"),
-      "begin_storage_cleanup values include orphan",
-    ).toBe(true);
+    // begin_storage_cleanup(p_job uuid) takes only the job id and answers
+    // the mode (migration 0012); orphan reaches it as its answer, then is
+    // passed on to finish_storage_cleanup (checked above).
+    expect(begin?.values, "begin_storage_cleanup values").toEqual([J2]);
   });
 
   it("CS-02 continues the next run after the last key of the page", async () => {
