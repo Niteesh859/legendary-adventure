@@ -514,7 +514,8 @@ export function phase2(options: Phase2Dependencies) {
   router.patch("/admin/accounts/:kind/:id", async (req, res) => {
     const kind = req.params.kind;
     if (kind !== "users" && kind !== "organizations") throw missing();
-    const id = uuid.parse(req.params.id);
+    // Postgres matches uuids in any case; compare the canonical lower-case form.
+    const id = uuid.parse(req.params.id).toLowerCase();
     const { active, reason } = adminAccount.parse(req.body);
     await transaction(res.locals.pool as Pool, async (db) => {
       if (kind === "users" && id === res.locals.user.id)
