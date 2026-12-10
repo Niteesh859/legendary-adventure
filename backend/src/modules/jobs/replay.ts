@@ -54,6 +54,7 @@ export function requestDigest(
 export function equalDigest(stored: string, calculated: string) {
   return (
     /^[a-f0-9]{64}$/.test(stored) &&
+    /^[a-f0-9]{64}$/.test(calculated) &&
     timingSafeEqual(Buffer.from(stored, "hex"), Buffer.from(calculated, "hex"))
   );
 }
