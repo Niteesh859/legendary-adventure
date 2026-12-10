@@ -43,6 +43,7 @@ import {
   comparedValues,
   makesOutputNames,
   norm,
+  selectedColumns,
   phase2Caller,
   sent,
   sentWord,
@@ -126,12 +127,18 @@ function raw(out: OutRow) {
 }
 
 /** Answer with the out rows or the raw rows, by the statement's form (spec Setup, Row form). */
-function rowsFor(outs: OutRow[], extra: object = {}) {
-  return (c: QueryCall) =>
-    (makesOutputNames(c) ? outs : outs.map(raw)).map((row) => ({
+function rowsFor(outs: OutRow[], extra: Record<string, unknown> = {}) {
+  return (c: QueryCall) => {
+    // Like Postgres, an extra column comes back only if the SELECT names it.
+    const named = new Set(selectedColumns(c));
+    const kept = Object.fromEntries(
+      Object.entries(extra).filter(([column]) => named.has(column)),
+    );
+    return (makesOutputNames(c) ? outs : outs.map(raw)).map((row) => ({
       ...row,
-      ...extra,
+      ...kept,
     }));
+  };
 }
 
 const U1 = {
@@ -511,7 +518,7 @@ test("AS-38 Link: returns a signed url and expires_at five minutes ahead (worked
   expect(httpsSpy).not.toHaveBeenCalled();
 });
 
-test("AS-39 Link: the signer gets the row's key and 300 seconds, after the asset read", async () => {
+test("AS-39 Link: the signer gets only the row's key, after the asset read", async () => {
   freeze(NOW);
   fake.respond(isAssetRead, linkRows(U1));
 
@@ -527,19 +534,9 @@ test("AS-39 Link: the signer gets the row's key and 300 seconds, after the asset
   );
   expect(sent(poolCalls[readIndex], A1)).toBe(true);
   expect(sent(poolCalls[readIndex], ORG)).toBe(true);
-  const hasExpiry300 = args
-    .slice(1)
-    .some(
-      (a) =>
-        a === 300 ||
-        (a !== null &&
-          typeof a === "object" &&
-          Object.values(a as object).includes(300)),
-    );
-  expect(
-    hasExpiry300,
-    `signer called with ${JSON.stringify(args)}; no 300-second expiry passed`,
-  ).toBe(true);
+  // Settled: the signer gets the key only, as SW-01 (integration) asserts;
+  // signWav itself signs for 300 s (X-Amz-Expires=300, see the signWav cases).
+  expect(args).toEqual([KEY1]);
 });
 
 test("AS-40 Link: expires_at is now plus 300 seconds across midnight", async () => {

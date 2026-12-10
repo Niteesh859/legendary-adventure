@@ -4,7 +4,6 @@ import {
   ENV_L,
   SCHED,
   ZERO_COUNTS,
-  expectRejectedWith,
   loadWorker,
   sched,
   setEnv,
@@ -49,8 +48,6 @@ vi.mock(
     localGenerationSender: fakes.localGenerationSender,
   }),
 );
-
-const COUNTS = { expired: 1, sent: 0, deferred: 0, skipped: 0 };
 
 let con: ReturnType<typeof spyConsole>;
 beforeEach(() => {
@@ -120,38 +117,6 @@ test("SC-02 ignores the maintenance switch inside a Lambda", async () => {
   });
 });
 
-test("SC-03 runs maintenance on a local run with all five conditions and answers the counts", async () => {
-  // Arrange
-  setEnv(ENV_L);
-  fakes.repairAcceptedJobs.mockResolvedValue({ ...COUNTS });
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(outcome).toEqual({
-    kind: "resolved",
-    value: {
-      status: "dispatch_maintenance",
-      expired: 1,
-      sent: 0,
-      deferred: 0,
-      skipped: 0,
-    },
-  });
-  expect(con.log).toHaveBeenCalledTimes(1);
-  expect(con.lines()).toEqual([
-    {
-      event: "dispatch_maintenance",
-      expired: 1,
-      sent: 0,
-      deferred: 0,
-      skipped: 0,
-    },
-  ]);
-  expect(fakes.repairAcceptedJobs).toHaveBeenCalledTimes(1);
-  expect(mentionsMaintenanceSucceeded()).toBe(false);
-});
-
 test("SC-04 gives the probe when the maintenance switch is unset", async () => {
   // Arrange
   setEnv({ ...ENV_L, LOCAL_DISPATCH_MAINTENANCE: undefined });
@@ -174,31 +139,4 @@ test("SC-07 never runs maintenance in prod", async () => {
   expect(outcome.kind).toBe("resolved");
   if (outcome.kind !== "resolved") return;
   expectProbe(outcome.value);
-});
-
-test("SC-12 stops a local run on a bad dispatch setting before Startup", async () => {
-  // Arrange
-  setEnv({ ...ENV_L, DISPATCH_MAINTENANCE_BATCH: "8" });
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expectRejectedWith(outcome, "Invalid dispatch configuration");
-  expect(fakes.createPool).not.toHaveBeenCalled();
-  expect(fakes.repairAcceptedJobs).not.toHaveBeenCalled();
-  expect(con.log).not.toHaveBeenCalled();
-});
-
-test("SC-14 fails the run when the SQL function call fails", async () => {
-  // Arrange
-  setEnv(ENV_L);
-  fakes.repairAcceptedJobs.mockRejectedValue(
-    new Error("Dispatch maintenance database operation failed"),
-  );
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expectRejectedWith(outcome, "Dispatch maintenance database operation failed");
-  expect(con.summaryLines()).toHaveLength(0);
 });

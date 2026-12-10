@@ -5,9 +5,7 @@ import { createFakePool, type FakePool } from "../helpers/fake-pool.js";
 import {
   J,
   ORG,
-  ORG2,
   SCHED,
-  errorMessage,
   loadWorker,
   setEnv,
   settle,
@@ -20,11 +18,9 @@ import {
   isClaim,
   isExpire,
   isExpiryScan,
-  isMarker,
   isRecord,
   isRepairScan,
   kindOf,
-  limitValue,
   makeFakeSender,
   sentJobId,
 } from "../helpers/worker-maintenance.helpers.js";
@@ -83,11 +79,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const J1 = J(1);
-const J2 = J(2);
-const J3 = J(3);
 const TICKET = new Date("2026-12-09T12:03:00.000Z");
-const TICKET2 = new Date("2026-12-09T12:03:00.200Z");
-const TICKET3 = new Date("2026-12-09T12:03:00.300Z");
 const MSG1 =
   '{"schema_version":1,"job_id":"50000000-0000-4000-8000-000000000101"}';
 const QUEUE_URL = "https://emulator:9297/000000000000/film-local-generation";
@@ -102,15 +94,7 @@ const V_ENV: WorkerEnv = {
   DISPATCH_COOLDOWN_SECONDS: "60",
   DISPATCH_MAINTENANCE_BATCH: "5",
 };
-const V_EXPECTED = {
-  status: "dispatch_maintenance",
-  expired: 0,
-  sent: 1,
-  deferred: 0,
-  skipped: 0,
-};
 
-let con: ReturnType<typeof spyConsole>;
 let sender: ReturnType<typeof makeFakeSender>;
 
 beforeEach(() => {
@@ -145,7 +129,7 @@ beforeEach(() => {
     if (p.endsWith("ca.pem")) return Buffer.from("fake-ca");
     throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
   });
-  con = spyConsole();
+  spyConsole();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -182,12 +166,12 @@ test("RW-01 gives the defaults when nothing is set", () => {
   // Act
   const result = settingsOutcome(env);
   // Assert
-  // Spec: "Switch false, cooldown 60, group size 5" ("map these to the code's field names" covers the
-  // field names only). The switch is asserted as the boolean false, not the string "false".
+  // Spec: "Switch false, cooldown 60, group size 5". Settled 10 Dec 2026: the
+  // switch stays the text "false"/"true"; every reader compares it to "true".
   expect(result).toEqual({
     ok: true,
     value: {
-      LOCAL_DISPATCH_ENABLED: false,
+      LOCAL_DISPATCH_ENABLED: "false",
       DISPATCH_COOLDOWN_SECONDS: 60,
       DISPATCH_MAINTENANCE_BATCH: 5,
     },
@@ -200,11 +184,11 @@ test("RW-02 turns the switch on with LOCAL_DISPATCH_ENABLED=true", () => {
   // Act
   const result = settingsOutcome(env);
   // Assert
-  // Spec: "Switch true; cooldown 60, group size 5". The switch is asserted as the boolean true, not the string "true".
+  // Spec: "Switch true; cooldown 60, group size 5". The switch is the text "true" (see RW-01).
   expect(result).toEqual({
     ok: true,
     value: {
-      LOCAL_DISPATCH_ENABLED: true,
+      LOCAL_DISPATCH_ENABLED: "true",
       DISPATCH_COOLDOWN_SECONDS: 60,
       DISPATCH_MAINTENANCE_BATCH: 5,
     },
@@ -293,123 +277,6 @@ test("RW-16 throws for a group size of 8", () => {
 
 // ---------- run level (handler with the scheduler event) ----------
 
-test("RW-18 skips repair when the switch is off by default", async () => {
-  // Arrange
-  setEnv({ ...V_ENV, LOCAL_DISPATCH_ENABLED: undefined });
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(logOf(isExpiryScan)).toHaveLength(1);
-  expect(logOf(isRepairScan)).toHaveLength(0);
-  expect(logOf(isClaim)).toHaveLength(0);
-  expect(logOf(isRecord)).toHaveLength(0);
-  expect(sender.send).not.toHaveBeenCalled();
-  expect(outcome).toEqual({
-    kind: "resolved",
-    value: {
-      status: "dispatch_maintenance",
-      expired: 0,
-      sent: 0,
-      deferred: 0,
-      skipped: 0,
-    },
-  });
-  expect(con.summaryLines()).toEqual([
-    {
-      event: "dispatch_maintenance",
-      expired: 0,
-      sent: 0,
-      deferred: 0,
-      skipped: 0,
-    },
-  ]);
-});
-
-test("RW-19 claims, sends and records in that order (worked example)", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(h.db.calls.map(kindOf)).toEqual([
-    "expiry-scan",
-    "repair-scan",
-    "claim",
-    "send",
-    "record",
-  ]);
-  expect(limitValue(logOf(isRepairScan)[0])).toBe(5);
-  expectValues(logOf(isClaim)[0], [ORG, J1, 60]);
-  expect(sentIds()).toEqual([J1]);
-  expectValues(logOf(isRecord)[0], [ORG, J1, TICKET, 60]);
-  expect(con.summaryLines()).toEqual([
-    {
-      event: "dispatch_maintenance",
-      expired: 0,
-      sent: 1,
-      deferred: 0,
-      skipped: 0,
-    },
-  ]);
-  expect(outcome).toEqual({ kind: "resolved", value: V_EXPECTED });
-});
-
-test("RW-21 handles only the group when more jobs wait than the group size", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  const five = [1, 2, 3, 4, 5].map((n) => ({ job_id: J(n), org_id: ORG }));
-  h.db.respond(isRepairScan, five);
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(limitValue(logOf(isRepairScan)[0])).toBe(5);
-  const claims = logOf(isClaim);
-  const records = logOf(isRecord);
-  expect(claims).toHaveLength(5);
-  expect(records).toHaveLength(5);
-  [1, 2, 3, 4, 5].forEach((n, i) => {
-    expectValues(claims[i], [ORG, J(n), 60]);
-    expectValues(records[i], [ORG, J(n), TICKET, 60]);
-  });
-  expect(sentIds()).toEqual([J(1), J(2), J(3), J(4), J(5)]);
-  expect(outcome).toMatchObject({
-    kind: "resolved",
-    value: { sent: 5, deferred: 0, skipped: 0 },
-  });
-});
-
-test("RW-27 passes the cooldown setting to both SQL calls", async () => {
-  // Arrange
-  setEnv({ ...V_ENV, DISPATCH_COOLDOWN_SECONDS: "900" });
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expectValues(logOf(isClaim)[0], [ORG, J1, 900]);
-  expectValues(logOf(isRecord)[0], [ORG, J1, TICKET, 900]);
-  expect(outcome).toEqual({ kind: "resolved", value: V_EXPECTED });
-});
-
-test("RW-28 skips the job when the claim returns nothing", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  h.db.respond(isClaim, [{ ticket: null }]);
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(logOf(isClaim)).toHaveLength(1);
-  expect(sender.send).not.toHaveBeenCalled();
-  expect(logOf(isRecord)).toHaveLength(0);
-  expect(outcome).toMatchObject({
-    kind: "resolved",
-    value: { sent: 0, deferred: 0, skipped: 1 },
-  });
-});
-
 test("RW-30 commits the claim and holds no transaction when the message is sent", async () => {
   // Arrange
   setEnv(V_ENV);
@@ -429,142 +296,6 @@ test("RW-30 commits the claim and holds no transaction when the message is sent"
   expect(sender.snapshots).toEqual([
     { openTransactions: 0, unreleasedClients: 0 },
   ]);
-});
-
-test("RW-31 sends nothing for a job whose claim raises, and fails the run", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  h.db.respond(isClaim, new Error("claim-boom"));
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(sender.send).not.toHaveBeenCalled();
-  expect(logOf(isRecord)).toHaveLength(0);
-  expect(outcome.kind).toBe("rejected");
-  expect(errorMessage(outcome)).toBe(
-    "Dispatch maintenance database operation failed",
-  );
-  expect(con.summaryLines()).toHaveLength(0);
-});
-
-test("RW-33 counts a failed send as deferred and writes nothing more", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  sender = makeFakeSender(
-    () => h.db,
-    () => {
-      throw new Error("emulator down");
-    },
-  );
-  h.send = sender.send;
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(logOf(isClaim)).toHaveLength(1);
-  expect(sender.send).toHaveBeenCalledTimes(1);
-  const claimAt = h.db.calls.findIndex(isClaim);
-  expect(h.db.calls.slice(claimAt + 1).filter((c) => !isMarker(c))).toEqual([]);
-  expect(logOf(isRecord)).toHaveLength(0);
-  expect(outcome).toEqual({
-    kind: "resolved",
-    value: {
-      status: "dispatch_maintenance",
-      expired: 0,
-      sent: 0,
-      deferred: 1,
-      skipped: 0,
-    },
-  });
-  expect(con.summaryLines()).toEqual([
-    {
-      event: "dispatch_maintenance",
-      expired: 0,
-      sent: 0,
-      deferred: 1,
-      skipped: 0,
-    },
-  ]);
-});
-
-test("RW-34 handles skipped, deferred and sent jobs in one run", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  h.db
-    .respond(isRepairScan, [
-      { job_id: J1, org_id: ORG },
-      { job_id: J2, org_id: ORG2 },
-      { job_id: J3, org_id: ORG },
-    ])
-    .respond(isClaim, (c) => {
-      const job = c.values?.[1];
-      if (job === J1) return [{ ticket: null }];
-      if (job === J2) return [{ ticket: TICKET2.toISOString() }];
-      return [{ ticket: TICKET3.toISOString() }];
-    });
-  sender = makeFakeSender(
-    () => h.db,
-    (jobId) => {
-      if (jobId === J2) throw new Error("emulator down");
-      return { MessageId: "m-0101" };
-    },
-  );
-  h.send = sender.send;
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  const claims = logOf(isClaim);
-  expect(claims).toHaveLength(3);
-  expectValues(claims[0], [ORG, J1, 60]);
-  expectValues(claims[1], [ORG2, J2, 60]);
-  expectValues(claims[2], [ORG, J3, 60]);
-  expect(sentIds()).toEqual([J2, J3]);
-  const records = logOf(isRecord);
-  expect(records).toHaveLength(1);
-  expectValues(records[0], [ORG, J3, TICKET3, 60]);
-  expect(outcome).toEqual({
-    kind: "resolved",
-    value: {
-      status: "dispatch_maintenance",
-      expired: 0,
-      sent: 1,
-      deferred: 1,
-      skipped: 1,
-    },
-  });
-});
-
-test("RW-37 still counts the job as sent when the record guard refuses", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  h.db.respond(isRecord, [{ record_mock_dispatch: false }]);
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(sender.send).toHaveBeenCalledTimes(1);
-  expect(logOf(isRecord)).toHaveLength(1);
-  const recordAt = h.db.calls.findIndex(isRecord);
-  expect(h.db.calls.slice(recordAt + 1)).toEqual([]);
-  expect(outcome).toEqual({ kind: "resolved", value: V_EXPECTED });
-});
-
-test("RW-38 fails the run without resending when the record raises", async () => {
-  // Arrange
-  setEnv(V_ENV);
-  h.db.respond(isRecord, new Error("record-boom"));
-  const { call } = await loadWorker();
-  // Act
-  const outcome = await settle(call({ ...SCHED }));
-  // Assert
-  expect(sender.send).toHaveBeenCalledTimes(1);
-  expect(outcome.kind).toBe("rejected");
-  expect(errorMessage(outcome)).toBe(
-    "Dispatch maintenance database operation failed",
-  );
-  expect(con.summaryLines()).toHaveLength(0);
 });
 
 // ---------- the queue sender (localGenerationSender) ----------

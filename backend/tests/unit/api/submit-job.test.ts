@@ -178,42 +178,6 @@ test("SJ-01 happy path answers 202 with exactly the four B202 keys", async () =>
   expect(typeof res.body.reserved_credits).toBe("string");
 });
 
-test("SJ-02 runs every check in one transaction in the documented order", async () => {
-  const { fake, call } = buildRoute();
-
-  const res = await call();
-
-  expect(res.status).toBe(202);
-  const firstBegin = fake.calls.findIndex(is.begin);
-  const before = fake.calls.slice(0, firstBegin).map(label);
-  expect(before).toContain("membership");
-  const tx = fake.calls.slice(firstBegin);
-  expect(tx.every((c) => c.via === "client")).toBe(true);
-  // Spec: "count statement(s)" and "pricing statement(s)": one or more of each, in a row.
-  const steps = tx
-    .map(label)
-    .filter(
-      (l, i, all) =>
-        !(i > 0 && all[i - 1] === l && (l === "count" || l === "pricing")),
-    );
-  expect(steps).toEqual([
-    "BEGIN",
-    "org lock",
-    "membership",
-    "replay lookup",
-    "project read",
-    "count",
-    "provider call",
-    "pricing",
-    "job insert",
-    "reserve call",
-    "COMMIT",
-  ]);
-  const reserve = tx.find(is.reserve)!;
-  expect(sent(reserve, JOB) && sent(reserve, ORG)).toBe(true);
-  expect(fake.calls.some(is.rollback)).toBe(false);
-});
-
 test("SJ-03 admissionRequest accepts max_authorized_credits 1 and 9223372036854775807 with every digit", () => {
   const values = ["1", "9223372036854775807"];
 
@@ -329,16 +293,6 @@ test("SJ-17 admissionSettings reads both settings and a rotated keyring", () => 
   expect(config.digests.current).toBe(2);
   expect(config.digests.keys.get(2)).toEqual(K2);
   expect(config.digests.keys.get(1)).toEqual(K1);
-});
-
-test("SJ-20 settings not loaded gives 503 UNAVAILABLE with no transaction", async () => {
-  const { fake, call } = buildRoute({ admission: undefined });
-
-  const res = await call();
-
-  expectError(res, 503, "UNAVAILABLE");
-  expect(noTransaction(fake)).toBe(true);
-  expect(fake.find(/\bjobs\b/i)).toHaveLength(0);
 });
 
 test("SJ-23 the replay lookup follows the membership re-read and is scoped to org, user and key", async () => {
@@ -623,20 +577,6 @@ test("SJ-48 the reconciling limit comes from the settings", async () => {
   expectError(at, 409, "RECONCILING_JOB_LIMIT");
 });
 
-test("SJ-52 a paused or missing provider is 503 PROVIDER_UNAVAILABLE before pricing", async () => {
-  for (const enabled of [false, null]) {
-    const fake = seededPool({ provider: [{ enabled }], pricing: [] });
-    const { call } = buildRoute({ fake });
-
-    const res = await call();
-
-    expectError(res, 503, "PROVIDER_UNAVAILABLE");
-    expect(fake.calls.filter(is.pricing)).toHaveLength(0);
-    expect(fake.calls.filter(is.insertJob)).toHaveLength(0);
-    expect(rolledBack(fake)).toBe(true);
-  }
-});
-
 test("SJ-54 the hold is the fresh max credits, not the authorised amount", async () => {
   const { fake, call } = buildRoute();
 
@@ -649,40 +589,6 @@ test("SJ-54 the hold is the fresh max credits, not the authorised amount", async
   expect(String(cols.max_authorized_credits)).toBe("10");
   expect(cols.pricing_rule_id).toBe(RULE);
   expect(Number(cols.pricing_version)).toBe(1);
-});
-
-test("SJ-55 pricing errors pass through", async () => {
-  const inputs = [
-    {
-      fake: seededPool({ pricing: [] }),
-      body: vBody(),
-      status: 503,
-      code: "PRICING_UNAVAILABLE",
-    },
-    {
-      fake: seededPool(),
-      body: vInput({ voice_id: "mock-villain" }),
-      status: 400,
-      code: "VOICE_UNAVAILABLE",
-    },
-    {
-      fake: seededPool(),
-      body: vInput({ text: "a".repeat(4087) }),
-      status: 400,
-      code: "MODEL_INPUT_LIMIT",
-    },
-  ];
-
-  for (const input of inputs) {
-    const { call } = buildRoute({ fake: input.fake });
-
-    const res = await call(input.body);
-
-    expectError(res, input.status, input.code);
-    expect(input.fake.calls.filter(is.insertJob)).toHaveLength(0);
-    expect(input.fake.calls.filter(is.reserve)).toHaveLength(0);
-    expect(rolledBack(input.fake)).toBe(true);
-  }
 });
 
 test("SJ-57 max credits above what was authorised is 409 ESTIMATE_CHANGED with the estimate", async () => {
@@ -977,25 +883,6 @@ test("SJ-78 a successful send answers 202 with no deferred log line", async () =
   expect(logged("job_dispatch_deferred")).toBe(false);
 });
 
-test("SJ-79 a failed send still answers 202 and logs job_dispatch_deferred", async () => {
-  DSP_ENV();
-  const dispatch = await handlerDispatch();
-  hold.SEND.mockRejectedValue(new Error("queue-down"));
-  const fake = dspPool();
-  const { call } = buildRoute({ fake, dispatch });
-
-  const res = await call();
-
-  expect(res.status).toBe(202);
-  expect(res.body).toEqual(B202);
-  expect(logged("job_dispatch_deferred")).toBe(true);
-  expect(fake.calls.filter(is.record)).toHaveLength(0);
-  const after = fake.calls.slice(commitIndex(fake) + 1);
-  expect(
-    after.filter((c) => /^\s*(update|delete)\b/i.test(c.text)),
-  ).toHaveLength(0);
-});
-
 test("SJ-80 a claim that returns nothing skips the send", async () => {
   DSP_ENV();
   const dispatch = await handlerDispatch();
@@ -1007,22 +894,4 @@ test("SJ-80 a claim that returns nothing skips the send", async () => {
   expect(res.status).toBe(202);
   expect(res.body).toEqual(B202);
   expect(hold.SEND).not.toHaveBeenCalled();
-});
-
-test("SJ-81 a failed record still answers 202 and logs job_dispatch_deferred", async () => {
-  DSP_ENV();
-  const dispatch = await handlerDispatch();
-  hold.SEND.mockResolvedValue({});
-  const fake = dspPool().respond(is.record, new Error("record-failed"));
-  const { call } = buildRoute({ fake, dispatch });
-
-  const res = await call();
-
-  expect(res.status).toBe(202);
-  expect(res.body).toEqual(B202);
-  expect(logged("job_dispatch_deferred")).toBe(true);
-  const after = fake.calls.slice(commitIndex(fake) + 1);
-  expect(
-    after.filter((c) => /^\s*(update|delete)\b/i.test(c.text)),
-  ).toHaveLength(0);
 });

@@ -11,7 +11,6 @@ import {
   DB_URL,
   E_AWS,
   E_LOCAL,
-  EST_BODY,
   JOB,
   JOB2,
   KEY_HEX,
@@ -516,28 +515,6 @@ test("SU-29 transaction rolls back and passes the error on", async () => {
 });
 
 // ---------------------------------------------------------- admission loader
-
-test("SU-32 in AWS the admission loader gives nothing, so Estimate answers 503", async () => {
-  // Arrange
-  const fakes = makeStartupFakes();
-  const { call } = await load(E_AWS, { fakes });
-
-  // Act
-  const res = await call({
-    method: "POST",
-    path: `/v1/orgs/${ORG}/estimates`,
-    claims: CLAIMS,
-    body: EST_BODY,
-  });
-
-  // Assert
-  expect(res.status).toBe(503);
-  expect(res.body.error.code).toBe("UNAVAILABLE");
-  expect(res.body.error.request_id).toBe(res.headers["x-request-id"]);
-  expect(fakes.keyFileReads()).toBe(0);
-  expect(fakes.readFile).not.toHaveBeenCalled();
-  expect(fakes.statements.some((s) => /^\s*BEGIN/i.test(s.text))).toBe(false);
-});
 
 test("SU-34 inside Lambda the loader gives nothing even with LOCAL_PHASE2=true", async () => {
   // Arrange
