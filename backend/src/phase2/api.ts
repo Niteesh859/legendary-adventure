@@ -274,7 +274,7 @@ export type Phase2Dependencies = {
   database?: () => Promise<Pool | undefined>;
   dispatch?: (pool: Pool, org: string, job: string) => Promise<void>;
   admission?: () => Promise<AdmissionConfig | undefined>;
-  signWav?: (key: string, expiresIn: number) => Promise<string>;
+  signWav?: (key: string) => Promise<string>;
   currentClaims: () => unknown;
   issuer: string;
   clientId: string;
@@ -468,7 +468,7 @@ export function phase2(options: Phase2Dependencies) {
     if (!options.signWav)
       throw new ApiError(503, "UNAVAILABLE", "File signer unavailable");
     const expires_at = new Date(Date.now() + 300_000).toISOString();
-    const url = await options.signWav(row.s3_key, 300);
+    const url = await options.signWav(row.s3_key);
     res.set("Cache-Control", "private, no-store").json({ url, expires_at });
   });
   router.patch("/orgs/:orgId/assets/:assetId", async (req, res) => {

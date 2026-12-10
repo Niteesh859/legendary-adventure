@@ -3,7 +3,7 @@ import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { ApiError } from "../common/api-error.js";
 
-export async function signWav(key: string, expiresIn = 300) {
+export async function signWav(key: string) {
   const local = process.env.LOCAL_PHASE2 === "true";
   const bucket = local ? "film-local-assets" : process.env.S3_BUCKET_NAME;
   if (!bucket || (!local && !process.env.AWS_LAMBDA_FUNCTION_NAME)) {
@@ -37,7 +37,7 @@ export async function signWav(key: string, expiresIn = 300) {
     return await getSignedUrl(
       client,
       new GetObjectCommand({ Bucket: bucket, Key: key }),
-      { expiresIn },
+      { expiresIn: 300 },
     );
   } finally {
     client.destroy();
