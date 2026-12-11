@@ -40,7 +40,17 @@ export const listChunk = Buffer.concat([
   Buffer.from([3, 0, 0, 0, 1, 2, 3, 0]),
 ]);
 
-/** Object storage with S3's conditional-put semantics: an existing key is kept. */
+/** Splits bytes into the 64 KiB pieces a streamed read yields. */
+export async function* chunked(bytes: Buffer, size = 64 * 1024) {
+  for (let at = 0; at < bytes.length; at += size)
+    yield Buffer.from(bytes.subarray(at, at + size));
+}
+
+/**
+ * Object storage with S3's conditional-put semantics: an existing key is kept.
+ * A streamed put publishes only a complete body whose length and SHA-256
+ * match what was declared, like S3 with Content-Length and ChecksumSHA256.
+ */
 export function memoryStore() {
   const objects = new Map<string, Buffer>();
   const store = {
@@ -53,6 +63,36 @@ export function memoryStore() {
       if (bytes && bytes.length > maxBytes)
         throw new Error("Local object exceeds read bound");
       return bytes && Buffer.from(bytes);
+    }),
+    putStream: vi.fn(
+      async (
+        key: string,
+        body: AsyncIterable<Buffer>,
+        expected: { bytes: number; sha256: string },
+        _contentType: string,
+      ) => {
+        // A 412 answers before the body is sent.
+        if (objects.has(key)) return;
+        const chunks: Buffer[] = [];
+        const hash = createHash("sha256");
+        let bytes = 0;
+        for await (const chunk of body) {
+          bytes += chunk.length;
+          if (bytes > expected.bytes) throw new Error("IncompleteBody");
+          hash.update(chunk);
+          chunks.push(Buffer.from(chunk));
+        }
+        if (bytes !== expected.bytes) throw new Error("IncompleteBody");
+        if (hash.digest("hex") !== expected.sha256)
+          throw new Error("BadDigest");
+        objects.set(key, Buffer.concat(chunks));
+      },
+    ),
+    readStream: vi.fn(async (key: string, maxBytes: number) => {
+      const bytes = objects.get(key);
+      if (bytes && bytes.length > maxBytes)
+        throw new Error("Local object exceeds read bound");
+      return bytes && chunked(Buffer.from(bytes));
     }),
     remove: vi.fn(async (key: string) => {
       objects.delete(key);

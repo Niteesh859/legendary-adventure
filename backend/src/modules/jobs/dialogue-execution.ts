@@ -29,9 +29,30 @@ export type DialogueProvider = (
   remainingFrames: number,
 ) => Promise<DialogueOutcome>;
 
-export type DialogueStore = OutputStore & {
-  remove?(key: string): Promise<void>;
+/** Object storage for files too large to hold in memory at once. */
+export type StreamingOutputStore = {
+  /**
+   * Write-once put of exactly `bytes` bytes whose SHA-256 is `sha256` (hex),
+   * read lazily from `body`. An existing object is kept. If the body fails or
+   * differs, the put rejects and nothing is published.
+   */
+  putStream(
+    key: string,
+    body: AsyncIterable<Buffer>,
+    expected: { bytes: number; sha256: string },
+    contentType: string,
+  ): Promise<void>;
+  /** Streams an object of at most `maxBytes`; undefined only if it is absent. */
+  readStream(
+    key: string,
+    maxBytes: number,
+  ): Promise<AsyncIterable<Buffer> | undefined>;
 };
+
+export type DialogueStore = OutputStore &
+  StreamingOutputStore & {
+    remove?(key: string): Promise<void>;
+  };
 export type OpenDialogueStore = () => Promise<DialogueStore>;
 
 export type DialogueExecutionSettings = {
@@ -118,6 +139,14 @@ const dialogueManifest = z.strictObject({
   }),
 });
 export const maxDialogueManifestBytes = 16_384;
+/** Largest piece of the final WAV handed to storage at once. */
+export const dialogueStreamChunkBytes = 64 * 1024;
+
+/** Copies `bytes` out in bounded pieces, so no piece keeps a whole segment alive. */
+function* pieces(bytes: Buffer) {
+  for (let at = 0; at < bytes.length; at += dialogueStreamChunkBytes)
+    yield Buffer.from(bytes.subarray(at, at + dialogueStreamChunkBytes));
+}
 
 type Status = { status: string };
 
@@ -284,51 +313,83 @@ export function dialogueExecutor({
     )
       throw new Error("Invalid dialogue finalization claim");
 
-    // Segments are read one at a time and copied into a single PCM16 WAV.
-    const output = Buffer.alloc(44 + 2 * total);
-    dialogueWavHeader(total).copy(output);
-    let cursor = 44;
-    const keys: string[] = [];
-    for (const call of claim.calls) {
-      const key = dialogueSegmentKey(
+    // The final WAV is never held in memory: at most one segment is.
+    const header = dialogueWavHeader(total);
+    const keys = claim.calls.map((call) =>
+      dialogueSegmentKey(
         claim.org_id,
         claim.job_id,
         claim.attempt_id,
         call.ordinal,
+      ),
+    );
+    /** The PCM of one stored segment, or undefined if it is absent. */
+    const segmentPcm = async (index: number) => {
+      const call = claim.calls[index];
+      const segment = await store.read(
+        keys[index],
+        pcmWavByteLimit(call.frames),
       );
-      const segment = await store.read(key, pcmWavByteLimit(call.frames));
-      if (!segment) return fail();
+      if (!segment) return undefined;
       const pcm = inspectDialogueWav(segment, call.frames);
       if (pcm.frames !== call.frames || pcm.sha256 !== call.sha256)
         throw new Error("Dialogue segment differs from its checkpoint");
-      cursor += segment.copy(
-        output,
-        cursor,
-        pcm.offset,
-        pcm.offset + 2 * pcm.frames,
-      );
-      keys.push(key);
+      return segment.subarray(pcm.offset, pcm.offset + 2 * pcm.frames);
+    };
+
+    // First pass: every checkpoint is present and unchanged before anything is
+    // uploaded, so a missing one refunds with nothing published. The pass also
+    // yields the final hash, which S3 checks before it publishes the upload.
+    const hash = createHash("sha256").update(header);
+    let bytes = header.length;
+    for (let index = 0; index < keys.length; index++) {
+      const pcm = await segmentPcm(index);
+      if (!pcm) return fail();
+      hash.update(pcm);
+      bytes += pcm.length;
     }
-    if (cursor !== output.length)
+    if (bytes !== 44 + 2 * total)
       throw new Error("Assembled dialogue WAV is incomplete");
     const wav = {
-      bytes: output.length,
+      bytes,
       frames: total,
       duration_ms: Math.ceil(total / 24),
       sample_rate_hz: 24000 as const,
       channels: 1 as const,
       bits_per_sample: 16 as const,
-      sha256: createHash("sha256").update(output).digest("hex"),
+      sha256: hash.digest("hex"),
     };
 
+    // Second pass: each segment is read and verified again right before it is
+    // streamed. A segment that changed or vanished since the first pass aborts
+    // the upload; the next run starts over and refunds if it is still missing.
+    async function* assembled() {
+      yield* pieces(header);
+      for (let index = 0; index < keys.length; index++) {
+        const pcm = await segmentPcm(index);
+        if (!pcm) throw new Error("Dialogue segment vanished during assembly");
+        yield* pieces(pcm);
+      }
+    }
     const prefix = `org/${claim.org_id}/jobs/${claim.job_id}/attempts/${claim.attempt_id}/`;
-    await store.put(prefix + "original.wav", output, "audio/wav");
-    const savedWav = await store.read(prefix + "original.wav", output.length);
-    if (
-      !savedWav ||
-      savedWav.length !== wav.bytes ||
-      createHash("sha256").update(savedWav).digest("hex") !== wav.sha256
-    )
+    await store.putStream(
+      prefix + "original.wav",
+      assembled(),
+      wav,
+      "audio/wav",
+    );
+
+    // A put that found an earlier upload in place stored nothing new, so the
+    // read-back hash is the authority either way.
+    const saved = await store.readStream(prefix + "original.wav", wav.bytes);
+    if (!saved) throw new Error("Stored dialogue WAV differs from assembly");
+    const readBack = createHash("sha256");
+    let savedBytes = 0;
+    for await (const chunk of saved) {
+      savedBytes += chunk.length;
+      readBack.update(chunk);
+    }
+    if (savedBytes !== wav.bytes || readBack.digest("hex") !== wav.sha256)
       throw new Error("Stored dialogue WAV differs from assembly");
 
     const manifest = dialogueManifest.parse({

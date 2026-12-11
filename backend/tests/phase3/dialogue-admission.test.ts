@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -1818,6 +1818,35 @@ describe("durable dialogue call accounting", () => {
         if (bytes && bytes.length > maxBytes) throw Error("read bound");
         return bytes && Buffer.from(bytes);
       }),
+      // Publishes only a complete body of the declared length and hash.
+      putStream: vi.fn(
+        async (
+          key: string,
+          body: AsyncIterable<Buffer>,
+          expected: { bytes: number; sha256: string },
+        ) => {
+          if (objects.has(key)) return;
+          const chunks: Buffer[] = [];
+          for await (const chunk of body) chunks.push(Buffer.from(chunk));
+          const bytes = Buffer.concat(chunks);
+          if (
+            bytes.length !== expected.bytes ||
+            createHash("sha256").update(bytes).digest("hex") !== expected.sha256
+          )
+            throw Error("BadDigest");
+          objects.set(key, bytes);
+        },
+      ),
+      readStream: vi.fn(async (key: string, maxBytes: number) => {
+        const bytes = objects.get(key);
+        if (bytes && bytes.length > maxBytes) throw Error("read bound");
+        return (
+          bytes &&
+          (async function* () {
+            yield Buffer.from(bytes);
+          })()
+        );
+      }),
       remove: vi.fn(async (key: string) => {
         objects.delete(key);
       }),
@@ -1932,6 +1961,254 @@ describe("durable dialogue call accounting", () => {
       status: "FAILED",
       internal_error_code: "OUTPUT_CHECKPOINT_MISSING",
     });
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  /** The customer-side state a dead-letter deferral must leave untouched. */
+  async function holdState(job: string) {
+    return (
+      await owner.query(
+        `SELECT j.status,
+           (SELECT status FROM credit_reservations WHERE job_id=j.id) AS reservation,
+           (SELECT array_agg(kind ORDER BY id) FROM credit_ledger WHERE job_id=j.id) AS ledger,
+           (SELECT array_agg(state ORDER BY ordinal) FROM dialogue_calls
+              WHERE attempt_id=j.current_attempt_id) AS calls
+         FROM jobs j WHERE j.id=$1`,
+        [job],
+      )
+    ).rows[0] as {
+      status: string;
+      reservation: string;
+      ledger: string[];
+      calls: string[];
+    };
+  }
+
+  async function deadLetterAudit(job: string) {
+    return (
+      await owner.query(
+        "SELECT reason FROM admin_audit WHERE action='JOB_DEAD_LETTER' AND target_id=$1 ORDER BY id",
+        [job],
+      )
+    ).rows.map(({ reason }) => reason as string);
+  }
+
+  async function runUntilSettled(
+    run: (pool: Pool, job: string) => Promise<{ status: string }>,
+    job: string,
+  ) {
+    const statuses: string[] = [];
+    for (let index = 0; index < 12; index++) {
+      const { status } = await run(runtime, job);
+      statuses.push(status);
+      if (status === "completed" || status === "refunded") break;
+    }
+    return statuses;
+  }
+
+  it("defers a dead-lettered metered call to storage recovery, which the repair sweep wakes and resumes", async () => {
+    const { job } = await admitted();
+    const executor = executorFixture({ read: "/calls/000.wav" });
+    await expect(executor.run(runtime, job)).rejects.toThrow(/storage outage/);
+    await executor.expireLease(job);
+    const { wake } = workerFixture();
+    try {
+      expect(await wake(job, true)).toEqual({ status: "DEFERRED" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const deferred = await holdState(job);
+    expect(deferred).toMatchObject({
+      status: "PROCESSING",
+      reservation: "RESERVED",
+      ledger: ["RESERVE"],
+    });
+    expect(deferred.calls[0]).toBe("METERED");
+    expect(deferred.calls.slice(1).every((state) => state === "PLANNED")).toBe(
+      true,
+    );
+    expect(await deadLetterAudit(job)).toEqual(["DEFERRED"]);
+
+    // The repair sweep wakes the deferred job instead of leaving it stuck.
+    await owner.query(
+      "UPDATE jobs SET dispatch_retry_after=now()-interval '1 second' WHERE id=$1",
+      [job],
+    );
+    const send = vi.fn(async (_id: string) => {});
+    const repaired = await repairDialogueJobs(
+      runtime,
+      send,
+      { batch: 100, cooldown: 60, reconciliationMinutes: 15 },
+      Date.now() + 10_000,
+    );
+    expect(repaired.sent).toBeGreaterThanOrEqual(1);
+    expect(send.mock.calls.filter(([id]) => id === job)).toHaveLength(1);
+
+    const statuses = await runUntilSettled(executor.run, job);
+    expect(["call_checkpointed", "ready_to_finalize"]).toContain(statuses[0]);
+    expect(statuses.at(-1)).toBe("completed");
+    const calls = (
+      await owner.query<{ calls: number }>(
+        "SELECT jsonb_array_length(billing_details->'calls') AS calls FROM jobs WHERE id=$1",
+        [job],
+      )
+    ).rows[0].calls;
+    expect(executor.provider).toHaveBeenCalledTimes(calls);
+    expect(await holdState(job)).toMatchObject({
+      status: "COMPLETED",
+      reservation: "SETTLED",
+      ledger: ["RESERVE", "SETTLE"],
+    });
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("refunds a deferred dead-lettered metered call without a second provider call when its segment is absent", async () => {
+    const { job } = await admitted();
+    const executor = executorFixture({ put: "/calls/000.wav" });
+    await expect(executor.run(runtime, job)).rejects.toThrow(/storage outage/);
+    await executor.expireLease(job);
+    expect(
+      (
+        await runtime.query(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome,
+    ).toBe("DEFERRED");
+    expect(await holdState(job)).toMatchObject({
+      status: "PROCESSING",
+      reservation: "RESERVED",
+      ledger: ["RESERVE"],
+    });
+
+    expect(await executor.run(runtime, job)).toEqual({ status: "refunded" });
+    expect(executor.provider).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        await owner.query(
+          "SELECT status,internal_error_code FROM jobs WHERE id=$1",
+          [job],
+        )
+      ).rows[0],
+    ).toEqual({
+      status: "FAILED",
+      internal_error_code: "OUTPUT_CHECKPOINT_MISSING",
+    });
+    expect((await holdState(job)).ledger).toEqual(["RESERVE", "RELEASE"]);
+    expect(await executor.run(runtime, job)).toEqual({ status: "skipped" });
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("defers a dead-lettered, fully checkpointed attempt and then settles it from storage", async () => {
+    const { job } = await admitted();
+    const executor = executorFixture({ put: "manifest.json" });
+    const statuses = await runUntilSettled(async (pool, id) => {
+      const result = await executor.run(pool, id);
+      if (result.status === "ready_to_finalize")
+        throw Error("stop before finalizing");
+      return result;
+    }, job).catch((error: Error) => error.message);
+    expect(statuses).toBe("stop before finalizing");
+    // The Worker dies while finalizing, after the WAV was uploaded.
+    await expect(executor.run(runtime, job)).rejects.toThrow(/storage outage/);
+    await executor.expireLease(job);
+    expect(
+      (
+        await runtime.query(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome,
+    ).toBe("DEFERRED");
+    const deferred = await holdState(job);
+    expect(deferred).toMatchObject({
+      status: "PROCESSING",
+      reservation: "RESERVED",
+      ledger: ["RESERVE"],
+    });
+    expect(deferred.calls.every((state) => state === "READY")).toBe(true);
+
+    expect(await executor.run(runtime, job)).toEqual({ status: "completed" });
+    expect(await holdState(job)).toMatchObject({
+      status: "COMPLETED",
+      reservation: "SETTLED",
+      ledger: ["RESERVE", "SETTLE"],
+    });
+    expect(
+      (
+        await runtime.query(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome,
+    ).toBe("TERMINAL");
+    expect(await deadLetterAudit(job)).toEqual(["DEFERRED", "TERMINAL"]);
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("still refunds dead-lettered dialogue jobs that have no stored output to check", async () => {
+    const resolve = async (job: string) =>
+      (
+        await runtime.query<{ outcome: string }>(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome;
+    const expire = (job: string) =>
+      owner.query(
+        "UPDATE jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
+        [job],
+      );
+
+    // A planned continuation after a checkpoint.
+    const planned = (await admitted()).job;
+    const first = (await begin(planned))!;
+    expect(await record(planned, first, "usable", 5, 20)).toBe("metered");
+    expect(await checkpoint(planned, first, 24_000)).toBe("next_call");
+    expect(await resolve(planned)).toBe("REFUNDED");
+    expect(await holdState(planned)).toMatchObject({
+      status: "FAILED",
+      reservation: "RELEASED",
+      ledger: ["RESERVE", "RELEASE"],
+    });
+
+    // A submitted call whose outcome is unknown.
+    const submitted = (await admitted()).job;
+    const call = (await begin(submitted))!;
+    expect(await resolve(submitted)).toBe("ACTIVE_LEASE");
+    await expire(submitted);
+    expect(await resolve(submitted)).toBe("REFUNDED");
+    const unknown = await holdState(submitted);
+    expect(unknown).toMatchObject({
+      status: "FAILED",
+      reservation: "RELEASED",
+    });
+    expect(unknown.calls[call.ordinal]).toBe("UNKNOWN");
+
+    // A metered call still under its lease is left alone, as before.
+    const leased = (await admitted()).job;
+    const metered = (await begin(leased))!;
+    expect(await record(leased, metered, "usable", 5, 20)).toBe("metered");
+    expect(await resolve(leased)).toBe("ACTIVE_LEASE");
+    expect((await holdState(leased)).status).toBe("PROCESSING");
+
+    expect(await deadLetterAudit(planned)).toEqual(["REFUNDED"]);
+    expect(await deadLetterAudit(submitted)).toEqual([
+      "ACTIVE_LEASE",
+      "REFUNDED",
+    ]);
     expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
       wallet_mismatches: 0,
       budget_mismatches: 0,
