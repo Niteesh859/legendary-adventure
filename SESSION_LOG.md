@@ -593,7 +593,3 @@ Final checks passed:
 - End-to-end local jobs settled 101 and 120 credits from measured frames with zero invariant mismatches.
 
 The local database was reset afterwards, and the local user has 20,000 granted credits. No AWS access, paid Gemini call, deployment or push ran.
-
-### Documentation reconciliation after PR #4
-
-Baseline `44c8030` matched the local `origin/main` ref and `git status --short` was empty before edits. Compared the merged API and Worker switches, frontend modes, migrations, storage tests and local CI commands with the active handoffs. Recorded local dialogue completion, distinguished it from hosted v1, corrected the exposure example and tokenizer fallback description, and updated the Sydney release order and PostgreSQL prerequisites. The previously recorded test results stand. This documentation pass ran no application tests or live checks.
