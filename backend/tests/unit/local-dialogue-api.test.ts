@@ -7,12 +7,14 @@ import {
   approximateSpokenTokens,
   localDialogue,
 } from "../../src/integrations/gemini/local-count.js";
+import { ApiError } from "../../src/common/api-error.js";
 import { tokenCountSettings } from "../../src/modules/pricing/token-counts.js";
 import type { Phase2Dependencies } from "../../src/phase2/api.js";
 import { createFakePool } from "./helpers/fake-pool.js";
 
-// The router hands the dialogue fallback to the estimate counter only and
-// tells the dispatch hook which admissions are dialogue. Admission internals
+// The router hands the dialogue fallback to both counters (admission uses it
+// only after the counter's retries) and tells the dispatch hook which
+// admissions are dialogue. Admission internals
 // and the counter are replaced so no database or network is needed; `real`
 // keeps the real counter for tests that run it against the fake pool.
 const hold = vi.hoisted(() => ({
@@ -138,10 +140,13 @@ beforeEach(() => {
 
 const noKey = () => localDialogue({ LOCAL_PHASE2: "true" })!;
 const failing = (fallback = vi.fn(approximateSpokenTokens)) => ({
-  count: vi.fn(async () => {
+  count: vi.fn(async (_text: string): Promise<number> => {
     throw new Error("counter unreachable");
   }),
-  settings: tokenCountSettings.parse({ counterRevision: "test" }),
+  settings: tokenCountSettings.parse({
+    counterRevision: "test",
+    retryDelayMs: 0,
+  }),
   fallback,
   executionReady: true,
 });
@@ -162,7 +167,7 @@ describe("local dialogue routes", () => {
     expect(hold.counts.mock.calls[0][6]).toBe(approximateSpokenTokens);
   });
 
-  it("counts admission without the fallback and marks the dispatch as dialogue", async () => {
+  it("passes the fallback to admission counting and marks the dispatch as dialogue", async () => {
     const dispatch = vi.fn(async () => {});
     const { http, fake } = app(dispatch);
     const res = await http
@@ -170,8 +175,8 @@ describe("local dialogue routes", () => {
       .set("Idempotency-Key", "dialogue-key-1")
       .send({ ...body, max_authorized_credits: "1000" });
     expect(res.status).toBe(202);
-    expect(hold.counts.mock.calls[0][6]).toBeUndefined();
-    expect(hold.counts.mock.calls[0][7]).toBeUndefined();
+    expect(hold.counts.mock.calls[0][6]).toBe(approximateSpokenTokens);
+    expect(hold.counts.mock.calls[0][7]).toEqual(expect.any(Function));
     expect(hold.admit).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(
       fake.pool,
@@ -198,7 +203,7 @@ describe("local dialogue routes", () => {
   });
 });
 
-describe("dialogue admission requires real counts", () => {
+describe("dialogue admission counting", () => {
   it("refuses a job in no-key mode before counting, holding or storing the key", async () => {
     const dispatch = vi.fn(async () => {});
     const { http, fake } = app(dispatch, noKey());
@@ -231,22 +236,96 @@ describe("dialogue admission requires real counts", () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
-  it("answers 503 without approximating when the counter fails at admission", async () => {
+  it("retries the counter three times, then admits on the upper-bound fallback", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     hold.counts.mockImplementationOnce(hold.real);
-    const dialogue = failing();
+    const dialogue = {
+      ...failing(),
+      settings: tokenCountSettings.parse({
+        counterRevision: "test",
+        retryDelayMs: 0,
+        concurrency: 1,
+      }),
+    };
     const dispatch = vi.fn(async () => {});
     const { http, fake } = app(dispatch, dialogue);
     const res = await admitJob(http, "dialogue-key-5");
+    expect(res.status).toBe(202);
+    // The first turn is tried once and retried three times; then both turns
+    // use the fallback.
+    expect(dialogue.count).toHaveBeenCalledTimes(4);
+    expect(dialogue.fallback).toHaveBeenCalledTimes(2);
+    expect(hold.admit).toHaveBeenCalledTimes(1);
+    expect(hold.admit.mock.calls[0][5]).toEqual(
+      body.input.turns.map(({ text }) => approximateSpokenTokens(text)),
+    );
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    // One claim for the first attempts and one per retry; no count is cached.
+    const written = writes(fake);
+    expect(
+      written.filter((text) => text.includes("tts_token_rate_limits")),
+    ).toHaveLength(4);
+    expect(
+      written.some((text) => /INSERT INTO tts_token_counts/.test(text)),
+    ).toBe(false);
+    expect(log).toHaveBeenCalledWith(
+      JSON.stringify({
+        event: "token_count_approximated",
+        turns: 2,
+        retries: 3,
+      }),
+    );
+    log.mockRestore();
+  });
+
+  it("admits with the real count when a retry succeeds", async () => {
+    hold.counts.mockImplementationOnce(hold.real);
+    const dialogue = failing();
+    dialogue.count
+      .mockRejectedValueOnce(new Error("blip"))
+      .mockRejectedValueOnce(new Error("blip"))
+      .mockResolvedValue(12);
+    const { http } = app(
+      vi.fn(async () => {}),
+      {
+        ...dialogue,
+        settings: tokenCountSettings.parse({
+          counterRevision: "test",
+          retryDelayMs: 0,
+          concurrency: 1,
+        }),
+      },
+    );
+    const res = await admitJob(http, "dialogue-key-7");
+    expect(res.status).toBe(202);
+    expect(dialogue.count).toHaveBeenCalledTimes(4);
+    expect(dialogue.fallback).not.toHaveBeenCalled();
+    expect(hold.admit.mock.calls[0][5]).toEqual([12, 12]);
+  });
+
+  it("answers 503, not a length error, when the fallback exceeds a limit", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    hold.counts.mockImplementationOnce(hold.real);
+    hold.admit.mockRejectedValueOnce(
+      new ApiError(400, "MODEL_INPUT_LIMIT", "Dialogue exceeds model limits"),
+    );
+    const dispatch = vi.fn(async () => {});
+    const { http } = app(dispatch, failing());
+    const res = await admitJob(http, "dialogue-key-8");
     expect(res.status).toBe(503);
     expect(res.body.error.code).toBe("TOKEN_COUNT_UNAVAILABLE");
-    expect(dialogue.count).toHaveBeenCalled();
-    expect(dialogue.fallback).not.toHaveBeenCalled();
-    expect(hold.admit).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
-    // Only the counter's own rate-limit claim is written; no count is cached.
-    expect(writes(fake)).toEqual([
-      expect.stringContaining("tts_token_rate_limits"),
-    ]);
+    log.mockRestore();
+  });
+
+  it("keeps the length error when the counts are real", async () => {
+    hold.admit.mockRejectedValueOnce(
+      new ApiError(400, "MODEL_INPUT_LIMIT", "Dialogue exceeds model limits"),
+    );
+    const { http } = app(vi.fn(async () => {}));
+    const res = await admitJob(http, "dialogue-key-9");
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("MODEL_INPUT_LIMIT");
   });
 
   it("admits with real counts from the counter", async () => {

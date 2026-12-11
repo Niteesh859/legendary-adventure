@@ -311,13 +311,13 @@ export type Phase2Dependencies = {
     count: SpokenTokenCounter;
     settings: TokenCountSettings;
     /**
-     * Local only: an uncached upper-bound count used when `count` fails.
-     * Estimates only; job admission never uses it.
+     * An uncached upper-bound count, never below the real one, used when
+     * `count` still fails after its retries (BILLING_PROTOCOL.md section 6).
      */
     fallback?: (text: string) => number;
     /**
-     * Every count is an upper-bound approximation (no counter key). Estimates
-     * still answer; job admission refuses with 503.
+     * No counter is configured (local, no key): every count is an
+     * approximation. Estimates still answer; job admission refuses with 503.
      */
     approximate?: boolean;
     executionReady?: boolean;
@@ -330,7 +330,7 @@ export type Phase2Dependencies = {
   scope: string;
 };
 
-/** Job admission refuses approximate counts (docs/BILLING_PROTOCOL.md §6). */
+/** Job admission needs a configured counter (docs/BILLING_PROTOCOL.md §6). */
 const inexactCount = () =>
   new ApiError(
     503,
@@ -558,8 +558,8 @@ export function phase2(options: Phase2Dependencies) {
         if (replay) return { kind: "replay" as const, result: replay };
         if (!dialogue?.executionReady)
           throw new ApiError(503, "UNAVAILABLE", "Admission is unavailable");
-        // Billing rule: only real counts admit a job. Approximations are for
-        // estimates. Refusing here holds nothing and leaves the key unused.
+        // Billing rule: admission needs a real counter. Without one, refusing
+        // here holds nothing and leaves the key unused.
         if (dialogue.approximate) throw inexactCount();
         await requireActiveProject(db, org, input.project_id?.toLowerCase());
         const price = await readDialoguePrice(db, input);
@@ -572,8 +572,9 @@ export function phase2(options: Phase2Dependencies) {
       });
       if (preflight.kind === "replay") result = preflight.result;
       else {
-        // No fallback: a counter failure answers 503 instead of admitting
-        // with approximate counts.
+        // After the counter's retries fail, the upper-bound fallback holds
+        // at least the real amount; settlement charges measured audio only.
+        let approximate = false;
         const counts = await countDialogueTurns(
           res.locals.pool,
           identity.org,
@@ -581,15 +582,19 @@ export function phase2(options: Phase2Dependencies) {
           config.digests,
           preflight.dialogue.count,
           preflight.dialogue.settings,
+          preflight.dialogue.fallback,
+          () => (approximate = true),
         );
-        result = await mutation(res.locals, (db) =>
-          admitDialogueJob(
-            db,
-            identity,
-            input,
-            config,
-            preflight.price,
-            counts,
+        result = await approximateLimit(approximate, () =>
+          mutation(res.locals, (db) =>
+            admitDialogueJob(
+              db,
+              identity,
+              input,
+              config,
+              preflight.price,
+              counts,
+            ),
           ),
         );
       }

@@ -186,7 +186,7 @@ Local enablement:
 - A new job gets its first wake straight from admission.
 - `scripts/local seed-dialogue` adds the schema 2 price with Gemini's 30 prebuilt voices. Voice names and descriptions were checked against Google's speech-generation page.
 - `scripts/local worker [--gemini]` runs every call and the finalization.
-- The frontend local mode serves a static `gemini-3.8-flash-tts` catalog, sends schema 2 requests, enforces 24 turns and the 16 KiB request limit, and exports MP3 up to 540 s.
+- The frontend local mode serves a static `gemini-3.8-flash-tts` catalog, sends schema 2 requests, enforces 24 turns (12 since Milestone 3D) and the 16 KiB request limit, and exports MP3 up to 540 s.
 
 Local checks passed:
 - Backend unit tests: 904. Phase 2 and Phase 3 PostgreSQL: 77, including 33 dialogue cases.
@@ -254,3 +254,16 @@ Checks:
 - Lambda 3 of 3; typecheck, lint, Prettier and Drizzle clean.
 
 Open before customers: the credit denomination decision (§1), deployed wiring, alerts (§5), the load test (§2), and the operator-run deploy and canary.
+
+### Operator decisions after Milestone 3D (2026-12-11)
+
+- Credits stay 1 credit = 1 paisa; existing balances are not converted. The price stays ₹5 per minute. Margins were checked at the January 2027 rates of $1/$18 per million tokens, which the local rate card already uses.
+- The monthly Gemini budget is $50 and must stay configurable. Production counting uses a separate API key in the same Google project.
+- Alerts go by email (SNS). Rollout starts with internal accounts. The operator-run paid canary is capped at $0.30 in total.
+- **12 turns per job, permanently** (`dialogueTurnCeiling`). A price may lower this, never raise it. The frontend enforces 12 turns and 12 speakers. With 12 turns a plan needs at most 6 calls; `maxCalls` stays 12.
+- **Counting retries and fallback** (BILLING_PROTOCOL.md §6 amendment):
+  - `countTokens` is retried three times per turn inside the request (200/400/800 ms), each retry claiming rate-limit quota, all within the request timeout.
+  - If it still fails, estimates and admission use the UTF-8 bytes + 8 upper bound, uncached.
+  - An upper bound over a limit answers 503 `TOKEN_COUNT_UNAVAILABLE`.
+  - No-key local mode still refuses admission.
+

@@ -57,8 +57,8 @@ test("DIALOGUE_LIMITS follow the backend's v2 rules", () => {
   assert.deepEqual(DIALOGUE_LIMITS, {
     max_chars: 16384,
     max_turn_chars: 8000,
-    max_turns: 24,
-    max_speakers: 24,
+    max_turns: 12,
+    max_speakers: 12,
     max_style_chars: 500,
     max_request_bytes: 16384,
   });
@@ -79,7 +79,7 @@ test("localCatalog offers Gemini 3.8 Flash TTS at 500 credits per minute", () =>
   assert.equal(model.credits_per_unit, "500");
   assert.deepEqual(model.limits, DIALOGUE_LIMITS);
   model.limits.max_turns = 1; // each call returns its own copy
-  assert.equal(localCatalog().services[0].models[0].limits.max_turns, 24);
+  assert.equal(localCatalog().services[0].models[0].limits.max_turns, 12);
 });
 
 test("localVoiceLibrary lists every Gemini voice as a classic multilingual voice", () => {

@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { ApiError } from "../../common/api-error.js";
@@ -11,6 +12,10 @@ export const tokenCountSettings = z.strictObject({
   concurrency: z.number().int().min(1).max(4).default(4),
   timeoutMs: z.number().int().min(1).max(12_000).default(12_000),
   ttlSeconds: z.number().int().min(1).max(600).default(600),
+  // Operator decision (2026-12-11): retry a failed count three times, with
+  // doubling delays, inside the same request and its timeout.
+  retries: z.number().int().min(0).max(5).default(3),
+  retryDelayMs: z.number().int().min(0).max(2_000).default(200),
   counterRevision: z.string().min(1).max(100),
 });
 export type TokenCountSettings = z.infer<typeof tokenCountSettings>;
@@ -25,7 +30,8 @@ export async function countDialogueTurns(
   keys: DigestKeys,
   count: SpokenTokenCounter,
   settings: TokenCountSettings,
-  // Local use only: an upper-bound estimate used when the counter fails.
+  // An upper-bound estimate (never below the real count) used once the
+  // counter has failed after its retries (BILLING_PROTOCOL.md section 6).
   // Its results are never written to the cache.
   fallback?: (text: string) => number,
   // Called when any turn's count came from the fallback.
@@ -67,8 +73,10 @@ export async function countDialogueTurns(
     );
 
   // Claim quota for each outbound request before contacting the counter.
-  const quota = await pool.query(
-    `INSERT INTO tts_token_rate_limits (org_id, window_start, requests)
+  const claim = async (requests: number) =>
+    !!(
+      await pool.query(
+        `INSERT INTO tts_token_rate_limits (org_id, window_start, requests)
      VALUES ($1, date_trunc('minute', statement_timestamp()), $2)
      ON CONFLICT (org_id) DO UPDATE SET
        requests = CASE WHEN tts_token_rate_limits.window_start < EXCLUDED.window_start
@@ -77,9 +85,10 @@ export async function countDialogueTurns(
      WHERE tts_token_rate_limits.window_start < EXCLUDED.window_start
         OR tts_token_rate_limits.requests + EXCLUDED.requests <= $3
      RETURNING org_id`,
-    [org, missing.length, settings.requestsPerMinute],
-  );
-  if (!quota.rowCount)
+        [org, requests, settings.requestsPerMinute],
+      )
+    ).rowCount;
+  if (!(await claim(missing.length)))
     throw new ApiError(
       429,
       "RATE_LIMITED",
@@ -92,7 +101,27 @@ export async function countDialogueTurns(
     AbortSignal.timeout(settings.timeoutMs),
   ]);
   let next = 0;
+  let retried = 0;
   const counted = new Set<string>();
+  // One turn's count, retried after a failure. Each retry is another outbound
+  // request, so it claims quota first; without quota the count fails.
+  const countWithRetries = async (text: string) => {
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        const tokens = await count(text, signal);
+        signal.throwIfAborted();
+        if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > 8192)
+          throw unavailable();
+        return tokens;
+      } catch (error) {
+        if (signal.aborted || attempt >= settings.retries) throw error;
+      }
+      await sleep(settings.retryDelayMs * 2 ** attempt, undefined, { signal });
+      if (!(await claim(1))) throw unavailable();
+      retried++;
+    }
+  };
   let onAbort: () => void = () => {};
   const deadline = new Promise<never>((_resolve, reject) => {
     onAbort = () => reject(unavailable());
@@ -106,10 +135,7 @@ export async function countDialogueTurns(
           while (next < missing.length) {
             signal.throwIfAborted();
             const [digest, text] = missing[next++];
-            const tokens = await count(text, signal);
-            signal.throwIfAborted();
-            if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > 8192)
-              throw unavailable();
+            const tokens = await countWithRetries(text);
             counts.set(digest, tokens);
             counted.add(digest);
           }
@@ -127,6 +153,7 @@ export async function countDialogueTurns(
       JSON.stringify({
         event: "token_count_approximated",
         turns: missing.length - counted.size,
+        retries: retried,
       }),
     );
   } finally {

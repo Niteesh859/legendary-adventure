@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   dialogueDefaults,
   dialogueRequest,
+  dialogueTurnCeiling,
   geminiDialoguePayload,
   type DialogueRequest,
 } from "../../src/modules/jobs/dialogue.js";
@@ -162,6 +163,27 @@ describe("version 2 dialogue planning", () => {
         now,
       ),
     ).toThrow(/model limits/);
+  });
+
+  it("allows 12 turns and refuses a 13th, even when a price allows more", () => {
+    expect(dialogueTurnCeiling).toBe(12);
+    expect(dialogueDefaults.maxTurns).toBe(12);
+    const twelve = script(...Array.from({ length: 12 }, (_, i) => "ab"[i % 2]));
+    const thirteen = script(
+      ...Array.from({ length: 13 }, (_, i) => "ab"[i % 2]),
+    );
+    expect(countableDialogue(twelve, price, now)).toBeDefined();
+    expect(() => countableDialogue(thirteen, price, now)).toThrow(
+      /model limits/,
+    );
+    const looser = { ...price, limits: { ...dialogueDefaults, maxTurns: 24 } };
+    expect(() => countableDialogue(thirteen, looser, now)).toThrow(
+      /model limits/,
+    );
+    const tighter = { ...price, limits: { ...dialogueDefaults, maxTurns: 6 } };
+    expect(() => countableDialogue(twelve, tighter, now)).toThrow(
+      /model limits/,
+    );
   });
 
   it("fails closed for mismatched counts or expired rates", () => {

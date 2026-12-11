@@ -352,7 +352,8 @@ it("rejects on counting failure, disabled execution and excess calls before hold
   expect(failure.body.error.code).toBe("TOKEN_COUNT_UNAVAILABLE");
 
   const over = await fixture(vi.fn(async () => 1));
-  over.input.input.speakers = Array.from({ length: 24 }, (_, index) => ({
+  // The 12-turn ceiling: 12 speakers, one turn each, pair up into 6 calls.
+  over.input.input.speakers = Array.from({ length: 12 }, (_, index) => ({
     id: `s${index}`,
     voice_id: "Kore",
   }));
@@ -360,7 +361,7 @@ it("rejects on counting failure, disabled execution and excess calls before hold
     speaker: id,
     text: "Same line.",
   }));
-  // Twelve calls exceed the configured limit of eleven, even with one token per turn.
+  // Six calls exceed a configured limit of five, even with one token per turn.
   const tighterVersion = await owner.query(
     "SELECT estimation_policy, pricing_rule_id FROM pricing_rule_ledger WHERE version=$1 AND estimation_policy->>'schema_version'='2' AND pricing_rule_id=(SELECT id FROM pricing_rules WHERE model=$2)",
     [version, model],
@@ -368,7 +369,7 @@ it("rejects on counting failure, disabled execution and excess calls before hold
   const row = tighterVersion.rows[0];
   const restrictive = {
     ...row.estimation_policy,
-    limits: { ...dialogueDefaults, maxCalls: 11 },
+    limits: { ...dialogueDefaults, maxCalls: 5 },
   };
   await owner.query(
     `INSERT INTO pricing_rule_ledger(pricing_rule_id,version,credits_per_unit,output_ms_per_input_token,

@@ -52,9 +52,9 @@ export type LocalDialogueCounting = {
 
 /**
  * Token counting for the local API. With a counter key it uses Gemini's
- * countTokens (a free, non-inference call). Estimates fall back to the
- * approximation, without caching it, when the call fails or times out;
- * job admission never uses approximate counts.
+ * countTokens (a free, non-inference call), retried three times. When it
+ * still fails or times out, estimates and admission fall back to the
+ * upper-bound approximation without caching it.
  * Without a key every count is approximate and cached under its own revision.
  * The deployed API must use a dedicated counter credential instead.
  */

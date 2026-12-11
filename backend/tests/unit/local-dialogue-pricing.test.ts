@@ -47,7 +47,7 @@ describe("localDialoguePolicy", () => {
     );
     expect(checkLocalDialoguePolicy(policy, NOW)).toBe(policy);
     expect(priceOf(policy).limits).toEqual({
-      maxTurns: 24,
+      maxTurns: 12,
       maxCalls: 12,
       continuationMinutes: 60,
     });
@@ -61,7 +61,7 @@ describe("localDialoguePolicy", () => {
     expect(exposure).toBeLessThanOrEqual(localPlatformBudget);
   });
 
-  it("holds the bound for a worst-case twelve-call dialogue", () => {
+  it("holds the bound for a worst-case twelve-turn dialogue", () => {
     const policy = localDialoguePolicy(NOW);
     const price = priceOf(policy);
     const speakers = ["a", "b", "c", "d", "e", "f"];
@@ -74,20 +74,21 @@ describe("localDialoguePolicy", () => {
           id,
           voice_id: geminiVoices[index],
         })),
-        turns: Array.from({ length: 24 }, (_, index) => ({
+        turns: Array.from({ length: 12 }, (_, index) => ({
           speaker: speakers[index % 6],
           text: "Line " + index,
         })),
       },
     });
-    // 24 turns of 40 tokens: 960 in total and 160 per speaker, two speakers per call.
+    // 12 turns of 81 tokens: 972 in total and 162 per speaker. Two speakers
+    // per call make 6 calls, the most 12 turns can need.
     const { snapshot } = estimateDialogue(
       request,
       price,
-      Array(24).fill(40),
+      Array(12).fill(81),
       NOW,
     );
-    expect(snapshot.calls).toHaveLength(12);
+    expect(snapshot.calls).toHaveLength(6);
     const exposure = BigInt(snapshot.estimated_provider_micro_usd);
     expect(exposure).toBeLessThanOrEqual(maxJobExposure(policy));
   });
