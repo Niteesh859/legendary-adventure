@@ -263,6 +263,7 @@ export function createWorkerHandler(
                     LedgerMismatch:
                       invariants.wallet_mismatches +
                       invariants.budget_mismatches,
+                    UnknownAttempts: invariants.unknown_attempts,
                   }
                 : {}),
             });

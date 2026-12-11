@@ -150,7 +150,11 @@ export const STEP_NAMES = [
 ] as const;
 
 /** Metric line of the maintenance run (Function 18), without the timestamp check. */
-export function maintenanceMetric(env: string, ledgerMismatch: number) {
+export function maintenanceMetric(
+  env: string,
+  ledgerMismatch: number,
+  unknownAttempts = 0,
+) {
   return {
     _aws: {
       Timestamp: expect.any(Number),
@@ -161,6 +165,7 @@ export function maintenanceMetric(env: string, ledgerMismatch: number) {
           Metrics: [
             { Name: "MaintenanceSucceeded", Unit: "Count" },
             { Name: "LedgerMismatch", Unit: "Count" },
+            { Name: "UnknownAttempts", Unit: "Count" },
           ],
         },
       ],
@@ -168,6 +173,7 @@ export function maintenanceMetric(env: string, ledgerMismatch: number) {
     Environment: env,
     MaintenanceSucceeded: 1,
     LedgerMismatch: ledgerMismatch,
+    UnknownAttempts: unknownAttempts,
   };
 }
 
