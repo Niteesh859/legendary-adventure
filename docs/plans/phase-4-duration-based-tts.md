@@ -146,3 +146,24 @@ The local adapter submits the planner's single ordered call with its exact outpu
 Review found that malformed output fields could discard valid usage and that transport used the whole-job bound for every call. Usage is now read independently. The remaining-frame allowance bounds response bytes and PCM, and a one-frame overflow retains complete usage. An oversized response with unreadable usage remains unknown. The 39-test targeted rerun passed. Independent re-review requested.
 
 Independent re-review cleared both findings. Resume at fenced Worker checkpoint storage, recovery, ordered WAV assembly, and final credit settlement. Run the complete local release checks and independent review before preparing Sydney dev-preview deployment.
+
+## Milestone 3B Worker storage, recovery and settlement
+
+Operator decisions: speech is generated as up to 12 sequential calls of at most two speakers each, because single-request multi-speaker generation supports at most two prebuilt voices. The Worker joins the calls into one WAV. Billing still uses the measured final duration under the protocol. Returned audio is assumed not to be corrupt, so no corrupt-output path is modelled. If a metered call's segment is missing from storage after a crash, the job is refunded at once. If the segment is present, the job resumes. The executor runs only locally, behind `LOCAL_DIALOGUE_WORKER_ENABLED=true` with mock providers and live generation off. The deployed handler stays unwired.
+
+Migration `0021_dialogue_output_finalization.sql` adds three functions. `claim_dialogue_output` takes a fresh output fence over an expired lease. It works in checkpoint mode for the first METERED call, or in finalize mode once every call is READY and the attempt succeeded. `fail_dialogue_output` rejects a missing segment and releases the hold. `settle_dialogue_output` checks the verified WAV's bytes, SHA-256 and frame total against the READY checkpoints. It then charges `min(hold, ceil(frames × credits_per_unit / 1,440,000))`, writes the SETTLE ledger entry and VERIFIED_WAV asset, and completes the job in one transaction.
+
+`recover_dialogue_execution` and the repair sweep give stored output one reconciliation window, measured from the end of its last lease and capped at one window after the continuation deadline. The execution configuration now rejects a Worker lease longer than one reconciliation window, so a lease taken just before the deadline always ends before that cap.
+
+The Worker writes each segment to `calls/NNN.wav` with a conditional put and reads it back to verify. It assembles `original.wav` in ordinal order and verifies it by readback. It then writes a schema version 2 manifest before settling. Segment cleanup is best-effort. The storage inventory keeps segments for live jobs and removes terminal orphans after one hour.
+
+Final local checks passed: 780 unit tests and 73 PostgreSQL tests across Phase 2 and Phase 3, including 29 dialogue cases. The dialogue cases cover executor end-to-end runs with mocked Gemini, stored-segment recovery, immediate refund without a second provider call, the hold cap and the lease-anchored window. Also passed: Lambda bundling, TypeScript, ESLint, Prettier and Drizzle validation. Run one file at a time with `--no-file-parallelism`, the integration suite passed 191 of 192. The one failure needs the separate root-compose PostgreSQL on port 55432, which was not started. A parallel run fails about a dozen tests, because the files share provider and budget rows in the stack database.
+
+Independent review found that the output window was measured from the continuation deadline, not the lease. Re-review then found that the cap could fall before a long lease ended. Both are fixed and covered by the new PostgreSQL and unit cases.
+
+Release gates before Sydney dev-preview:
+
+- The DLQ terminal path refunds without checking storage.
+- Measure the 4-second S3 client timeout against a 26 MB final put, and the memory used by in-memory assembly.
+- Confirm deployed IAM returns 404 for a missing segment. Without `s3:ListBucket` S3 returns 403, which currently throws and retries instead of refunding.
+- The inventory classification SQL is not yet exercised on real PostgreSQL.

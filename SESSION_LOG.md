@@ -539,3 +539,33 @@ The 2B reviewer flagged DLQ refunds and audit, recovery starvation, paused dispa
 Independent re-review cleared 2B after one-row recovery fairness and owner-only audit receipt insertion fixes. The final local regression again passed 79 tests. Started the adapter and WAV slice with mocked Gemini transport, ordered capped calls, preserved metering for unusable output, and exact native PCM bounds. The 38 focused unit and loopback tests passed, plus typecheck, targeted lint and whitespace checks. Adapter review is pending. No deployed handler is wired to it.
 
 The adapter reviewer found loss of valid usage on malformed output and a missing per-call remaining-frame bound. Fixed both. All 39 targeted tests passed on rerun, alongside typecheck, lint and whitespace checks. Independent re-review cleared both findings. Resume with fenced Worker checkpoints, WAV assembly, and final credit settlement.
+
+### 2026-12-11 — Dialogue Worker storage, recovery and settlement
+
+Worked on branch `feat/dialogue-worker-finalize` from `origin/main` `0ce8635`. The operator confirmed several decisions:
+
+- Speech uses multiple calls of at most two speakers each, joined into one WAV. The two-speaker limit was checked against the Gemini speech generation documentation.
+- No corrupt-output handling.
+- After a crash, storage is checked first: a missing segment is refunded at once, a present segment resumes the job.
+- The executor is wired locally only.
+
+Added migration `0021` with fenced output claim, missing-segment refund and verified settlement. Added the Worker executor, a deterministic mock provider, a local-only handler flag, and segment-aware purge and inventory.
+
+Independent review flagged a window measured from the continuation deadline and a cap that a long lease could overrun. Fixed both: the window is now anchored to the lease, and the configuration requires the lease to fit inside one window.
+
+Final local runs passed:
+
+- 780 unit tests
+- 73 Phase 2 and Phase 3 PostgreSQL tests, including 29 dialogue cases
+- Lambda bundling, typecheck, lint, Prettier and Drizzle checks
+
+Run one file at a time, the integration suite passed 191 of 192. The one failure needs the root-compose PostgreSQL on port 55432. A parallel run interferes through shared provider and budget rows.
+
+Release gates before Sydney dev-preview:
+
+- DLQ refund without a storage check
+- S3 timeout and assembly memory
+- IAM 403 for missing keys
+- Inventory SQL on real PostgreSQL
+
+These are recorded in the plan. No AWS access, paid provider call, deployment or push ran.
