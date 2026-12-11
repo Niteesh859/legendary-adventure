@@ -208,9 +208,58 @@ function ttsInput(input: any) {
   return { text: turn.text, voice_id: voice, ...(style ? { style } : {}) };
 }
 
-function ttsRequest(body: any) {
+type GenerationEstimateBody =
+  operations["estimateGeneration"]["requestBody"]["content"]["application/json"];
+type DialogueEstimateBody = Extract<
+  GenerationEstimateBody,
+  { schema_version: 2 }
+>;
+
+function ttsRequest(body: any): GenerationEstimateBody {
   if (body?.service !== "tts")
     fail(409, "MODEL_DISABLED", "This service is unavailable.");
+  if (body.schema_version === 2) {
+    if (!LOCAL || body.model !== "gemini-3.8-flash-tts")
+      return notSupported("Dialogue generation");
+    const input = body.input as {
+      speakers?: { name: string; voice_id?: string }[];
+      turns?: { speaker: string; text: string; style?: string }[];
+    };
+    const speakers = new Map<
+      string,
+      DialogueEstimateBody["input"]["speakers"][number]
+    >();
+    const turns = (input?.turns ?? [])
+      .filter((turn) => turn.text.trim())
+      .map((turn) => {
+        const voiceId = input.speakers?.find(
+          ({ name }) => name === turn.speaker,
+        )?.voice_id;
+        if (!voiceId)
+          return fail(
+            400,
+            "VALIDATION_FAILED",
+            "Choose a voice for each speaker.",
+          );
+        if (!speakers.has(turn.speaker))
+          speakers.set(turn.speaker, {
+            id: `speaker-${speakers.size + 1}`,
+            voice_id: voiceId,
+          });
+        return {
+          speaker: speakers.get(turn.speaker)!.id,
+          text: turn.text,
+          ...(turn.style?.trim() ? { style: turn.style } : {}),
+        };
+      });
+    return {
+      schema_version: 2,
+      service: "tts",
+      model: "gemini-3.8-flash-tts",
+      input: { speakers: [...speakers.values()], turns },
+      ...(body.project_id ? { project_id: body.project_id } : {}),
+    };
+  }
   return {
     service: "tts",
     model: body.model,

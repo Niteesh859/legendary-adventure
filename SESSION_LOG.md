@@ -519,3 +519,23 @@ Completed takes in Speak and active assets in Audio clips now share the same Cli
 ### 2026-12-11 — Oldest Speak take menu
 
 The oldest take's downward-opening menu extended past the scrolling Takes list. The last card now opens its menu upward. The local Next build, `git diff --check` and headless Chromium smoke passed, including the newest and oldest take menus and rename, trash and restore of the oldest take. No deployment ran.
+
+### 2026-12-11 — Duration-based dialogue plan approval
+
+Recorded the operator's billing clarifications in BILLING_PROTOCOL.md, the duration-based implementation plan, PROJECT_CONTEXT.md and ADR 0004. Chose the Gemini model-specific countTokens path for spoken text, subject to exact-model support, credential isolation, quota and latency evidence. Proposed configurable defaults of 24 turns, 12 calls and a 60-minute continuation deadline. Kept a separate 540-second measured final WAV bound and no universal 120-second provider WAV limit. Recorded required independent read-only review and re-review after each milestone. Public provider and AWS docs reviewed. No code, migration, AWS configuration, provider call, or deployment ran. `git diff --check` passed.
+
+### 2026-12-11 — Gemini TTS non-inference token probe
+
+The operator approved configurable defaults of 24 turns, 12 provider calls and a 60-minute continuation deadline. Used the configured local credential for exact-model metadata and synthetic countTokens calls. Metadata advertised counting and the 8,192/16,384 model limits. Seventeen successful token-count requests took 144–332 ms. English repeat, punctuation, Hindi, Telugu, Japanese and French normalization results are recorded in the plan. Native Interactions envelopes returned 400, and supported GenerateContent speech metadata variants all returned the text-only total of 12. Full-payload token verification is incomplete. Documented cache reuse, rate limits and admission failure paths. No generation, AWS access, configuration mutation, deployment or implementation ran.
+
+### 2026-12-11 — Duration-based dialogue local implementation checkpoint
+
+Baseline `4ae577c` verified with `git status --short` and `git log -1 --oneline`. Preserved the worktree. Updated the billing protocol, ADR and plan with the approved 8,192-token input exposure model and removal of the 6,963-token full-payload guard. Independent reviews cleared the ordered planner, quote and admission, organization-scoped token counts, and fenced provider accounting.
+
+Migration `0019` and the Worker injection cover continuation wakes, DLQ and audited late provider costs. The focused dialogue file passed 19 PostgreSQL tests. The Phase 3 directory and selected dialogue and Gemini units passed 76 tests after Lambda bundling. Backend typecheck and targeted ESLint passed. Independent 2B review was requested. Worker execution, verified WAV assembly and local end-to-end acceptance remain open. No live configuration, paid audio, deployment, commit or push ran.
+
+The 2B reviewer flagged DLQ refunds and audit, recovery starvation, paused dispatch, runtime actor impersonation and gaps in the tests. Fixed these locally and requested independent re-review. The bundled regression rerun passed 79 tests including 22 dialogue PostgreSQL cases. Typecheck, targeted lint and whitespace checks passed. The runtime role cannot execute late-cost reconciliation.
+
+Independent re-review cleared 2B after one-row recovery fairness and owner-only audit receipt insertion fixes. The final local regression again passed 79 tests. Started the adapter and WAV slice with mocked Gemini transport, ordered capped calls, preserved metering for unusable output, and exact native PCM bounds. The 38 focused unit and loopback tests passed, plus typecheck, targeted lint and whitespace checks. Adapter review is pending. No deployed handler is wired to it.
+
+The adapter reviewer found loss of valid usage on malformed output and a missing per-call remaining-frame bound. Fixed both. All 39 targeted tests passed on rerun, alongside typecheck, lint and whitespace checks. Independent re-review cleared both findings. Resume with fenced Worker checkpoints, WAV assembly, and final credit settlement.

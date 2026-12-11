@@ -530,6 +530,8 @@ On 2026-12-11 the operator approved a separate one-time R5 exception and confirm
 
 ## Final review and disposition
 
+The separate duration-based dialogue change remains local. Complete the [dialogue implementation and reviews](plans/phase-4-duration-based-tts.md) before preparing the operator deployment. A dialogue canary requires a fresh job selection, explicit spend approval and provider output-cap evidence.
+
 - **Recorded as passed.** Phase 4 repository independent re-review, Sydney preview deployment at 512 MB, Worker maintenance and private-bucket inventory, scoped browser reads and origin checks from localhost, SNS delivery, and the frontend's local build and browser/API acceptance. See the [review evidence](plans/phase-4-gemini-tts.md#repository-closeout) and [frontend API audit](frontend-auth-handoff.md#frontend-api-coverage-audit).
 - **Hosted job evidence recorded.** Job and attempt, credit settlement, application-metered expense, WAV integrity, timestamp-correlated Worker REPORT, signed-in localhost playback and download, and control reset are recorded above. Project tier and quota inventory, late cost reconciliation and independent review remain open. Invoice matching was deferred.
 - **Pending hosted frontend closeout.** Record the stable Vercel domain and deployed revision, browser OAuth and logout, API preflight and workspace reads, and direct WAV playback or download from S3. Apply the proposed allowlist entries through the operator. Registration and Google federation remain outside this staged frontend milestone.

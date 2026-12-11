@@ -1275,7 +1275,15 @@ test("recovers an immutable checkpoint after settlement rollback without resubmi
         status: "dispatch_maintenance",
         output: { deferred: 0 },
       });
-      return (run as { output: { completed: number } }).output.completed;
+      if (
+        run.status !== "dispatch_maintenance" ||
+        !("output" in run) ||
+        !run.output ||
+        typeof run.output !== "object" ||
+        !("completed" in run.output)
+      )
+        throw new Error("Expected dispatch maintenance result");
+      return run.output.completed;
     });
     expect(counts.sort()).toEqual([0, 1]);
   } finally {

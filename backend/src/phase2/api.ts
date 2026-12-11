@@ -5,8 +5,13 @@ import type { Pool, PoolClient } from "pg";
 import { transaction } from "../database/client.js";
 import { ApiError } from "../common/api-error.js";
 import {
+  admitDialogueJob,
   admitJob,
   estimateJob,
+  readDialoguePrice,
+  recheckDialoguePrice,
+  replayDialogue,
+  requireActiveProject,
   type AdmissionConfig,
 } from "../modules/jobs/admission.js";
 import {
@@ -16,7 +21,18 @@ import {
   idempotencyKey,
   normalizeContent,
   normalizeRequest,
+  positiveDecimal,
 } from "../modules/jobs/contracts.js";
+import { dialogueRequest } from "../modules/jobs/dialogue.js";
+import {
+  countableDialogue,
+  estimateDialogue,
+} from "../modules/pricing/dialogue-estimate.js";
+import {
+  countDialogueTurns,
+  type TokenCountSettings,
+} from "../modules/pricing/token-counts.js";
+import type { SpokenTokenCounter } from "../integrations/gemini/count-tokens.js";
 import { manualCreditGrant } from "../modules/credits/grants.js";
 import {
   adminAccount,
@@ -282,6 +298,11 @@ export type Phase2Dependencies = {
   database?: () => Promise<Pool | undefined>;
   dispatch?: (pool: Pool, org: string, job: string) => Promise<void>;
   admission?: () => Promise<AdmissionConfig | undefined>;
+  dialogue?: {
+    count: SpokenTokenCounter;
+    settings: TokenCountSettings;
+    executionReady?: boolean;
+  };
   signWav?: (key: string) => Promise<string>;
   currentClaims: () => unknown;
   resolveEmail?: (token: string, subject: string) => Promise<string | null>;
@@ -405,6 +426,39 @@ export function phase2(options: Phase2Dependencies) {
     res.json(result.rows[0]);
   });
   router.post("/orgs/:orgId/estimates", async (req, res) => {
+    if (req.body?.schema_version === 2) {
+      const input = dialogueRequest.parse(req.body);
+      const config = await options.admission?.();
+      const dialogue = options.dialogue;
+      if (!config || !dialogue)
+        throw new ApiError(503, "UNAVAILABLE", "Estimation is unavailable");
+      const prepared = await mutation(res.locals, async (db, org) => {
+        await requireActiveProject(db, org, input.project_id?.toLowerCase());
+        const price = await readDialoguePrice(db, input);
+        return { price, request: countableDialogue(input, price.policy) };
+      });
+      const counts = await countDialogueTurns(
+        res.locals.pool,
+        res.locals.org,
+        prepared.request,
+        config.digests,
+        dialogue.count,
+        dialogue.settings,
+      );
+      res.json(
+        await mutation(res.locals, async (db, org) => {
+          await requireActiveProject(db, org, prepared.request.project_id);
+          const current = await recheckDialoguePrice(
+            db,
+            prepared.request,
+            prepared.price,
+          );
+          return estimateDialogue(prepared.request, current.policy, counts)
+            .quote;
+        }),
+      );
+      return;
+    }
     const input = normalizeRequest(estimateRequest.parse(req.body));
     if (!(await options.admission?.()))
       throw new ApiError(503, "UNAVAILABLE", "Estimation is unavailable");
@@ -413,14 +467,74 @@ export function phase2(options: Phase2Dependencies) {
     );
   });
   router.post("/orgs/:orgId/jobs", async (req, res) => {
-    const input = admissionRequest.parse(req.body);
+    const request =
+      req.body?.schema_version === 2
+        ? {
+            kind: "dialogue" as const,
+            input: dialogueRequest
+              .extend({ max_authorized_credits: positiveDecimal })
+              .parse(req.body),
+          }
+        : { kind: "legacy" as const, input: admissionRequest.parse(req.body) };
     const key = idempotencyKey.parse(req.get("Idempotency-Key"));
     const config = await options.admission?.();
     if (!config)
       throw new ApiError(503, "UNAVAILABLE", "Admission is unavailable");
-    const result = await mutation(res.locals, (db, org) =>
-      admitJob(db, { org, user: res.locals.user.id, key }, input, config),
-    );
+
+    const identity = {
+      org: res.locals.org as string,
+      user: (res.locals.user as User).id,
+      key,
+    };
+    let result;
+    if (request.kind === "dialogue") {
+      const { input } = request;
+      const dialogue = options.dialogue;
+      const preflight = await mutation(res.locals, async (db, org) => {
+        const replay = await replayDialogue(
+          db,
+          identity,
+          input,
+          config.digests,
+        );
+        if (replay) return { kind: "replay" as const, result: replay };
+        if (!dialogue?.executionReady)
+          throw new ApiError(503, "UNAVAILABLE", "Admission is unavailable");
+        await requireActiveProject(db, org, input.project_id?.toLowerCase());
+        const price = await readDialoguePrice(db, input);
+        return {
+          kind: "new" as const,
+          price,
+          request: countableDialogue(input, price.policy),
+          dialogue,
+        };
+      });
+      if (preflight.kind === "replay") result = preflight.result;
+      else {
+        const counts = await countDialogueTurns(
+          res.locals.pool,
+          identity.org,
+          preflight.request,
+          config.digests,
+          preflight.dialogue.count,
+          preflight.dialogue.settings,
+        );
+        result = await mutation(res.locals, (db) =>
+          admitDialogueJob(
+            db,
+            identity,
+            input,
+            config,
+            preflight.price,
+            counts,
+          ),
+        );
+      }
+    } else {
+      result = await mutation(res.locals, (db) =>
+        admitJob(db, identity, request.input, config),
+      );
+    }
     if (result.newlyAccepted && options.dispatch) {
       try {
         await options.dispatch(

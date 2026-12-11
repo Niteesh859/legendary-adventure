@@ -16,6 +16,7 @@ import {
   primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { DialogueRequest } from "../modules/jobs/dialogue.js";
 import type { OriginalGenerationInput } from "../modules/jobs/contracts.js";
 
 export const organizations = pgTable(
@@ -288,7 +289,13 @@ export const jobs = pgTable(
     requestedBy: uuid("requested_by").notNull(),
     service: text().notNull(),
     normalizedInput: jsonb("normalized_input"),
-    originalInput: jsonb("original_input").$type<OriginalGenerationInput>(),
+    dialogueContinueUntil: timestamp("dialogue_continue_until", {
+      withTimezone: true,
+    }),
+    originalInput: jsonb("original_input").$type<
+      | OriginalGenerationInput
+      | { schema_version: 2; input: DialogueRequest["input"]; model_id: string }
+    >(),
     requestDigest: text("request_digest").notNull(),
     digestKeyVersion: integer("digest_key_version").notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
@@ -949,4 +956,71 @@ export const storageInventory = pgTable(
     state: jsonb().default({}).notNull(),
   },
   () => [check("storage_inventory_singleton_ck", sql`id = 'workspace'`)],
+);
+
+export const ttsTokenCounts = pgTable(
+  "tts_token_counts",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    digest: text().notNull(),
+    tokens: integer().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.orgId, table.digest] }),
+    index("tts_token_counts_expiry_idx").on(table.expiresAt),
+    check("tts_token_counts_digest_check", sql`digest ~ '^[0-9a-f]{64}$'`),
+    check("tts_token_counts_tokens_check", sql`tokens BETWEEN 1 AND 8192`),
+  ],
+);
+
+export const ttsTokenRateLimits = pgTable(
+  "tts_token_rate_limits",
+  {
+    orgId: uuid("org_id")
+      .primaryKey()
+      .references(() => organizations.id),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    requests: integer().notNull(),
+  },
+  () => [check("tts_token_rate_limits_requests_check", sql`requests > 0`)],
+);
+
+export const dialogueCalls = pgTable(
+  "dialogue_calls",
+  {
+    attemptId: uuid("attempt_id").notNull(),
+    jobId: uuid("job_id").notNull(),
+    ordinal: integer().notNull(),
+    state: text().default("PLANNED").notNull(),
+    holdMicroUsd: bigint("hold_micro_usd", { mode: "bigint" }).notNull(),
+    actualMicroUsd: bigint("actual_micro_usd", { mode: "bigint" }),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    frames: integer(),
+    sha256: text(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.attemptId, table.ordinal] }),
+    foreignKey({
+      columns: [table.attemptId, table.jobId],
+      foreignColumns: [jobAttempts.id, jobAttempts.jobId],
+    }),
+    check("dialogue_calls_ordinal_check", sql`ordinal BETWEEN 0 AND 99`),
+    check("dialogue_calls_hold_check", sql`hold_micro_usd > 0`),
+    check("dialogue_calls_actual_check", sql`actual_micro_usd >= 0`),
+    check(
+      "dialogue_calls_state_check",
+      sql`state IN ('PLANNED','SUBMITTING','METERED','READY','REJECTED','UNKNOWN','CANCELLED')`,
+    ),
+    check(
+      "dialogue_calls_checkpoint_check",
+      sql`
+      (state = 'READY' AND frames IS NOT NULL AND frames BETWEEN 1 AND 12960000 AND sha256 IS NOT NULL AND sha256 ~ '^[0-9a-f]{64}$')
+      OR (state <> 'READY' AND frames IS NULL AND sha256 IS NULL)
+    `,
+    ),
+  ],
 );

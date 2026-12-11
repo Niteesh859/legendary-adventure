@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DialogueRequest } from "./dialogue.js";
 
 export const maxPgBigint = 9_223_372_036_854_775_807n;
 export const positiveDecimal = z
@@ -62,6 +63,9 @@ export const creditGrantResponse = z.object({
 
 export type EstimateRequest = z.infer<typeof estimateRequest>;
 export type AdmissionRequest = z.infer<typeof admissionRequest>;
+export type DialogueAdmissionRequest = DialogueRequest & {
+  max_authorized_credits: string;
+};
 
 export const ttsWavMimeType = "audio/wav";
 

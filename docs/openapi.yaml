@@ -3922,45 +3922,119 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                project_id:
-                  type: string
-                  format: uuid
-                service:
-                  type: string
-                  enum:
-                    - tts
-                model:
-                  type: string
-                  pattern: ^[A-Za-z0-9._-]{1,100}$
-                input:
-                  type: object
+              anyOf:
+                - type: object
                   properties:
-                    text:
+                    project_id:
                       type: string
-                      minLength: 1
-                      maxLength: 8000
-                    voice_id:
+                      format: uuid
+                    service:
+                      type: string
+                      enum:
+                        - tts
+                    model:
                       type: string
                       pattern: ^[A-Za-z0-9._-]{1,100}$
-                    style:
+                    input:
+                      type: object
+                      properties:
+                        text:
+                          type: string
+                          minLength: 1
+                          maxLength: 8000
+                        voice_id:
+                          type: string
+                          pattern: ^[A-Za-z0-9._-]{1,100}$
+                        style:
+                          type: string
+                          minLength: 1
+                          maxLength: 500
+                      required:
+                        - text
+                        - voice_id
+                      additionalProperties: false
+                    max_authorized_credits:
                       type: string
-                      minLength: 1
-                      maxLength: 500
+                      pattern: ^[1-9][0-9]{0,18}$
                   required:
-                    - text
-                    - voice_id
+                    - service
+                    - model
+                    - input
+                    - max_authorized_credits
                   additionalProperties: false
-                max_authorized_credits:
-                  type: string
-                  pattern: ^[1-9][0-9]{0,18}$
-              required:
-                - service
-                - model
-                - input
-                - max_authorized_credits
-              additionalProperties: false
+                - type: object
+                  properties:
+                    schema_version:
+                      type: number
+                      enum:
+                        - 2
+                    service:
+                      type: string
+                      enum:
+                        - tts
+                    model:
+                      type: string
+                      enum:
+                        - gemini-3.8-flash-tts
+                    project_id:
+                      type: string
+                      format: uuid
+                    input:
+                      type: object
+                      properties:
+                        speakers:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                                pattern: ^[a-zA-Z0-9_-]{1,32}$
+                              voice_id:
+                                type: string
+                                pattern: ^[a-zA-Z0-9_-]{1,100}$
+                            required:
+                              - id
+                              - voice_id
+                            additionalProperties: false
+                          minItems: 1
+                          maxItems: 100
+                        turns:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              speaker:
+                                type: string
+                                pattern: ^[a-zA-Z0-9_-]{1,32}$
+                              text:
+                                type: string
+                                minLength: 1
+                                maxLength: 8000
+                              style:
+                                type: string
+                                minLength: 1
+                                maxLength: 500
+                            required:
+                              - speaker
+                              - text
+                            additionalProperties: false
+                          minItems: 1
+                          maxItems: 100
+                      required:
+                        - speakers
+                        - turns
+                      additionalProperties: false
+                    max_authorized_credits:
+                      type: string
+                      pattern: ^[1-9][0-9]{0,18}$
+                  required:
+                    - schema_version
+                    - service
+                    - model
+                    - input
+                    - max_authorized_credits
+                  additionalProperties: false
       responses:
         "202":
           description: Durable admission or authorized replay
@@ -4119,6 +4193,29 @@ paths:
                           - estimated_credits
                           - max_credits
                           - pricing_version
+                    required:
+                      - code
+                      - message
+                      - request_id
+                required:
+                  - error
+        "429":
+          description: Token counting rate limited
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                      request_id:
+                        type: string
+                        format: uuid
                     required:
                       - code
                       - message
@@ -4867,41 +4964,111 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                project_id:
-                  type: string
-                  format: uuid
-                service:
-                  type: string
-                  enum:
-                    - tts
-                model:
-                  type: string
-                  pattern: ^[A-Za-z0-9._-]{1,100}$
-                input:
-                  type: object
+              anyOf:
+                - type: object
                   properties:
-                    text:
+                    project_id:
                       type: string
-                      minLength: 1
-                      maxLength: 8000
-                    voice_id:
+                      format: uuid
+                    service:
+                      type: string
+                      enum:
+                        - tts
+                    model:
                       type: string
                       pattern: ^[A-Za-z0-9._-]{1,100}$
-                    style:
-                      type: string
-                      minLength: 1
-                      maxLength: 500
+                    input:
+                      type: object
+                      properties:
+                        text:
+                          type: string
+                          minLength: 1
+                          maxLength: 8000
+                        voice_id:
+                          type: string
+                          pattern: ^[A-Za-z0-9._-]{1,100}$
+                        style:
+                          type: string
+                          minLength: 1
+                          maxLength: 500
+                      required:
+                        - text
+                        - voice_id
+                      additionalProperties: false
                   required:
-                    - text
-                    - voice_id
+                    - service
+                    - model
+                    - input
                   additionalProperties: false
-              required:
-                - service
-                - model
-                - input
-              additionalProperties: false
+                - type: object
+                  properties:
+                    schema_version:
+                      type: number
+                      enum:
+                        - 2
+                    service:
+                      type: string
+                      enum:
+                        - tts
+                    model:
+                      type: string
+                      enum:
+                        - gemini-3.8-flash-tts
+                    project_id:
+                      type: string
+                      format: uuid
+                    input:
+                      type: object
+                      properties:
+                        speakers:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                                pattern: ^[a-zA-Z0-9_-]{1,32}$
+                              voice_id:
+                                type: string
+                                pattern: ^[a-zA-Z0-9_-]{1,100}$
+                            required:
+                              - id
+                              - voice_id
+                            additionalProperties: false
+                          minItems: 1
+                          maxItems: 100
+                        turns:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              speaker:
+                                type: string
+                                pattern: ^[a-zA-Z0-9_-]{1,32}$
+                              text:
+                                type: string
+                                minLength: 1
+                                maxLength: 8000
+                              style:
+                                type: string
+                                minLength: 1
+                                maxLength: 500
+                            required:
+                              - speaker
+                              - text
+                            additionalProperties: false
+                          minItems: 1
+                          maxItems: 100
+                      required:
+                        - speakers
+                        - turns
+                      additionalProperties: false
+                  required:
+                    - schema_version
+                    - service
+                    - model
+                    - input
+                  additionalProperties: false
       responses:
         "200":
           description: Success
@@ -5017,6 +5184,29 @@ paths:
                   - error
         "409":
           description: Request rejected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                      request_id:
+                        type: string
+                        format: uuid
+                    required:
+                      - code
+                      - message
+                      - request_id
+                required:
+                  - error
+        "429":
+          description: Token counting rate limited
           content:
             application/json:
               schema:

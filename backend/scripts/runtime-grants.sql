@@ -23,3 +23,14 @@ GRANT SELECT ON platform_budgets TO film_runtime;
 GRANT SELECT (budget_month,actual_cost_micro_usd,exposure_micro_usd) ON job_attempts TO film_runtime;
 GRANT UPDATE (is_active, email) ON users TO film_runtime;
 GRANT UPDATE ON organizations, projects, assets TO film_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON tts_token_counts TO film_runtime;
+GRANT SELECT, INSERT, UPDATE ON tts_token_rate_limits TO film_runtime;
+GRANT EXECUTE ON FUNCTION lock_dialogue_pricing_rule(uuid) TO film_runtime;
+GRANT EXECUTE ON FUNCTION begin_dialogue_call(uuid,integer,bigint),
+  record_dialogue_call(uuid,uuid,uuid,integer,text,integer,integer,integer),
+  checkpoint_dialogue_call(uuid,uuid,uuid,integer,integer,text), recover_dialogue_execution(uuid,integer) TO film_runtime;
+GRANT SELECT (attempt_id,state,hold_micro_usd,actual_micro_usd) ON dialogue_calls TO film_runtime;
+GRANT SELECT (estimated_cost_micro_usd) ON job_attempts TO film_runtime;
+GRANT EXECUTE ON FUNCTION claim_dialogue_wake(uuid,integer), record_dialogue_wake(uuid,timestamptz),
+  defer_dialogue_recovery(uuid), resolve_dialogue_dead_letter(uuid) TO film_runtime;
+GRANT SELECT (ordinal) ON dialogue_calls TO film_runtime;

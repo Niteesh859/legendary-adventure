@@ -198,6 +198,9 @@ Use organization-scoped jobs, estimates, history and assets with optional projec
 
 See [ADR 0003](docs/adr/0003-optional-projects-wav-retention.md) and the [revised task map](docs/phase-2-task-map.md).
 
+For duration-based dialogue, the operator approved text-only limits of 120 estimated seconds per speaker and 540 estimated seconds per job at 550 ms per token, a 540-second measured final WAV limit, and dynamic provider output bounds using 26 estimated audio tokens per second. The customer hold uses ₹5/min and zero buffer. Reserve the greater of the doubled forecast or modeled maximum for each planned call. The same job, queue, Worker and ledger coordinate ordered calls. Refund unusable jobs in full while retaining incurred provider expense, and stop new calls at rate-card expiry or UTC budget rollover. This supersedes the v1 dev pricing and single-provider-call assumptions for the new version only. [Billing protocol](docs/BILLING_PROTOCOL.md) · [ADR 0004](docs/adr/0004-duration-based-tts-dialogue.md)
+
+
 ## 4. Technology stack
 
 | Layer | Choice |
@@ -1039,6 +1042,16 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 | 2026-12-11 | Speak clip lifecycle | Browser smoke passed rename and trash in Speak, restoration in Audio clips and readback in Speak. Build, lint and typecheck passed | Same Sydney localhost opt-in and production lifecycle release gates apply | Verify during hosted library acceptance |
 
+| 2026-12-11 | Duration-based dialogue planning approval | Recorded the approved billing and measured-output rules, chosen tokenizer path, operational defaults and per-milestone review gate | Exact-model count support, full-payload counting and cap enforcement still need separately scoped evidence | Complete tokenizer feasibility before implementation. Paid canaries require separate approval |
+
+| 2026-12-11 | Non-inference TTS token verification | Approved the 24-turn, 12-call and 60-minute defaults. Exact-model spoken-text counts passed. Native Interactions envelopes were rejected and translated style annotations did not affect the count | Full-payload counting and the 6,963-token admission guard remain unresolved. No inference or AWS access ran | Resolve the input-accounting gate before implementation |
+
+| 2026-12-11 | Duration-based dialogue local checkpoint | Approved full 8,192-input-token exposure model. Independent reviews cleared planning, quote/admission and fenced accounting. Queue recovery and late-cost tests ran in a 76-test local regression | Queue and late-cost review open. Gemini execution and verified final WAV delivery still pending | Clear review, implement Worker media path and verify locally before Sydney dev-preview |
+
+| 2026-12-11 | Dialogue continuation and media adapter | Independent re-review cleared continuation, DLQ and late-cost reconciliation after 79 local tests. Adapter and native WAV primitives passed 38 focused tests | Adapter review pending. Worker storage, assembly, settlement and live gates open | Complete and verify the Worker media path before Sydney dev-preview |
+
+| 2026-12-11 | Dialogue adapter re-review | 39 targeted tests passed after independent metering validation and remaining-frame transport and PCM limits. Re-review cleared both findings | No deployed Worker binding. Storage and final settlement open | Implement fenced checkpoint recovery and verified WAV assembly before local end-to-end acceptance |
+
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
 ## 21. Reference material and verification
@@ -1066,4 +1079,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Complete the outstanding provider acceptance checks and deployed Phase 4 review. Continue frontend changes as specified by the operator and track stable-domain Vercel acceptance in its handoff. Use the [production handoff](PRODUCTION_HANDOFF.md) for the baseline and gated production path.
+**Immediate next action:** Complete the local dialogue Worker storage, recovery and final settlement path. Use the [dialogue plan](docs/plans/phase-4-duration-based-tts.md) for dev-preview gates, the frontend handoff for stable Vercel acceptance, and the [production handoff](PRODUCTION_HANDOFF.md) for the separate read-only baseline and paid activation.

@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { ApiError } from "../../common/api-error.js";
 import type { AdmissionRequest } from "./contracts.js";
+import { normalizeDialogue, type DialogueRequest } from "./dialogue.js";
 
 export type DigestKeys = { current: number; keys: ReadonlyMap<number, Buffer> };
 export type JobIdentity = { org: string; user: string; key: string };
@@ -28,13 +29,7 @@ export function requestDigest(
   identity: JobIdentity,
   request: AdmissionRequest,
 ) {
-  const key = keys.keys.get(version);
-  if (!key || key.length < 32)
-    throw new ApiError(
-      503,
-      "REPLAY_KEY_UNAVAILABLE",
-      "Request verification is unavailable",
-    );
+  const key = requiredDigestKey(keys, version);
   const canonical = JSON.stringify([
     "film-assets.job-admission.v1",
     identity.org,
@@ -49,6 +44,46 @@ export function requestDigest(
     request.max_authorized_credits,
   ]);
   return createHmac("sha256", key).update(canonical).digest("hex");
+}
+
+function requiredDigestKey(keys: DigestKeys, version: number) {
+  const key = keys.keys.get(version);
+  if (!key || key.length < 32)
+    throw new ApiError(
+      503,
+      "REPLAY_KEY_UNAVAILABLE",
+      "Request verification is unavailable",
+    );
+  return key;
+}
+
+export function dialogueRequestDigest(
+  keys: DigestKeys,
+  version: number,
+  identity: JobIdentity,
+  request: DialogueRequest,
+  maxAuthorizedCredits: string,
+) {
+  const normalized = normalizeDialogue(request);
+  const canonical = JSON.stringify([
+    "film-assets.job-admission.v2",
+    identity.org,
+    identity.user,
+    identity.key,
+    normalized.project_id ?? null,
+    normalized.service,
+    normalized.model,
+    normalized.input.speakers.map(({ id, voice_id }) => [id, voice_id]),
+    normalized.input.turns.map(({ speaker, text, style }) => [
+      speaker,
+      text,
+      style ?? null,
+    ]),
+    maxAuthorizedCredits,
+  ]);
+  return createHmac("sha256", requiredDigestKey(keys, version))
+    .update(canonical)
+    .digest("hex");
 }
 
 export function equalDigest(stored: string, calculated: string) {

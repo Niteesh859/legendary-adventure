@@ -149,10 +149,17 @@ export async function checkWorkspaceInvariants(pool: Pool) {
       SELECT org_id, sum(authorized_amount) AS reserved FROM credit_reservations
       WHERE status='RESERVED' GROUP BY org_id
     ), expenses AS (
-      SELECT budget_month,
-        sum(actual_cost_micro_usd) FILTER (WHERE cost_status='CONFIRMED') AS committed,
-        sum(exposure_micro_usd) FILTER (WHERE cost_status IN ('EXPOSED','UNKNOWN')) AS reserved
-      FROM job_attempts WHERE budget_month IS NOT NULL GROUP BY budget_month
+      SELECT a.budget_month,
+        sum(a.actual_cost_micro_usd) FILTER (WHERE a.cost_status='CONFIRMED'
+          OR j.billing_details->>'schema_version'='2') AS committed,
+        sum(a.exposure_micro_usd) FILTER (WHERE a.cost_status IN ('EXPOSED','UNKNOWN')) AS reserved
+      FROM job_attempts a JOIN jobs j ON j.id=a.job_id
+      WHERE a.budget_month IS NOT NULL GROUP BY a.budget_month
+    ), dialogue_expenses AS (
+      SELECT attempt_id, count(*) AS calls, sum(hold_micro_usd) AS planned,
+        sum(actual_micro_usd) AS committed,
+        sum(hold_micro_usd) FILTER (WHERE state IN ('PLANNED','SUBMITTING','UNKNOWN')) AS reserved
+      FROM dialogue_calls GROUP BY attempt_id
     )
     SELECT
       (SELECT count(*)::int FROM credit_accounts a
@@ -161,7 +168,15 @@ export async function checkWorkspaceInvariants(pool: Pool) {
           OR a.reserved<>coalesce(h.reserved,0)) AS wallet_mismatches,
       (SELECT count(*)::int FROM platform_budgets b LEFT JOIN expenses e ON b.month=e.budget_month
         WHERE b.committed_micro_usd<>coalesce(e.committed,0)
-          OR b.reserved_micro_usd<>coalesce(e.reserved,0)) AS budget_mismatches,
+          OR b.reserved_micro_usd<>coalesce(e.reserved,0)) +
+      (SELECT count(*)::int FROM job_attempts a JOIN jobs j ON j.id=a.job_id
+        LEFT JOIN dialogue_expenses d ON d.attempt_id=a.id
+        WHERE j.billing_details->>'schema_version'='2' AND (
+          d.calls IS DISTINCT FROM jsonb_array_length(j.billing_details->'calls')
+          OR d.planned IS DISTINCT FROM (j.billing_details->>'estimated_provider_micro_usd')::numeric
+          OR a.estimated_cost_micro_usd IS DISTINCT FROM (j.billing_details->>'estimated_provider_micro_usd')::bigint
+          OR coalesce(a.actual_cost_micro_usd,0)<>coalesce(d.committed,0)
+          OR a.exposure_micro_usd<>coalesce(d.reserved,0))) AS budget_mismatches,
       (SELECT count(*)::int FROM job_attempts WHERE cost_status='UNKNOWN') AS unknown_attempts,
       (SELECT count(*)::int FROM assets WHERE deletion_status='PURGE_PENDING') AS pending_assets,
       (SELECT count(*)::int FROM projects WHERE status='PURGE_PENDING') AS pending_projects
