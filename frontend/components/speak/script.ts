@@ -3,6 +3,13 @@
 
 import { store } from "@/lib/store";
 import { getModel } from "@/lib/catalog";
+import { LOCAL } from "@/lib/config";
+import {
+  GEMINI_TTS_MODEL,
+  GEMINI_VOICES,
+  dialogueTooLarge,
+  officialVoice,
+} from "@/lib/gemini-tts";
 
 export type Speaker = { name: string; voice: string };
 /** id only keys the block in React; it is not part of the script. */
@@ -31,7 +38,20 @@ export const STYLES = STYLE_LIST.map(([t]) => t);
 export const styleIcon = (style: string) =>
   !style ? "s-none" : STYLE_LIST.find(([t]) => t === style)?.[1] || "s-custom";
 const SPEAKER_COLORS = ["#E8663A", "#8A63D2", "#1F9A85", "#4C7BD9"];
-export const FALLBACK_VOICES = ["kore", "puck", "charon", "aoede"];
+const MOCK_FALLBACK_VOICES = ["kore", "puck", "charon", "aoede"];
+// Local mode uses Gemini's voice names, which the backend matches case-sensitively: the same four first, then the
+// rest, so every new speaker gets a voice of its own.
+export const FALLBACK_VOICES = LOCAL
+  ? [
+      ...new Set([
+        ...MOCK_FALLBACK_VOICES.map(officialVoice),
+        ...GEMINI_VOICES.map((v) => v.id),
+      ]),
+    ]
+  : MOCK_FALLBACK_VOICES;
+/** A voice for the i-th new speaker (0-based), cycling through the fallback voices. */
+export const fallbackVoice = (i: number) =>
+  FALLBACK_VOICES[i % FALLBACK_VOICES.length];
 // Used only until the catalog has loaded; the catalog's model limits always win.
 const DEFAULT_LIMITS = {
   max_chars: 20000,
@@ -39,7 +59,11 @@ const DEFAULT_LIMITS = {
   max_speakers: 4,
   max_style_chars: 300,
 };
-export const limitsFor = (model: string | null) => ({
+export type Limits = typeof DEFAULT_LIMITS & {
+  max_turn_chars?: number;
+  max_request_bytes?: number;
+};
+export const limitsFor = (model: string | null): Limits => ({
   ...DEFAULT_LIMITS,
   ...(getModel("tts", model)?.limits || {}),
 });
@@ -52,7 +76,9 @@ export const newBlock = (speaker: string, text = "", style = ""): Block => ({
   style,
 });
 
-const DEFAULT_SPEAKERS: Speaker[] = [{ name: "Speaker 1", voice: "kore" }];
+const DEFAULT_SPEAKERS: Speaker[] = [
+  { name: "Speaker 1", voice: FALLBACK_VOICES[0] },
+];
 export const defaultSpeakers = () => structuredClone(DEFAULT_SPEAKERS);
 
 /** Saved speakers and model for this user and org. Each visit starts with a clean script. */
@@ -61,9 +87,16 @@ export function loadState(): Script {
   const st: any = saved?.speakers?.length
     ? { model: null, speakers: defaultSpeakers(), ...saved }
     : { model: null, speakers: defaultSpeakers() };
+  // Scripts saved before local mode used Gemini's casing have "kore": keep them working.
+  const speakers: Speaker[] = LOCAL
+    ? st.speakers.map((sp: Speaker) => ({
+        ...sp,
+        voice: officialVoice(sp.voice),
+      }))
+    : st.speakers;
   return {
     model: st.model ?? null,
-    speakers: st.speakers,
+    speakers,
     blocks: [newBlock(st.blocks?.[0]?.speaker || st.speakers[0].name)],
   };
 }
@@ -110,6 +143,8 @@ export function estimateInput(s: Script, model: string | null) {
     blocks.some((b) => b.speaker === sp.name),
   );
   return {
+    // Local mode sends Gemini 3.8 Flash TTS scripts, one voice or a dialogue, as the backend's v2 request.
+    ...(LOCAL && model === GEMINI_TTS_MODEL ? { schema_version: 2 } : {}),
     service: "tts",
     model,
     input: {
@@ -121,6 +156,32 @@ export function estimateInput(s: Script, model: string | null) {
       })),
     },
   };
+}
+
+/** Why the script cannot be sent as it is, or null. `request` is estimateInput's answer for the script. */
+export function scriptProblem(
+  s: Script,
+  limits: Limits,
+  request: ReturnType<typeof estimateInput>,
+): string | null {
+  const chars = scriptChars(s);
+  if (chars > limits.max_chars)
+    return `${chars.toLocaleString()} / ${limits.max_chars.toLocaleString()} characters. Shorten the script.`;
+  const perTurn = limits.max_turn_chars;
+  const long = perTurn
+    ? s.blocks.findIndex((b) => b.text.length > perTurn)
+    : -1;
+  if (perTurn && long >= 0)
+    return `Block ${long + 1} is longer than ${perTurn.toLocaleString()} characters. Split it into two blocks.`;
+  if (limits.max_request_bytes && request?.schema_version === 2) {
+    try {
+      if (dialogueTooLarge(request, limits.max_request_bytes))
+        return "The script is too long to send in one request. Shorten it.";
+    } catch {
+      // A speaker without a voice: the estimate request reports it.
+    }
+  }
+  return null;
 }
 
 export const fmtLength = (ms: number) =>

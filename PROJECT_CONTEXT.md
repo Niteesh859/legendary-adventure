@@ -1052,6 +1052,10 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 | 2026-12-11 | Dialogue adapter re-review | 39 targeted tests passed after independent metering validation and remaining-frame transport and PCM limits. Re-review cleared both findings | No deployed Worker binding. Storage and final settlement open | Implement fenced checkpoint recovery and verified WAV assembly before local end-to-end acceptance |
 
+| 2026-12-11 | Dialogue Worker storage, recovery and settlement | Migration 0021, local-only executor and segment purge. 780 unit and 73 PostgreSQL tests passed (29 dialogue), plus typecheck, lint, format and Drizzle checks. Independent review and re-review findings fixed | Deployed Worker unwired. Gates: DLQ refund without storage check, S3 timeout and assembly memory, IAM 403 on missing segments, inventory SQL on real PostgreSQL | Clear release gates, then prepare Sydney dev-preview under separate approval |
+
+| 2026-12-11 | Local dialogue completion | Streamed final WAV, DLQ storage deferral (0022), local API, Worker and frontend dialogue. Backend unit 922, PostgreSQL 77, integration 191/192, frontend 43, infra 10. Two local end-to-end jobs settled from measured frames. Review found no blockers | Paid Gemini runs only via `scripts/local worker --gemini` for frontend-started jobs. Migration rehearsal on a v1 clone, deployed metrics and the paid canary remain | Operator tests dialogue in the local frontend |
+
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
 ## 21. Reference material and verification
@@ -1079,4 +1083,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Complete the local dialogue Worker storage, recovery and final settlement path. Use the [dialogue plan](docs/plans/phase-4-duration-based-tts.md) for dev-preview gates, the frontend handoff for stable Vercel acceptance, and the [production handoff](PRODUCTION_HANDOFF.md) for the separate read-only baseline and paid activation.
+**Immediate next action:** Clear the dialogue Worker release gates recorded in Milestone 3B of the dialogue plan, then prepare Sydney dev-preview under separate approval. Use the [dialogue plan](docs/plans/phase-4-duration-based-tts.md) for dev-preview gates, the frontend handoff for stable Vercel acceptance, and the [production handoff](PRODUCTION_HANDOFF.md) for the separate read-only baseline and paid activation.

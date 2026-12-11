@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -21,6 +21,9 @@ import { disposablePool } from "../../scripts/local-target.js";
 import { createApp } from "../../src/app.js";
 import { createPool } from "../../src/database/client.js";
 import { createWorkerHandler } from "../../src/handlers/worker.handler.js";
+import { inspectDialogueWav } from "../../src/modules/audio/native-wav.js";
+import { dialogueExecutor } from "../../src/modules/jobs/dialogue-execution.js";
+import { mockDialogueProvider } from "../../src/modules/jobs/dialogue-mock-provider.js";
 import { dialogueDefaults } from "../../src/modules/jobs/dialogue.js";
 import { tokenCountSettings } from "../../src/modules/pricing/token-counts.js";
 import type { Phase2Dependencies } from "../../src/phase2/api.js";
@@ -1363,6 +1366,849 @@ describe("durable dialogue call accounting", () => {
         )
       ).rows[0],
     ).toEqual({ status: "FAILED", charged_credits: null });
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  async function checkpointAll(job: string, frames: number) {
+    let claim = (await begin(job))!;
+    const attempt = claim.attempt_id;
+    for (;;) {
+      expect(await record(job, claim, "usable", 5, 20)).toBe("metered");
+      const result = await checkpoint(job, claim, frames);
+      if (result === "ready_to_finalize") return attempt;
+      expect(result).toBe("next_call");
+      claim = (await begin(job))!;
+    }
+  }
+
+  async function claimOutput(job: string) {
+    return (
+      await runtime.query<{
+        claim: {
+          mode: "checkpoint" | "finalize";
+          token: string;
+          attempt_id: string;
+          org_id: string;
+          ordinal?: number;
+          remaining_frames?: number;
+          total_frames?: number;
+          reserved_credits: string;
+          calls?: Array<{ ordinal: number; frames: number; sha256: string }>;
+        } | null;
+      }>("SELECT claim_dialogue_output($1,180) AS claim", [job])
+    ).rows[0].claim;
+  }
+
+  async function settle(
+    job: string,
+    attempt: string,
+    token: string,
+    frames: number,
+    bytes = 44 + 2 * frames,
+  ) {
+    return (
+      await runtime.query<{ settled: boolean }>(
+        "SELECT settle_dialogue_output($1,$2,$3,$4,$5,$6) AS settled",
+        [job, attempt, token, bytes, "b".repeat(64), frames],
+      )
+    ).rows[0].settled;
+  }
+
+  async function failOutput(
+    job: string,
+    attempt: string,
+    token: string,
+    ordinal: number | null,
+  ) {
+    return (
+      await runtime.query<{ result: string }>(
+        "SELECT fail_dialogue_output($1,$2,$3,$4) AS result",
+        [job, attempt, token, ordinal],
+      )
+    ).rows[0].result;
+  }
+
+  it("settles every checkpoint once from measured frames under a fresh output fence", async () => {
+    const { job, org } = await admitted();
+    const attempt = await checkpointAll(job, 24_000);
+    const calls = (
+      await owner.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM dialogue_calls WHERE attempt_id=$1",
+        [attempt],
+      )
+    ).rows[0].count;
+    const total = 24_000 * Number(calls);
+    expect(await begin(job)).toBeNull();
+    const claims = await Promise.all([claimOutput(job), claimOutput(job)]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const claim = claims.find(Boolean)!;
+    expect(claim).toMatchObject({
+      mode: "finalize",
+      attempt_id: attempt,
+      org_id: org,
+      total_frames: total,
+    });
+    expect(claim.calls!.map(({ ordinal }) => ordinal)).toEqual(
+      Array.from({ length: Number(calls) }, (_, index) => index),
+    );
+    expect(await claimOutput(job)).toBeNull();
+    await expect(settle(job, attempt, claim.token, total + 1)).rejects.toThrow(
+      /frames differ/,
+    );
+    await expect(
+      settle(job, attempt, claim.token, total, total * 2 + 45),
+    ).rejects.toThrow(/invalid verified dialogue WAV/);
+    expect(await settle(job, attempt, randomUUID(), total)).toBe(false);
+    expect(await settle(job, attempt, claim.token, total)).toBe(true);
+    expect(await settle(job, attempt, claim.token, total)).toBe(false);
+    // Rounded once for the whole job: 500 credits per 1,440,000 frames.
+    const charge = String(Math.ceil((total * 500) / 1_440_000));
+    expect(
+      (
+        await owner.query(
+          "SELECT status,charged_credits::text,execution_token FROM jobs WHERE id=$1",
+          [job],
+        )
+      ).rows[0],
+    ).toEqual({
+      status: "COMPLETED",
+      charged_credits: charge,
+      execution_token: null,
+    });
+    expect(
+      (
+        await owner.query(
+          "SELECT kind FROM credit_ledger WHERE org_id=$1 AND job_id=$2 ORDER BY id",
+          [org, job],
+        )
+      ).rows,
+    ).toEqual([{ kind: "RESERVE" }, { kind: "SETTLE" }]);
+    expect(
+      (
+        await owner.query(
+          "SELECT s3_key,bytes::text,details FROM assets WHERE job_id=$1",
+          [job],
+        )
+      ).rows,
+    ).toEqual([
+      {
+        s3_key: `org/${org}/jobs/${job}/attempts/${attempt}/original.wav`,
+        bytes: String(44 + 2 * total),
+        details: {
+          duration_ms: total / 24,
+          frames: total,
+          sample_rate_hz: 24000,
+          channels: 1,
+          bits_per_sample: 16,
+        },
+      },
+    ]);
+    expect(await claimOutput(job)).toBeNull();
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("caps the settlement at the original hold for audio longer than estimated", async () => {
+    const { job } = await admitted();
+    const attempt = await checkpointAll(job, 1_440_000);
+    const claim = (await claimOutput(job))!;
+    expect(await settle(job, attempt, claim.token, claim.total_frames!)).toBe(
+      true,
+    );
+    const { charged, reserved } = (
+      await owner.query(
+        "SELECT charged_credits::text AS charged,reserved_credits::text AS reserved FROM jobs WHERE id=$1",
+        [job],
+      )
+    ).rows[0];
+    expect(charged).toBe(reserved);
+  });
+
+  it("recovers a metered call from storage under a fresh fence, or refunds when the segment is absent", async () => {
+    const stored = (await admitted()).job;
+    const first = (await begin(stored))!;
+    expect(await record(stored, first, "usable", 5, 20)).toBe("metered");
+    expect(await claimOutput(stored)).toBeNull();
+    await owner.query(
+      "UPDATE jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
+      [stored],
+    );
+    expect(await begin(stored)).toBeNull();
+    const recovered = (await claimOutput(stored))!;
+    expect(recovered).toMatchObject({
+      mode: "checkpoint",
+      ordinal: 0,
+      remaining_frames: 12_960_000,
+      attempt_id: first.attempt_id,
+    });
+    expect(recovered.token).not.toBe(first.token);
+    expect(await checkpoint(stored, first, 24_000)).toBe("stale");
+    expect(
+      await checkpoint(stored, { ...first, token: recovered.token }, 24_000),
+    ).toBe("next_call");
+    expect((await begin(stored))!.ordinal).toBe(1);
+
+    const { job: lost, org } = await admitted();
+    const call = (await begin(lost))!;
+    expect(await record(lost, call, "usable", 5, 20)).toBe("metered");
+    await owner.query(
+      "UPDATE jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
+      [lost],
+    );
+    const claim = (await claimOutput(lost))!;
+    expect(await failOutput(lost, call.attempt_id, call.token, 0)).toBe(
+      "stale",
+    );
+    expect(await failOutput(lost, call.attempt_id, claim.token, 1)).toBe(
+      "stale",
+    );
+    expect(await failOutput(lost, call.attempt_id, claim.token, 0)).toBe(
+      "refunded",
+    );
+    expect(
+      (
+        await owner.query(
+          "SELECT status,internal_error_code FROM jobs WHERE id=$1",
+          [lost],
+        )
+      ).rows[0],
+    ).toEqual({
+      status: "FAILED",
+      internal_error_code: "OUTPUT_CHECKPOINT_MISSING",
+    });
+    expect(
+      (
+        await owner.query(
+          "SELECT state FROM dialogue_calls WHERE attempt_id=$1 ORDER BY ordinal",
+          [call.attempt_id],
+        )
+      ).rows.map(({ state }) => state),
+    ).toEqual(["REJECTED", "CANCELLED", "CANCELLED"]);
+    expect(
+      (
+        await owner.query(
+          "SELECT actual_cost_micro_usd::text,exposure_micro_usd::text,cost_status FROM job_attempts WHERE id=$1",
+          [call.attempt_id],
+        )
+      ).rows[0],
+    ).toEqual({
+      actual_cost_micro_usd: "365",
+      exposure_micro_usd: "0",
+      cost_status: "CONFIRMED",
+    });
+    expect(
+      (
+        await owner.query(
+          "SELECT kind FROM credit_ledger WHERE org_id=$1 AND job_id=$2 ORDER BY id",
+          [org, lost],
+        )
+      ).rows,
+    ).toEqual([{ kind: "RESERVE" }, { kind: "RELEASE" }]);
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("lets a stored metered call be recovered for one reconciliation window after the continuation deadline", async () => {
+    const recover = async (job: string) =>
+      (
+        await runtime.query<{ result: string }>(
+          "SELECT recover_dialogue_execution($1,15) AS result",
+          [job],
+        )
+      ).rows[0].result;
+    const due = async (job: string) => {
+      const { refunded } = await repairDialogueJobs(
+        runtime,
+        undefined,
+        { batch: 100, cooldown: 60, reconciliationMinutes: 15 },
+        Date.now() + 10_000,
+      );
+      return { refunded, status: await jobStatus(job) };
+    };
+    const jobStatus = async (job: string) =>
+      (await owner.query("SELECT status FROM jobs WHERE id=$1", [job])).rows[0]
+        .status as string;
+
+    const { job } = await admitted();
+    const call = (await begin(job))!;
+    expect(await record(job, call, "usable", 5, 20)).toBe("metered");
+    await owner.query(
+      "UPDATE jobs SET lease_expires_at=now()-interval '1 second',dialogue_continue_until=now()-interval '1 minute' WHERE id=$1",
+      [job],
+    );
+    expect(await recover(job)).toBe("skipped");
+    expect((await due(job)).status).toBe("PROCESSING");
+    const claim = (await claimOutput(job))!;
+    expect(claim).toMatchObject({ mode: "checkpoint", ordinal: 0 });
+    // The next unsubmitted call is still stopped by the continuation deadline.
+    expect(await checkpoint(job, { ...call, token: claim.token }, 24_000)).toBe(
+      "next_call",
+    );
+    expect(await begin(job)).toBeNull();
+    expect(await jobStatus(job)).toBe("FAILED");
+
+    const late = (await admitted()).job;
+    const lateCall = (await begin(late))!;
+    expect(await record(late, lateCall, "usable", 5, 20)).toBe("metered");
+    // A lease that ended after the continuation deadline is still inside the
+    // capped window (continuation deadline plus two windows).
+    await owner.query(
+      "UPDATE jobs SET lease_expires_at=now()-interval '1 second',dialogue_continue_until=now()-interval '16 minutes' WHERE id=$1",
+      [late],
+    );
+    expect(await recover(late)).toBe("skipped");
+    expect((await due(late)).status).toBe("PROCESSING");
+    // The window is capped at one window after the continuation deadline.
+    await owner.query(
+      "UPDATE jobs SET dialogue_continue_until=now()-interval '31 minutes' WHERE id=$1",
+      [late],
+    );
+    expect(await due(late)).toMatchObject({ status: "FAILED" });
+    expect(
+      (
+        await owner.query("SELECT internal_error_code FROM jobs WHERE id=$1", [
+          late,
+        ])
+      ).rows[0].internal_error_code,
+    ).toBe("DISPATCH_DEADLINE_EXCEEDED");
+
+    // Between the continuation deadline and the cap, the window is measured
+    // from the end of the last lease, not from either fixed bound.
+    const anchored = (await admitted()).job;
+    const anchoredCall = (await begin(anchored))!;
+    expect(await record(anchored, anchoredCall, "usable", 5, 20)).toBe(
+      "metered",
+    );
+    await owner.query(
+      "UPDATE jobs SET lease_expires_at=now()-interval '14 minutes',dialogue_continue_until=now()-interval '20 minutes' WHERE id=$1",
+      [anchored],
+    );
+    expect(await recover(anchored)).toBe("skipped");
+    expect((await due(anchored)).status).toBe("PROCESSING");
+    await owner.query(
+      "UPDATE jobs SET lease_expires_at=now()-interval '16 minutes' WHERE id=$1",
+      [anchored],
+    );
+    expect(await due(anchored)).toMatchObject({ status: "FAILED" });
+    expect(
+      (
+        await owner.query("SELECT internal_error_code FROM jobs WHERE id=$1", [
+          anchored,
+        ])
+      ).rows[0].internal_error_code,
+    ).toBe("DISPATCH_DEADLINE_EXCEEDED");
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("refunds a finalizing job with a missing checkpoint and bounds finalization after the continuation deadline", async () => {
+    const missing = (await admitted()).job;
+    const attempt = await checkpointAll(missing, 24_000);
+    const claim = (await claimOutput(missing))!;
+    expect(await failOutput(missing, attempt, claim.token, 0)).toBe("stale");
+    expect(await failOutput(missing, attempt, claim.token, null)).toBe(
+      "refunded",
+    );
+    expect(await failOutput(missing, attempt, claim.token, null)).toBe("stale");
+
+    const late = (await admitted()).job;
+    const lateAttempt = await checkpointAll(late, 24_000);
+    const recover = async () =>
+      (
+        await runtime.query<{ result: string }>(
+          "SELECT recover_dialogue_execution($1,15) AS result",
+          [late],
+        )
+      ).rows[0].result;
+    await owner.query(
+      "UPDATE jobs SET dialogue_continue_until=now()-interval '1 minute' WHERE id=$1",
+      [late],
+    );
+    expect(await recover()).toBe("skipped");
+    const lateClaim = (await claimOutput(late))!;
+    expect(lateClaim.mode).toBe("finalize");
+    await owner.query(
+      "UPDATE jobs SET lease_expires_at=now()-interval '16 minutes',dialogue_continue_until=now()-interval '16 minutes' WHERE id=$1",
+      [late],
+    );
+    expect(await recover()).toBe("refunded");
+    expect(
+      await settle(late, lateAttempt, lateClaim.token, lateClaim.total_frames!),
+    ).toBe(false);
+    expect(
+      (
+        await owner.query(
+          "SELECT j.status,j.internal_error_code,a.cost_status FROM jobs j JOIN job_attempts a ON a.id=j.current_attempt_id WHERE j.id=$1",
+          [late],
+        )
+      ).rows[0],
+    ).toEqual({
+      status: "FAILED",
+      internal_error_code: "FINALIZATION_DEADLINE_EXCEEDED",
+      cost_status: "CONFIRMED",
+    });
+
+    // The repair sweep applies the same window to a job awaiting finalization.
+    const swept = (await admitted()).job;
+    await checkpointAll(swept, 24_000);
+    await owner.query(
+      "UPDATE jobs SET dialogue_continue_until=now()-interval '10 minutes' WHERE id=$1",
+      [swept],
+    );
+    const sweep = () =>
+      repairDialogueJobs(
+        runtime,
+        undefined,
+        { batch: 100, cooldown: 60, reconciliationMinutes: 15 },
+        Date.now() + 10_000,
+      );
+    await sweep();
+    expect(
+      (await owner.query("SELECT status FROM jobs WHERE id=$1", [swept]))
+        .rows[0].status,
+    ).toBe("PROCESSING");
+    await owner.query(
+      "UPDATE jobs SET lease_expires_at=now()-interval '31 minutes',dialogue_continue_until=now()-interval '31 minutes' WHERE id=$1",
+      [swept],
+    );
+    await sweep();
+    expect(
+      (
+        await owner.query(
+          "SELECT status,internal_error_code FROM jobs WHERE id=$1",
+          [swept],
+        )
+      ).rows[0],
+    ).toEqual({
+      status: "FAILED",
+      internal_error_code: "FINALIZATION_DEADLINE_EXCEEDED",
+    });
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  function executorFixture(fault: { put?: string; read?: string } = {}) {
+    const objects = new Map<string, Buffer>();
+    const faults = { ...fault };
+    const store = {
+      put: vi.fn(async (key: string, bytes: Buffer) => {
+        if (faults.put && key.endsWith(faults.put)) {
+          delete faults.put;
+          throw Error("simulated storage outage");
+        }
+        if (!objects.has(key)) objects.set(key, Buffer.from(bytes));
+      }),
+      read: vi.fn(async (key: string, maxBytes: number) => {
+        if (faults.read && key.endsWith(faults.read)) {
+          delete faults.read;
+          throw Error("simulated storage outage");
+        }
+        const bytes = objects.get(key);
+        if (bytes && bytes.length > maxBytes) throw Error("read bound");
+        return bytes && Buffer.from(bytes);
+      }),
+      // Publishes only a complete body of the declared length and hash.
+      putStream: vi.fn(
+        async (
+          key: string,
+          body: AsyncIterable<Buffer>,
+          expected: { bytes: number; sha256: string },
+        ) => {
+          if (objects.has(key)) return;
+          const chunks: Buffer[] = [];
+          for await (const chunk of body) chunks.push(Buffer.from(chunk));
+          const bytes = Buffer.concat(chunks);
+          if (
+            bytes.length !== expected.bytes ||
+            createHash("sha256").update(bytes).digest("hex") !== expected.sha256
+          )
+            throw Error("BadDigest");
+          objects.set(key, bytes);
+        },
+      ),
+      readStream: vi.fn(async (key: string, maxBytes: number) => {
+        const bytes = objects.get(key);
+        if (bytes && bytes.length > maxBytes) throw Error("read bound");
+        return (
+          bytes &&
+          (async function* () {
+            yield Buffer.from(bytes);
+          })()
+        );
+      }),
+      remove: vi.fn(async (key: string) => {
+        objects.delete(key);
+      }),
+    };
+    const provider = vi.fn(mockDialogueProvider);
+    const send = vi.fn(async (_id: string) => {});
+    const run = dialogueExecutor({
+      provider,
+      openStore: async () => store,
+      send,
+      settings: {
+        leaseSeconds: 180,
+        reconciliationMinutes: 15,
+        cooldownSeconds: 60,
+        ceilingMicroUsd: 1_000_000n,
+      },
+    });
+    const expireLease = (job: string) =>
+      owner.query(
+        "UPDATE jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
+        [job],
+      );
+    return { objects, provider, send, run, expireLease };
+  }
+
+  it("executes every call once through the Worker executor, recovers a stored segment and settles one WAV", async () => {
+    const { job, org } = await admitted();
+    const { objects, provider, send, run, expireLease } = executorFixture({
+      read: "/calls/000.wav",
+    });
+    await expect(run(runtime, job)).rejects.toThrow(/storage outage/);
+    expect(await run(runtime, job)).toEqual({ status: "skipped" });
+    await expireLease(job);
+    const statuses = [];
+    for (let index = 0; index < 10; index++) {
+      const { status } = await run(runtime, job);
+      statuses.push(status);
+      if (status === "completed") break;
+    }
+    expect(statuses.at(-1)).toBe("completed");
+    expect(statuses.at(-2)).toBe("ready_to_finalize");
+    const { calls, attempt } = (
+      await owner.query<{ calls: number; attempt: string }>(
+        `SELECT jsonb_array_length(billing_details->'calls') AS calls,
+           current_attempt_id AS attempt FROM jobs WHERE id=$1`,
+        [job],
+      )
+    ).rows[0];
+    expect(provider).toHaveBeenCalledTimes(calls);
+    expect(send).toHaveBeenCalledTimes(calls);
+    const prefix = `org/${org}/jobs/${job}/attempts/${attempt}/`;
+    expect([...objects.keys()].sort()).toEqual([
+      prefix + "manifest.json",
+      prefix + "original.wav",
+    ]);
+    const wav = objects.get(prefix + "original.wav")!;
+    const measured = inspectDialogueWav(wav);
+    const asset = (
+      await owner.query(
+        "SELECT bytes::text,checksum_sha256,details->>'frames' AS frames FROM assets WHERE job_id=$1",
+        [job],
+      )
+    ).rows[0];
+    expect(asset).toEqual({
+      bytes: String(wav.length),
+      checksum_sha256: measured.sha256,
+      frames: String(measured.frames),
+    });
+    const frames = (
+      await owner.query<{ frames: string }>(
+        "SELECT sum(frames)::text AS frames FROM dialogue_calls WHERE attempt_id=$1",
+        [attempt],
+      )
+    ).rows[0].frames;
+    expect(String(measured.frames)).toBe(frames);
+    expect(
+      (
+        await owner.query(
+          "SELECT status,charged_credits::text FROM jobs WHERE id=$1",
+          [job],
+        )
+      ).rows[0],
+    ).toEqual({
+      status: "COMPLETED",
+      charged_credits: String(Math.ceil((measured.frames * 500) / 1_440_000)),
+    });
+    expect(await run(runtime, job)).toEqual({ status: "skipped" });
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("refunds at once without a second provider call when a metered segment never reached storage", async () => {
+    const { job } = await admitted();
+    const { provider, run, expireLease } = executorFixture({
+      put: "/calls/000.wav",
+    });
+    await expect(run(runtime, job)).rejects.toThrow(/storage outage/);
+    await expireLease(job);
+    expect(await run(runtime, job)).toEqual({ status: "refunded" });
+    expect(await run(runtime, job)).toEqual({ status: "skipped" });
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        await owner.query(
+          "SELECT status,internal_error_code FROM jobs WHERE id=$1",
+          [job],
+        )
+      ).rows[0],
+    ).toEqual({
+      status: "FAILED",
+      internal_error_code: "OUTPUT_CHECKPOINT_MISSING",
+    });
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  /** The customer-side state a dead-letter deferral must leave untouched. */
+  async function holdState(job: string) {
+    return (
+      await owner.query(
+        `SELECT j.status,
+           (SELECT status FROM credit_reservations WHERE job_id=j.id) AS reservation,
+           (SELECT array_agg(kind ORDER BY id) FROM credit_ledger WHERE job_id=j.id) AS ledger,
+           (SELECT array_agg(state ORDER BY ordinal) FROM dialogue_calls
+              WHERE attempt_id=j.current_attempt_id) AS calls
+         FROM jobs j WHERE j.id=$1`,
+        [job],
+      )
+    ).rows[0] as {
+      status: string;
+      reservation: string;
+      ledger: string[];
+      calls: string[];
+    };
+  }
+
+  async function deadLetterAudit(job: string) {
+    return (
+      await owner.query(
+        "SELECT reason FROM admin_audit WHERE action='JOB_DEAD_LETTER' AND target_id=$1 ORDER BY id",
+        [job],
+      )
+    ).rows.map(({ reason }) => reason as string);
+  }
+
+  async function runUntilSettled(
+    run: (pool: Pool, job: string) => Promise<{ status: string }>,
+    job: string,
+  ) {
+    const statuses: string[] = [];
+    for (let index = 0; index < 12; index++) {
+      const { status } = await run(runtime, job);
+      statuses.push(status);
+      if (status === "completed" || status === "refunded") break;
+    }
+    return statuses;
+  }
+
+  it("defers a dead-lettered metered call to storage recovery, which the repair sweep wakes and resumes", async () => {
+    const { job } = await admitted();
+    const executor = executorFixture({ read: "/calls/000.wav" });
+    await expect(executor.run(runtime, job)).rejects.toThrow(/storage outage/);
+    await executor.expireLease(job);
+    const { wake } = workerFixture();
+    try {
+      expect(await wake(job, true)).toEqual({ status: "DEFERRED" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const deferred = await holdState(job);
+    expect(deferred).toMatchObject({
+      status: "PROCESSING",
+      reservation: "RESERVED",
+      ledger: ["RESERVE"],
+    });
+    expect(deferred.calls[0]).toBe("METERED");
+    expect(deferred.calls.slice(1).every((state) => state === "PLANNED")).toBe(
+      true,
+    );
+    expect(await deadLetterAudit(job)).toEqual(["DEFERRED"]);
+
+    // The repair sweep wakes the deferred job instead of leaving it stuck.
+    await owner.query(
+      "UPDATE jobs SET dispatch_retry_after=now()-interval '1 second' WHERE id=$1",
+      [job],
+    );
+    const send = vi.fn(async (_id: string) => {});
+    const repaired = await repairDialogueJobs(
+      runtime,
+      send,
+      { batch: 100, cooldown: 60, reconciliationMinutes: 15 },
+      Date.now() + 10_000,
+    );
+    expect(repaired.sent).toBeGreaterThanOrEqual(1);
+    expect(send.mock.calls.filter(([id]) => id === job)).toHaveLength(1);
+
+    const statuses = await runUntilSettled(executor.run, job);
+    expect(["call_checkpointed", "ready_to_finalize"]).toContain(statuses[0]);
+    expect(statuses.at(-1)).toBe("completed");
+    const calls = (
+      await owner.query<{ calls: number }>(
+        "SELECT jsonb_array_length(billing_details->'calls') AS calls FROM jobs WHERE id=$1",
+        [job],
+      )
+    ).rows[0].calls;
+    expect(executor.provider).toHaveBeenCalledTimes(calls);
+    expect(await holdState(job)).toMatchObject({
+      status: "COMPLETED",
+      reservation: "SETTLED",
+      ledger: ["RESERVE", "SETTLE"],
+    });
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("refunds a deferred dead-lettered metered call without a second provider call when its segment is absent", async () => {
+    const { job } = await admitted();
+    const executor = executorFixture({ put: "/calls/000.wav" });
+    await expect(executor.run(runtime, job)).rejects.toThrow(/storage outage/);
+    await executor.expireLease(job);
+    expect(
+      (
+        await runtime.query(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome,
+    ).toBe("DEFERRED");
+    expect(await holdState(job)).toMatchObject({
+      status: "PROCESSING",
+      reservation: "RESERVED",
+      ledger: ["RESERVE"],
+    });
+
+    expect(await executor.run(runtime, job)).toEqual({ status: "refunded" });
+    expect(executor.provider).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        await owner.query(
+          "SELECT status,internal_error_code FROM jobs WHERE id=$1",
+          [job],
+        )
+      ).rows[0],
+    ).toEqual({
+      status: "FAILED",
+      internal_error_code: "OUTPUT_CHECKPOINT_MISSING",
+    });
+    expect((await holdState(job)).ledger).toEqual(["RESERVE", "RELEASE"]);
+    expect(await executor.run(runtime, job)).toEqual({ status: "skipped" });
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("defers a dead-lettered, fully checkpointed attempt and then settles it from storage", async () => {
+    const { job } = await admitted();
+    const executor = executorFixture({ put: "manifest.json" });
+    const statuses = await runUntilSettled(async (pool, id) => {
+      const result = await executor.run(pool, id);
+      if (result.status === "ready_to_finalize")
+        throw Error("stop before finalizing");
+      return result;
+    }, job).catch((error: Error) => error.message);
+    expect(statuses).toBe("stop before finalizing");
+    // The Worker dies while finalizing, after the WAV was uploaded.
+    await expect(executor.run(runtime, job)).rejects.toThrow(/storage outage/);
+    await executor.expireLease(job);
+    expect(
+      (
+        await runtime.query(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome,
+    ).toBe("DEFERRED");
+    const deferred = await holdState(job);
+    expect(deferred).toMatchObject({
+      status: "PROCESSING",
+      reservation: "RESERVED",
+      ledger: ["RESERVE"],
+    });
+    expect(deferred.calls.every((state) => state === "READY")).toBe(true);
+
+    expect(await executor.run(runtime, job)).toEqual({ status: "completed" });
+    expect(await holdState(job)).toMatchObject({
+      status: "COMPLETED",
+      reservation: "SETTLED",
+      ledger: ["RESERVE", "SETTLE"],
+    });
+    expect(
+      (
+        await runtime.query(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome,
+    ).toBe("TERMINAL");
+    expect(await deadLetterAudit(job)).toEqual(["DEFERRED", "TERMINAL"]);
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+  });
+
+  it("still refunds dead-lettered dialogue jobs that have no stored output to check", async () => {
+    const resolve = async (job: string) =>
+      (
+        await runtime.query<{ outcome: string }>(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome;
+    const expire = (job: string) =>
+      owner.query(
+        "UPDATE jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
+        [job],
+      );
+
+    // A planned continuation after a checkpoint.
+    const planned = (await admitted()).job;
+    const first = (await begin(planned))!;
+    expect(await record(planned, first, "usable", 5, 20)).toBe("metered");
+    expect(await checkpoint(planned, first, 24_000)).toBe("next_call");
+    expect(await resolve(planned)).toBe("REFUNDED");
+    expect(await holdState(planned)).toMatchObject({
+      status: "FAILED",
+      reservation: "RELEASED",
+      ledger: ["RESERVE", "RELEASE"],
+    });
+
+    // A submitted call whose outcome is unknown.
+    const submitted = (await admitted()).job;
+    const call = (await begin(submitted))!;
+    expect(await resolve(submitted)).toBe("ACTIVE_LEASE");
+    await expire(submitted);
+    expect(await resolve(submitted)).toBe("REFUNDED");
+    const unknown = await holdState(submitted);
+    expect(unknown).toMatchObject({
+      status: "FAILED",
+      reservation: "RELEASED",
+    });
+    expect(unknown.calls[call.ordinal]).toBe("UNKNOWN");
+
+    // A metered call still under its lease is left alone, as before.
+    const leased = (await admitted()).job;
+    const metered = (await begin(leased))!;
+    expect(await record(leased, metered, "usable", 5, 20)).toBe("metered");
+    expect(await resolve(leased)).toBe("ACTIVE_LEASE");
+    expect((await holdState(leased)).status).toBe("PROCESSING");
+
+    expect(await deadLetterAudit(planned)).toEqual(["REFUNDED"]);
+    expect(await deadLetterAudit(submitted)).toEqual([
+      "ACTIVE_LEASE",
+      "REFUNDED",
+    ]);
     expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
       wallet_mismatches: 0,
       budget_mismatches: 0,

@@ -4,8 +4,17 @@
 //
 // Nothing is made up here. Data the backend does not return stays null, and a route the backend does not have
 // answers NOT_SUPPORTED. The pages do not call those routes: lib/config.ts SUPPORTS fades the features instead.
+// The one exception is local mode's model catalog and voice list, fixed values from lib/gemini-tts.ts.
 
 import { LOCAL } from "./config";
+import {
+  GEMINI_TTS_MODEL,
+  dialogueRequest,
+  dialogueTooLarge,
+  localCatalog,
+  localVoiceLibrary,
+  type DialogueRequest,
+} from "./gemini-tts";
 import type { operations } from "../src/api/generated/schema";
 
 type ReadResult<
@@ -210,55 +219,26 @@ function ttsInput(input: any) {
 
 type GenerationEstimateBody =
   operations["estimateGeneration"]["requestBody"]["content"]["application/json"];
-type DialogueEstimateBody = Extract<
-  GenerationEstimateBody,
-  { schema_version: 2 }
->;
 
 function ttsRequest(body: any): GenerationEstimateBody {
   if (body?.service !== "tts")
     fail(409, "MODEL_DISABLED", "This service is unavailable.");
   if (body.schema_version === 2) {
-    if (!LOCAL || body.model !== "gemini-3.8-flash-tts")
+    if (!LOCAL || body.model !== GEMINI_TTS_MODEL)
       return notSupported("Dialogue generation");
-    const input = body.input as {
-      speakers?: { name: string; voice_id?: string }[];
-      turns?: { speaker: string; text: string; style?: string }[];
-    };
-    const speakers = new Map<
-      string,
-      DialogueEstimateBody["input"]["speakers"][number]
-    >();
-    const turns = (input?.turns ?? [])
-      .filter((turn) => turn.text.trim())
-      .map((turn) => {
-        const voiceId = input.speakers?.find(
-          ({ name }) => name === turn.speaker,
-        )?.voice_id;
-        if (!voiceId)
-          return fail(
-            400,
-            "VALIDATION_FAILED",
-            "Choose a voice for each speaker.",
-          );
-        if (!speakers.has(turn.speaker))
-          speakers.set(turn.speaker, {
-            id: `speaker-${speakers.size + 1}`,
-            voice_id: voiceId,
-          });
-        return {
-          speaker: speakers.get(turn.speaker)!.id,
-          text: turn.text,
-          ...(turn.style?.trim() ? { style: turn.style } : {}),
-        };
-      });
-    return {
-      schema_version: 2,
-      service: "tts",
-      model: "gemini-3.8-flash-tts",
-      input: { speakers: [...speakers.values()], turns },
-      ...(body.project_id ? { project_id: body.project_id } : {}),
-    };
+    let request: DialogueRequest;
+    try {
+      request = dialogueRequest(body);
+    } catch (err: any) {
+      return fail(400, "VALIDATION_FAILED", err.message);
+    }
+    if (dialogueTooLarge(body))
+      fail(
+        400,
+        "VALIDATION_FAILED",
+        "The script is too long to send in one request. Shorten it and try again.",
+      );
+    return request;
   }
   return {
     service: "tts",
@@ -317,10 +297,11 @@ async function route(
       })),
     };
   }
+  // Local mode: fixed answers for Gemini 3.8 Flash TTS (lib/gemini-tts.ts) until the backend has these routes.
   if (method === "GET" && url.pathname === "/v1/catalog")
-    notSupported("The model catalog");
+    return LOCAL ? localCatalog() : notSupported("The model catalog");
   if (method === "GET" && url.pathname === "/v1/catalog/voices")
-    notSupported("The voice library");
+    return LOCAL ? localVoiceLibrary() : notSupported("The voice library");
   if (parts[1] !== "orgs" || !parts[2])
     fail(404, "NOT_FOUND", "No such endpoint.");
 

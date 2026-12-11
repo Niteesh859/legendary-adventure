@@ -6,12 +6,25 @@ import { parseEnv } from "node:util";
 import { Client } from "pg";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { handler as worker } from "../build/lambda/worker/index.cjs";
 import { clients, seed, queues, localUrl, Bucket } from "./services.mjs";
 import { gateway } from "./gateway.mjs";
 import { pollLocalQueue } from "./queue-poll.mts";
+import {
+  geminiKeyFrom,
+  runWorkerLoop,
+  workerEnvironment,
+  workerProvider,
+} from "./worker-loop.mts";
 import { checkEncoding, generateMockAudio } from "./audio.mjs";
 
+// The bundle reads its local dialogue switches when it loads, so it is loaded
+// on first use, after each command has set its environment.
+let loading;
+const worker = async (event) => {
+  loading ??= import("../build/lambda/worker/index.cjs");
+  const bundle = await loading;
+  return (bundle.handler ?? bundle.default.handler)(event);
+};
 const tick = () =>
   worker({
     source: "film-assets.scheduler",
@@ -312,6 +325,50 @@ async function test() {
   await notifications(c);
   console.log("Phase 1B local integration passed");
 }
+// Runs the local Worker until Ctrl-C. A dialogue job needs one message per
+// provider call plus one for its output, so a single poll cannot finish it.
+async function runWorker() {
+  const provider = workerProvider(process.argv, process.env);
+  if (provider === "gemini")
+    process.env.GEMINI_API_KEY = geminiKeyFrom(
+      await readFile(new URL("../.env", import.meta.url), "utf8").catch(
+        () => undefined,
+      ),
+    );
+  else delete process.env.GEMINI_API_KEY;
+  Object.assign(process.env, workerEnvironment(provider));
+  const { sqs } = await clients();
+  const { main, dlq } = await queues(sqs, "film-local");
+  process.env.SQS_GENERATION_ARN = main.arn;
+  process.env.SQS_DLQ_ARN = dlq.arn;
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  const log = (entry) => console.log(JSON.stringify(entry));
+  log({
+    event: "local_worker_started",
+    provider,
+    ceiling_micro_usd: process.env.LOCAL_DIALOGUE_MAX_MICRO_USD ?? "5000000",
+  });
+  try {
+    await runWorkerLoop({
+      tick,
+      pollMain: () => pollLocalQueue(sqs, main, worker),
+      pollDeadLetters: () => pollLocalQueue(sqs, dlq, worker),
+      stopped: () => stopping,
+      wait: delay,
+      log,
+    });
+  } finally {
+    delete process.env.GEMINI_API_KEY;
+    sqs.destroy();
+    log({ event: "local_worker_stopped" });
+  }
+}
+
 switch (process.argv[2]) {
   case "seed":
     await seed(await clients());
@@ -380,6 +437,9 @@ switch (process.argv[2]) {
       if (result.status === "rejected") throw result.reason;
     break;
   }
+  case "worker":
+    await runWorker();
+    break;
   case "test":
     await test();
     break;

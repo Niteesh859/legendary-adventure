@@ -148,6 +148,20 @@
       "when": 1796980873522,
       "tag": "0020_expire_skip_locked",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796981873522,
+      "tag": "0021_dialogue_output_finalization",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796982873522,
+      "tag": "0022_dialogue_dead_letter_storage",
+      "breakpoints": true
     }
   ]
 }

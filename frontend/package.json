@@ -8,8 +8,9 @@
     "start": "next start --port 3000",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "format": "prettier --write app components lib",
-    "format:check": "prettier --check app components lib src",
+    "format": "prettier --write app components lib tests",
+    "format:check": "prettier --check app components lib src tests",
+    "test": "node --import ./tests/resolve-ts.mjs --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"tests/**/*.test.ts\"",
     "openapi": "openapi-typescript ../docs/openapi.yaml -o src/api/generated/schema.ts && prettier --write src/api/generated/schema.ts"
   },
   "dependencies": {
