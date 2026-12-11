@@ -45,16 +45,17 @@ import SpeechBlock, {
 import TakeCard, { EmptyTakes } from "@/components/speak/TakeCard";
 import type { FieldHandle } from "@/components/speak/SpeechField";
 import {
-  FALLBACK_VOICES,
   colorOf,
   defaultSpeakers,
   estimateInput,
+  fallbackVoice,
   fmtLength,
   limitsFor,
   loadState,
   newBlock,
   parseScript,
   scriptChars,
+  scriptProblem,
   secondsSince,
   speakerIndex,
   speakerOf,
@@ -388,7 +389,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
     );
     const speakers = names.map((n, i) => ({
       name: n,
-      voice: existing[n] || s.speakers[i]?.voice || FALLBACK_VOICES[i],
+      voice: existing[n] || s.speakers[i]?.voice || fallbackVoice(i),
     }));
     commit((prev) => ({ ...prev, speakers, blocks }));
     setImportOpen(false);
@@ -400,8 +401,6 @@ export default function SpeakPage({ active }: { active: boolean }) {
   // ---------------------------------------------------------------------------
   // Counter and estimate: length and price from the server's estimate for the current script
 
-  const chars = scriptChars(s);
-  const tooLong = chars > limits.max_chars;
   const request = estimateInput(
     preview
       ? {
@@ -415,6 +414,8 @@ export default function SpeakPage({ active }: { active: boolean }) {
     model,
   );
   const req = request && { ...request, project_id: getCurrentProject() };
+  const problem = scriptProblem(s, limits, req); // too long to send: say why instead of asking for a price
+  const tooLong = Boolean(problem);
   const key = req ? JSON.stringify(req) : null;
   const est = estimate && estimate.key === key ? estimate.data : null;
   const estimateFailed = Boolean(estimateError && estimateError.key === key);
@@ -422,8 +423,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
     s.blocks.filter((b) => b.text.trim()).map((b) => b.speaker),
   ).size;
   let counter = "";
-  if (tooLong)
-    counter = `${chars.toLocaleString()} / ${limits.max_chars.toLocaleString()} characters. Shorten the script.`;
+  if (problem) counter = problem;
   else if (estimateFailed) counter = estimateError!.message;
   else if (est)
     counter = `About ${est.estimated_output_ms ? `${fmtLength(est.estimated_output_ms)}, ` : ""}${fmtCredits(est.estimated_credits)} credits${people > 1 ? `, ${people} speakers` : ""}`;
@@ -473,9 +473,11 @@ export default function SpeakPage({ active }: { active: boolean }) {
 
   function buildPayload(maxCredits: string) {
     if (!req) throw new Error("Write something for the voice to say.");
-    if (tooLong)
+    if (problem)
       throw new Error(
-        `The script is longer than ${limits.max_chars.toLocaleString()} characters.`,
+        scriptChars(s) > limits.max_chars
+          ? `The script is longer than ${limits.max_chars.toLocaleString()} characters.`
+          : problem,
       );
     return {
       ...req,

@@ -71,10 +71,11 @@ export function canExportMp3() {
 // What the real backend supports today (docs/openapi.yaml). The mock supports everything, so the UI can still be
 // designed against the full feature set. A feature whose flag is false is shown faded and cannot be used; nothing
 // is filled in by the frontend. When the backend adds the route, set its flag to true.
+// Local mode serves the catalog and voice list from lib/gemini-tts.ts and sends dialogue as schema_version 2.
 export const SUPPORTS = {
-  catalog: MOCK, // GET /v1/catalog: models, prices and limits. Without it there is no model to generate with.
-  voiceLibrary: MOCK, // GET /v1/catalog/voices
-  dialogue: MOCK, // more than one block or speaker per take (TTS input is one text, one voice, one style)
+  catalog: MOCK || LOCAL, // GET /v1/catalog: models, prices and limits. Without it there is no model to generate with.
+  voiceLibrary: MOCK || LOCAL, // GET /v1/catalog/voices
+  dialogue: MOCK || LOCAL, // more than one block or speaker per take (TTS input is one text, one voice, one style)
   jobDetails: MOCK, // script summary, voices and input on jobs and clips; Reuse needs the input
   jobStatusFilter: MOCK, // ?status= on the jobs list, to pick up a running job after a reload
   jobAsset: MOCK, // asset_id on a finished job, to play the new take straight away
