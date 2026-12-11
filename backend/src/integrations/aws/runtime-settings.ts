@@ -17,8 +17,11 @@ type RuntimeParameter =
   | "secrets/database-url"
   | "secrets/job-digest/keyring"
   | "secrets/gemini-api-key"
+  | "secrets/gemini-count-api-key"
   | "config/live-generation-enabled"
-  | "config/gemini-preview-job";
+  | "config/gemini-dialogue-enabled"
+  | "config/gemini-preview-job"
+  | "config/gemini-dialogue-org";
 
 let client: SSMClient | undefined;
 export async function runtimeParameter(path: RuntimeParameter) {
@@ -37,6 +40,18 @@ export async function runtimeParameter(path: RuntimeParameter) {
     { abortSignal: AbortSignal.timeout(3_000) },
   );
   return Parameter?.Value;
+}
+
+export async function deployedDialogueEnabled(
+  orgId: string,
+  read = runtimeParameter,
+) {
+  if (!deployedDevPreview()) return false;
+  const [enabled, cohort] = await Promise.all([
+    read("config/gemini-dialogue-enabled"),
+    read("config/gemini-dialogue-org"),
+  ]);
+  return enabled === "true" && cohort === orgId;
 }
 
 let opening: Promise<ReturnType<typeof createPool> | undefined> | undefined;
@@ -61,7 +76,10 @@ const paidJob = z.strictObject({
   max_exposure_micro_usd: z.string().regex(/^[1-9][0-9]{0,18}$/),
 });
 
-export async function previewGemini(jobId: string, read = runtimeParameter) {
+export async function selectedGeminiExposure(
+  jobId: string,
+  read = runtimeParameter,
+) {
   if (
     !deployedDevPreview() ||
     (await read("config/live-generation-enabled")) !== "true"
@@ -71,7 +89,13 @@ export async function previewGemini(jobId: string, read = runtimeParameter) {
   if (!raw || raw === "disabled") return undefined;
   const job = paidJob.parse(JSON.parse(raw));
   if (job.job_id !== jobId) return undefined;
+  return BigInt(job.max_exposure_micro_usd);
+}
+
+export async function previewGemini(jobId: string, read = runtimeParameter) {
+  const exposure = await selectedGeminiExposure(jobId, read);
+  if (exposure === undefined) return undefined;
   const key = await read("secrets/gemini-api-key");
   if (!key?.trim()) throw new Error("Gemini credential unavailable");
-  return geminiTts(key, undefined, BigInt(job.max_exposure_micro_usd));
+  return geminiTts(key, undefined, exposure);
 }

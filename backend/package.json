@@ -20,7 +20,7 @@
     "db:check": "node --dns-result-order=ipv4first --no-network-family-autoselection scripts/check-database.ts",
     "dev:neon": "pnpm db:check && tsx watch --env-file=.env src/server.ts",
     "bundle:lambda": "node scripts/bundle-lambda.mjs",
-    "test:lambda": "pnpm bundle:lambda && node tests/lambda.test.mjs"
+    "test:lambda": "pnpm bundle:lambda && node --test tests/lambda.test.mjs tests/local-gateway.test.mjs"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "8.1.0",

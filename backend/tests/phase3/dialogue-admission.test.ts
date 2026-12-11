@@ -24,7 +24,10 @@ import { createApp } from "../../src/app.js";
 import { createPool } from "../../src/database/client.js";
 import { createWorkerHandler } from "../../src/handlers/worker.handler.js";
 import { inspectDialogueWav } from "../../src/modules/audio/native-wav.js";
-import { dialogueExecutor } from "../../src/modules/jobs/dialogue-execution.js";
+import {
+  dialogueExecutor,
+  dialogueSubmissionCutoff,
+} from "../../src/modules/jobs/dialogue-execution.js";
 import { mockDialogueProvider } from "../../src/modules/jobs/dialogue-mock-provider.js";
 import { dialogueDefaults } from "../../src/modules/jobs/dialogue.js";
 import { tokenCountSettings } from "../../src/modules/pricing/token-counts.js";
@@ -730,6 +733,44 @@ describe("durable dialogue call accounting", () => {
       wallet_mismatches: 0,
       budget_mismatches: 0,
     });
+  });
+
+  it("reads the paid cutoff as film_runtime and refuses stale execution tokens", async () => {
+    const { job } = await admitted();
+    const claim = (await begin(job))!;
+    const time = await dialogueSubmissionCutoff(runtime, [
+      job,
+      claim.attempt_id,
+      claim.token,
+      claim.ordinal,
+    ]);
+    const { lease } = (
+      await owner.query<{ lease: Date }>(
+        "SELECT lease_expires_at AS lease FROM jobs WHERE id=$1",
+        [job],
+      )
+    ).rows[0];
+    expect(time).toBeGreaterThan(Date.now());
+    expect(time).toBeLessThanOrEqual(lease.getTime());
+    await expect(
+      dialogueSubmissionCutoff(runtime, [
+        job,
+        claim.attempt_id,
+        randomUUID(),
+        claim.ordinal,
+      ]),
+    ).resolves.toBeUndefined();
+    expect(await record(job, claim, "non_billable", null, null)).toBe(
+      "refunded",
+    );
+    await expect(
+      dialogueSubmissionCutoff(runtime, [
+        job,
+        claim.attempt_id,
+        claim.token,
+        claim.ordinal,
+      ]),
+    ).resolves.toBeUndefined();
   });
 
   it("keeps both call costs and refunds when combined measured audio crosses 540 seconds", async () => {

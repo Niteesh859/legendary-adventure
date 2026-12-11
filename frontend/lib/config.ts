@@ -19,11 +19,12 @@ export const DEV_TTS_VOICE = "Kore";
 
 export function devTtsPreview() {
   return (
-    READ_ONLY &&
-    process.env.NEXT_PUBLIC_DEV_TTS_PREVIEW === "true" &&
-    typeof location !== "undefined" &&
-    location.protocol === "http:" &&
-    location.hostname === "localhost"
+    devDialoguePreview() ||
+    (READ_ONLY &&
+      process.env.NEXT_PUBLIC_DEV_TTS_PREVIEW === "true" &&
+      typeof location !== "undefined" &&
+      location.protocol === "http:" &&
+      location.hostname === "localhost")
   );
 }
 
@@ -43,13 +44,22 @@ export const COGNITO = {
     .replace(/\/+$/, ""),
 };
 
-// The authenticated preview is restricted to the registered localhost origin and Sydney dev API.
+// The preview uses the Sydney dev API and an explicitly registered origin.
 function sydneyDevPreview() {
   return (
     READ_ONLY &&
     typeof location !== "undefined" &&
-    location.origin === "http://localhost:3000" &&
+    (location.origin === "http://localhost:3000" ||
+      (location.protocol === "https:" &&
+        location.origin === process.env.NEXT_PUBLIC_DEV_PREVIEW_ORIGIN)) &&
     API_URL === "https://80n3ucnmg9.execute-api.ap-southeast-2.amazonaws.com"
+  );
+}
+
+export function devDialoguePreview() {
+  return (
+    process.env.NEXT_PUBLIC_DEV_DIALOGUE_PREVIEW === "true" &&
+    sydneyDevPreview()
   );
 }
 
@@ -84,3 +94,6 @@ export const SUPPORTS = {
   moveClips: MOCK, // PATCH .../assets/:id with project_id
   clipCounts: MOCK, // asset_count per project and unfiled_count
 };
+
+export const canUseVoiceLibrary = () =>
+  SUPPORTS.voiceLibrary || devDialoguePreview();

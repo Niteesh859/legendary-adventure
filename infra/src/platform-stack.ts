@@ -126,6 +126,18 @@ export class PlatformStack extends Stack {
           stringValue: "disabled",
         })
       : undefined;
+    const previewDialogueOrg = config.phase4DevPreview
+      ? new ssm.StringParameter(this, "GeminiDialogueOrg", {
+          parameterName: `${parameterPrefix}/config/gemini-dialogue-org`,
+          stringValue: "disabled",
+        })
+      : undefined;
+    const previewDialogueEnabled = config.phase4DevPreview
+      ? new ssm.StringParameter(this, "GeminiDialogueEnabled", {
+          parameterName: `${parameterPrefix}/config/gemini-dialogue-enabled`,
+          stringValue: "false",
+        })
+      : undefined;
 
     const createFunction = (
       kind: "Api" | "Worker",
@@ -254,7 +266,22 @@ export class PlatformStack extends Stack {
         }),
       );
     };
-    readSecrets(api, ["database-url", "job-digest/*"]);
+    readSecrets(api, [
+      "database-url",
+      "job-digest/*",
+      ...(previewDialogueOrg ? ["gemini-count-api-key"] : []),
+    ]);
+    if (previewDialogueOrg && previewDialogueEnabled) {
+      const dialogueSettings = new iam.PolicyStatement({
+        actions: ["ssm:GetParameter"],
+        resources: [
+          previewDialogueOrg.parameterArn,
+          previewDialogueEnabled.parameterArn,
+        ],
+      });
+      api.addToRolePolicy(dialogueSettings);
+      worker.addToRolePolicy(dialogueSettings);
+    }
     readSecrets(worker, ["database-url", "gemini-api-key"]);
     topic.grantPublish(worker);
     const mapping = {

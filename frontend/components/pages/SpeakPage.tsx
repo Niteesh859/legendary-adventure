@@ -13,6 +13,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  devDialoguePreview,
   DEV_TTS_MODEL,
   DEV_TTS_VOICE,
   canEditLibrary,
@@ -116,6 +117,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
   // Model and limits
 
   const preview = devTtsPreview();
+  const dialoguePreview = devDialoguePreview();
   const models = getModels("tts");
   const model: string | null = preview
     ? DEV_TTS_MODEL
@@ -402,7 +404,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
   // Counter and estimate: length and price from the server's estimate for the current script
 
   const request = estimateInput(
-    preview
+    preview && !dialoguePreview
       ? {
           ...s,
           speakers: s.speakers.map((speaker) => ({
@@ -767,7 +769,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
   const currentProject = getCurrentProject();
   const currentName = currentProject && projectName(currentProject);
   const multi = s.blocks.length > 1;
-  const noDialogue = !SUPPORTS.dialogue; // one block, one voice per take until the backend accepts dialogue
+  const noDialogue = !SUPPORTS.dialogue && !dialoguePreview;
 
   return (
     <section
@@ -965,7 +967,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
             )}
             {preview ? (
               <p id="speak-model" className="hint">
-                Gemini 3.8 Flash TTS · Kore
+                Gemini 3.8 Flash TTS{dialoguePreview ? "" : " · Kore"}
               </p>
             ) : SUPPORTS.catalog ? (
               <select

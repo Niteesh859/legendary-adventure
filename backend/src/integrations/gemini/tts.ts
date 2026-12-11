@@ -255,10 +255,12 @@ export function geminiTts(
   };
 }
 
+export const geminiDialogueTimeoutMs = 20_000;
+
 export function geminiDialogueTts(
   apiKey: string,
   send = request,
-  timeoutMs = 20_000,
+  timeoutMs = geminiDialogueTimeoutMs,
 ) {
   return async (
     planned: ReturnType<typeof geminiDialoguePayload>,

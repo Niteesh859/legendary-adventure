@@ -20,13 +20,18 @@ function keyFor(command: string) {
   const result = spawnSync(
     "bash",
     [
+      "--noprofile",
+      "--norc",
       "-c",
       `set -euo pipefail; counter_key() { printf fixture-key; }; set -- "$1"; ${block}
        printenv GEMINI_COUNT_API_KEY || echo unset`,
       "scope-test",
       command,
     ],
-    { encoding: "utf8", env: { PATH: process.env.PATH ?? "" } },
+    {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH ?? "", BASH_ENV: "/dev/null" },
+    },
   );
   expect(result.status).toBe(0);
   return result.stdout.trim();

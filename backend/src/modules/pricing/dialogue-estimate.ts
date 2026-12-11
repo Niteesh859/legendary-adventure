@@ -12,10 +12,12 @@ import { geminiExpense, geminiRateCard } from "./estimate.js";
 
 export const maxProviderInputTokens = 8192;
 export const maxProviderOutputTokens = 13926;
+export const fullGeminiOutputTokens = 16_384;
 export const maxProviderPayloadBytes = 32768;
 
 export const dialogueRateCard = geminiRateCard.extend({
   max_output_tokens: z.number().int().min(1).max(maxProviderOutputTokens),
+  modeled_output_tokens: z.literal(fullGeminiOutputTokens).optional(),
 });
 export const dialoguePricing = z.strictObject({
   version: z.number().int().positive(),
@@ -137,14 +139,18 @@ export function estimateDialogue(
     if (end === start || calls.length >= price.limits.maxCalls)
       throw exceedsLimit();
     const maxOutputTokens = outputCap(tokens);
-    // The full input allowance is used for both the forecast and the bound.
-    // Planned output equals the explicit request cap, so the forecast is also the modeled maximum.
-    const maximum = geminiExpense(
+    const forecast = geminiExpense(
       price.gemini,
       maxProviderInputTokens,
       maxOutputTokens,
     );
-    const exposure = 2n * maximum;
+    const maximum = geminiExpense(
+      price.gemini,
+      maxProviderInputTokens,
+      price.gemini.modeled_output_tokens ?? maxOutputTokens,
+    );
+    const buffered = 2n * forecast;
+    const exposure = buffered > maximum ? buffered : maximum;
     jobExposure += exposure;
     calls.push({
       start_turn: start,
@@ -154,7 +160,7 @@ export function estimateDialogue(
       estimated_input_tokens: maxProviderInputTokens,
       max_input_tokens: maxProviderInputTokens,
       estimated_output_tokens: maxOutputTokens,
-      forecast_micro_usd: maximum.toString(),
+      forecast_micro_usd: forecast.toString(),
       max_output_tokens: maxOutputTokens,
       modeled_maximum_micro_usd: maximum.toString(),
       exposure_micro_usd: exposure.toString(),

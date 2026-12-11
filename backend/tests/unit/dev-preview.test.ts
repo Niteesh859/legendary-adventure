@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import {
   deployedDevPreview,
+  deployedDialogueEnabled,
   previewGemini,
 } from "../../src/integrations/aws/runtime-settings.js";
 
@@ -22,11 +23,32 @@ test("fail closed outside explicitly enabled deployed dev", async () => {
   vi.stubEnv("APP_ENV", "prod");
   expect(deployedDevPreview()).toBe(false);
   await expect(previewGemini(job, read)).resolves.toBeUndefined();
+  await expect(deployedDialogueEnabled(job, read)).resolves.toBe(false);
   expect(read).not.toHaveBeenCalled();
   previewEnvironment();
   vi.stubEnv("LOCAL_PHASE2", "true");
   expect(deployedDevPreview()).toBe(false);
 });
+
+test.each([
+  ["true", job, true],
+  ["false", job, false],
+  ["true", "disabled", false],
+])(
+  "dialogue uses the persistent dev flag and current organization",
+  async (enabled, cohort, expected) => {
+    previewEnvironment();
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(enabled)
+      .mockResolvedValueOnce(cohort);
+    await expect(deployedDialogueEnabled(job, read)).resolves.toBe(expected);
+    expect(read.mock.calls).toEqual([
+      ["config/gemini-dialogue-enabled"],
+      ["config/gemini-dialogue-org"],
+    ]);
+  },
+);
 
 test("does not load credentials with spending off or for a different job", async () => {
   previewEnvironment();

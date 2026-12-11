@@ -26,7 +26,12 @@ export async function dispatchDialogueWake(
 export async function repairDialogueJobs(
   pool: Pool,
   send: SendGeneration | undefined,
-  config: { batch: number; cooldown: number; reconciliationMinutes: number },
+  config: {
+    batch: number;
+    cooldown: number;
+    reconciliationMinutes: number;
+    outputOnly?: boolean;
+  },
   deadline: number,
 ) {
   const candidates = `WITH candidates AS (
@@ -82,6 +87,13 @@ export async function repairDialogueJobs(
        WHERE NOT recovery_due AND (dispatch_retry_after IS NULL OR dispatch_retry_after <= statement_timestamp())
          AND (status='PROCESSING' OR (status='ACCEPTED' AND EXISTS
            (SELECT 1 FROM provider_controls WHERE provider='gemini' AND enabled)))
+         ${
+           config.outputOnly
+             ? `AND status='PROCESSING' AND (
+           EXISTS (SELECT 1 FROM job_attempts a WHERE a.id=current_attempt_id AND a.phase='SUCCEEDED')
+           OR EXISTS (SELECT 1 FROM dialogue_calls c WHERE c.attempt_id=current_attempt_id AND c.state='METERED'))`
+             : ""
+         }
        ORDER BY updated_at,id LIMIT $1`,
       [config.batch, config.reconciliationMinutes],
     );

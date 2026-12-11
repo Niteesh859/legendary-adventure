@@ -8,16 +8,20 @@ import type { FakePool, QueryCall } from "./fake-pool.js";
 const SQL_FUNCTIONS =
   /expire_mock_admission|claim_mock_dispatch|record_mock_dispatch/i;
 export const SEND_MARKER = "<<sender called>>";
+export const isDialogueScan = (c: QueryCall) =>
+  /FROM candidates\s+WHERE (?:NOT )?recovery_due/i.test(c.text);
 
 export const isExpiryScan = (c: QueryCall) =>
   typeof c.text === "string" &&
   /\bselect\b/i.test(c.text) &&
   /\bjobs\b/i.test(c.text) &&
+  !isDialogueScan(c) &&
   !/provider_controls/i.test(c.text) &&
   !SQL_FUNCTIONS.test(c.text);
 export const isRepairScan = (c: QueryCall) =>
   typeof c.text === "string" &&
   /\bselect\b/i.test(c.text) &&
+  !isDialogueScan(c) &&
   /provider_controls/i.test(c.text);
 export const isExpire = (c: QueryCall) =>
   /expire_mock_admission/i.test(c.text ?? "");
@@ -32,6 +36,10 @@ export const isTokenPrune = (c: QueryCall) =>
 
 /** Short name of a logged entry, for order assertions. */
 export function kindOf(c: QueryCall) {
+  if (isDialogueScan(c))
+    return /WHERE NOT recovery_due/i.test(c.text)
+      ? "dialogue-wake-scan"
+      : "dialogue-recover-scan";
   if (isMarker(c)) return "send";
   if (isExpire(c)) return "expire";
   if (isClaim(c)) return "claim";

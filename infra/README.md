@@ -126,6 +126,8 @@ Deploy the reviewed source revision into a separate Sydney account/environment a
 
 Use a production CLI profile, the approved production account ID, a stable production frontend domain and the approved CloudFormation execution policy. Verify the target Sydney account accepts the configured 1,024 MB Worker. The tested 512 MB exception is dev-only. Isolate production Neon and Cognito from dev, and keep production SSM settings and KMS in the production stack. Use Node and pnpm pinned by the repo. The operator runs the live commands from the repository root.
 
+Configure a dedicated `film-assets-prod` profile against the role in the designated production account. For IAM Identity Center, use `aws configure sso --profile film-assets-prod` and `aws sso login --profile film-assets-prod`. The Identity Center Region is the one hosting the directory, and the deployment Region remains `ap-southeast-2`. [AWS CLI Identity Center setup](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html)
+
 ```bash
 set -euo pipefail
 read -rp 'Production AWS CLI profile: ' AWS_PROFILE
@@ -142,7 +144,99 @@ unset FILM_ASSETS_COGNITO_PREFIX FILM_ASSETS_GOOGLE_CLIENT_ID FILM_ASSETS_GOOGLE
 unset FILM_ASSETS_GITHUB_REPO FILM_ASSETS_WORKER_RESERVED_CONCURRENCY
 [[ "$FILM_ASSETS_ACCOUNT" =~ ^[0-9]{12}$ ]]
 test "$(aws sts get-caller-identity --query Account --output text)" = "$FILM_ASSETS_ACCOUNT"
+test "$FILM_ASSETS_ACCOUNT" != 371861911846
 ```
+
+### Prepare production Neon
+
+Identify the production project, branch and direct endpoint in Neon and record a restore point. Run the promoted migration rehearsal against a disposable schema-only branch first. Provision the separate `film_runtime` login before applying grants. Verify TLS with `sslmode=verify-full` on both connections. [Neon migration guidance](https://neon.com/docs/guides/drizzle-migrations)
+
+Use the confirmed direct owner URL in a private shell. The command below accepts the endpoint and database explicitly. It checks an empty journal or an exact prefix of the promoted Drizzle chain, applies the pending suffix and runtime grants in a transaction, and checks the journal and role privileges before commit. Use `rehearse` to roll back before running `apply`. The script reads the credential from a file descriptor and emits only the migration count.
+
+```bash
+(
+  set -euo pipefail
+  set +x
+  cd backend
+  read -rp 'Verified direct production Neon hostname: ' prod_db_host
+  read -rp 'Verified production database: ' prod_db_name
+  read -rp 'Mode (rehearse or apply): ' prod_db_mode
+  read -rsp 'Direct TLS migration-owner URL: ' prod_db_url
+  printf '\n'
+  node --input-type=module - "$prod_db_host" "$prod_db_name" "$prod_db_mode" \
+    3<<< "$prod_db_url" <<'JS'
+import { readFileSync } from "node:fs";
+import { readMigrationFiles } from "drizzle-orm/migrator";
+import pg from "pg";
+
+const [host, database, mode] = process.argv.slice(2);
+const input = readFileSync(3, "utf8").trim();
+if (!URL.canParse(input)) throw new Error("Invalid migration URL");
+const url = new URL(input);
+if (!["rehearse", "apply"].includes(mode) ||
+    host !== url.hostname || !host.endsWith(".neon.tech") ||
+    host.includes("-pooler") || host.startsWith("ep-long-king-bkusauw8.") ||
+    database !== decodeURIComponent(url.pathname.slice(1)) ||
+    url.searchParams.get("sslmode") !== "verify-full")
+  throw new Error("Use the separately verified direct production Neon target");
+
+const migrations = readMigrationFiles({ migrationsFolder: "./drizzle" });
+const grants = readFileSync("./scripts/runtime-grants.sql", "utf8");
+const db = new pg.Client({ connectionString: url.href, enableChannelBinding: true });
+await db.connect();
+const journal = async () => (await db.query(
+  "SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id",
+)).rows;
+const matches = (rows) => rows.length <= migrations.length &&
+  rows.every((row, i) => row.hash === migrations[i].hash &&
+    Number(row.created_at) === migrations[i].folderMillis);
+try {
+  await db.query("BEGIN");
+  await db.query("SET LOCAL lock_timeout = '5s'");
+  await db.query("SELECT pg_advisory_xact_lock(610378404)");
+  const { rows: [target] } = await db.query(
+    "SELECT current_database() AS name, pg_is_in_recovery() AS standby, to_regrole('film_runtime') AS runtime, to_regclass('drizzle.__drizzle_migrations') AS journal",
+  );
+  if (target.name !== database || target.standby || !target.runtime)
+    throw new Error("Unexpected database or missing film_runtime role");
+  if (!target.journal) {
+    await db.query("CREATE SCHEMA IF NOT EXISTS drizzle");
+    await db.query("CREATE TABLE drizzle.__drizzle_migrations (id serial PRIMARY KEY, hash text NOT NULL, created_at bigint)");
+  }
+  const before = await journal();
+  if (!matches(before)) throw new Error("Installed Drizzle journal has drift");
+  for (const migration of migrations.slice(before.length)) {
+    for (const statement of migration.sql) await db.query(statement);
+    await db.query(
+      "INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)",
+      [migration.hash, migration.folderMillis],
+    );
+  }
+  await db.query(grants);
+  const { rows: [role] } = await db.query(
+    "SELECT has_column_privilege('film_runtime','public.users','email','UPDATE') AS email, has_column_privilege('film_runtime','public.users','auth_sub','UPDATE') AS identity",
+  );
+  const after = await journal();
+  if (!matches(after) || after.length !== migrations.length || !role.email || role.identity)
+    throw new Error("Migration or runtime grant verification failed");
+  await db.query(mode === "apply" ? "COMMIT" : "ROLLBACK");
+  if (mode === "apply") {
+    const committed = await journal();
+    if (!matches(committed) || committed.length !== migrations.length)
+      throw new Error("Post-commit journal verification failed");
+  }
+  console.log(`${mode} verified ${after.length} migration hashes`);
+} catch (error) {
+  await db.query("ROLLBACK");
+  throw new Error(error.code ?? error.message);
+} finally {
+  await db.end();
+}
+JS
+)
+```
+
+For this release expect 23 hashes. Test the pooled `film_runtime` login separately with `SELECT current_user, current_database()` and a query against a granted table. Confirm the role lacks Neon admin membership and write access to identity columns. Use the pooled URL in the production Lambda secret.
 
 ### Bootstrap, review and deploy
 

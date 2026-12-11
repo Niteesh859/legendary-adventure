@@ -5,7 +5,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { SUPPORTS } from "@/lib/config";
+import { canUseVoiceLibrary } from "@/lib/config";
 import { useOn } from "@/lib/bus";
 import { errorText } from "@/lib/api";
 import { copyText, debounce, languageName } from "@/lib/format";
@@ -86,7 +86,7 @@ export default function VoiceBrowser(opts: VoiceBrowserProps) {
       loadDesigned().catch(() => {});
     if (
       tab === "library" &&
-      SUPPORTS.voiceLibrary &&
+      canUseVoiceLibrary() &&
       !getLibrary() &&
       !getLoadErrors().library
     )
@@ -132,7 +132,7 @@ export default function VoiceBrowser(opts: VoiceBrowserProps) {
   }
 
   function renderLibrary() {
-    if (!SUPPORTS.voiceLibrary) {
+    if (!canUseVoiceLibrary()) {
       return (
         <div className="panel empty-state unavailable" title={NOT_YET}>
           <strong>Voice library</strong>

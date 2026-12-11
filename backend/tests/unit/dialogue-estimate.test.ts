@@ -42,6 +42,34 @@ const script = (...turns: string[]): DialogueRequest =>
   });
 
 describe("version 2 dialogue planning", () => {
+  it("reserves the full serving limit for every canary call while preserving the request cap", () => {
+    const canary = dialoguePricing.parse({
+      ...price,
+      gemini: {
+        ...price.gemini,
+        input_micro_usd_per_million: "500000",
+        output_micro_usd_per_million: "9000000",
+        modeled_output_tokens: 16_384,
+      },
+    });
+    const one = estimateDialogue(script("a", "b"), canary, [50, 50], now);
+    expect(one.quote.max_credits).toBe("459");
+    expect(one.snapshot.calls).toMatchObject([
+      {
+        max_output_tokens: 1430,
+        forecast_micro_usd: "16966",
+        modeled_maximum_micro_usd: "151552",
+        exposure_micro_usd: "151552",
+      },
+    ]);
+    const two = estimateDialogue(
+      script("a", "b", "c"),
+      canary,
+      [50, 50, 50],
+      now,
+    );
+    expect(two.snapshot.estimated_provider_micro_usd).toBe("303104");
+  });
   it("uses the text-only hold and the full input allowance after adding style", () => {
     const request = script("a");
     request.input.turns[0].style = "slow and deliberate";

@@ -6,7 +6,7 @@
 // answers NOT_SUPPORTED. The pages do not call those routes: lib/config.ts SUPPORTS fades the features instead.
 // The one exception is local mode's model catalog and voice list, fixed values from lib/gemini-tts.ts.
 
-import { LOCAL } from "./config";
+import { devDialoguePreview, LOCAL } from "./config";
 import {
   GEMINI_TTS_MODEL,
   dialogueRequest,
@@ -224,7 +224,7 @@ function ttsRequest(body: any): GenerationEstimateBody {
   if (body?.service !== "tts")
     fail(409, "MODEL_DISABLED", "This service is unavailable.");
   if (body.schema_version === 2) {
-    if (!LOCAL || body.model !== GEMINI_TTS_MODEL)
+    if (!(LOCAL || devDialoguePreview()) || body.model !== GEMINI_TTS_MODEL)
       return notSupported("Dialogue generation");
     let request: DialogueRequest;
     try {
@@ -299,9 +299,13 @@ async function route(
   }
   // Local mode: fixed answers for Gemini 3.8 Flash TTS (lib/gemini-tts.ts) until the backend has these routes.
   if (method === "GET" && url.pathname === "/v1/catalog")
-    return LOCAL ? localCatalog() : notSupported("The model catalog");
+    return LOCAL || devDialoguePreview()
+      ? localCatalog()
+      : notSupported("The model catalog");
   if (method === "GET" && url.pathname === "/v1/catalog/voices")
-    return LOCAL ? localVoiceLibrary() : notSupported("The voice library");
+    return LOCAL || devDialoguePreview()
+      ? localVoiceLibrary()
+      : notSupported("The voice library");
   if (parts[1] !== "orgs" || !parts[2])
     fail(404, "NOT_FOUND", "No such endpoint.");
 

@@ -428,6 +428,28 @@ for (const memory of [512, 1024]) {
       Value: "disabled",
     });
     preview.hasResourceProperties("AWS::SSM::Parameter", {
+      Name: "/film-assets/dev/config/gemini-dialogue-org",
+      Value: "disabled",
+    });
+    preview.hasResourceProperties("AWS::SSM::Parameter", {
+      Name: "/film-assets/dev/config/gemini-dialogue-enabled",
+      Value: "false",
+    });
+    const policies = Object.values(preview.findResources("AWS::IAM::Policy"));
+    const readers = (secret: string) =>
+      policies
+        .filter((policy) =>
+          JSON.stringify(policy.Properties.PolicyDocument).includes(
+            `/secrets/${secret}"`,
+          ),
+        )
+        .flatMap((policy) => policy.Properties.Roles as { Ref: string }[])
+        .map(({ Ref }) => Ref);
+    assert.match(readers("gemini-count-api-key").join(","), /^ApiRole/);
+    assert.match(readers("gemini-api-key").join(","), /^WorkerRole/);
+    assert.equal(readers("gemini-count-api-key").length, 1);
+    assert.equal(readers("gemini-api-key").length, 1);
+    preview.hasResourceProperties("AWS::SSM::Parameter", {
       Name: "/film-assets/dev/config/live-generation-enabled",
       Value: "false",
     });

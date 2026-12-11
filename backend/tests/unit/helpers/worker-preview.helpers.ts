@@ -7,6 +7,7 @@ import { DLQ_ARN, ENV_KEYS, GEN_ARN, JOB_7 } from "./worker.helpers.js";
 import {
   SEND_MARKER,
   isClaim,
+  isDialogueScan,
   isExpire,
   isExpiryScan,
   isRecord,
@@ -562,6 +563,10 @@ export const MAIN_PREVIEW_JOB = "50000000-0000-4000-8000-000000000101";
 
 /** Short name of a pool log entry: SQL kind, step marker or sender marker (with its job id). */
 export function kindOf(c: QueryCall): string {
+  if (isDialogueScan(c))
+    return /WHERE NOT recovery_due/i.test(c.text)
+      ? "dialogue-wake-scan"
+      : "dialogue-recover-scan";
   if (c.text === SEND_MARKER_LOCAL)
     return `send:${String(sentJobId(c.values?.[0]))}`;
   if (c.text === DEPLOYED_SEND_MARKER)

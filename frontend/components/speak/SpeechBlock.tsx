@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { SUPPORTS } from "@/lib/config";
+import { canUseVoiceLibrary, devDialoguePreview, SUPPORTS } from "@/lib/config";
 import { TAGS } from "@/lib/tokens";
 import { voiceName } from "@/lib/voices";
 import VoiceAvatar from "@/components/VoiceAvatar";
@@ -121,7 +121,8 @@ export default function SpeechBlock({
   actions: BlockActions;
 }) {
   const exprBtn = useRef<HTMLButtonElement>(null);
-  const noLibrary = !SUPPORTS.voiceLibrary; // no voice list to pick from
+  const dialoguePreview = devDialoguePreview();
+  const noLibrary = !canUseVoiceLibrary();
   const isOpen = (kind: MenuKind) => menu?.kind === kind;
 
   function menuItems() {
@@ -147,7 +148,8 @@ export default function SpeechBlock({
           }}
           ico="refresh"
         />,
-        SUPPORTS.dialogue && speakers.length < limits.max_speakers ? (
+        (SUPPORTS.dialogue || dialoguePreview) &&
+        speakers.length < limits.max_speakers ? (
           <MenuItem
             key="new"
             label="New speaker…"

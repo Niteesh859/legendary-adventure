@@ -273,9 +273,13 @@ describe("Answer the scheduler (f780e6b)", () => {
     expect(fakes.checkWorkspaceInvariants).toHaveBeenCalledWith(POOLD);
     expect(spies.log).toHaveBeenCalledTimes(2);
     const lines = spies.lines();
-    expect(lines[0]).toEqual(SUMMARY(COUNTS0));
+    const counts = {
+      ...COUNTS0,
+      dialogue: { refunded: 0, reconciling: 0, sent: 0, deferred: 0 },
+    };
+    expect(lines[0]).toEqual(SUMMARY(counts));
     expect(lines[1]).toEqual(maintenanceMetric("dev", 0));
-    expect(outcome).toEqual({ kind: "resolved", value: RESULT(COUNTS0) });
+    expect(outcome).toEqual({ kind: "resolved", value: RESULT(counts) });
   });
 
   it("SC-17 skips the remaining steps when the budget runs out after the first", async () => {

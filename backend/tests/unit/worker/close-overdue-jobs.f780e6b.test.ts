@@ -404,9 +404,16 @@ describe("Close overdue jobs (f780e6b)", () => {
     expectValues(calls(isExpire)[0], [ORG, J1]);
     expect(calls(isRepairScan)).toHaveLength(0);
     expect(sendersCalled()).toBe(0);
-    expect(spies.summaryLines()).toEqual([SUMMARY(COUNTS(1))]);
+    const counts = {
+      ...COUNTS(1),
+      dialogue: { refunded: 0, reconciling: 0, sent: 0, deferred: 0 },
+    };
+    expect(fakes.pool1.find(/WHERE NOT recovery_due/)[0].text).toContain(
+      "c.state='METERED'",
+    );
+    expect(spies.summaryLines()).toEqual([SUMMARY(counts)]);
     expect(metricLines(spies)).toEqual([maintenanceMetric("dev", 0)]);
-    expect(outcome).toEqual({ kind: "resolved", value: RESULT(COUNTS(1)) });
+    expect(outcome).toEqual({ kind: "resolved", value: RESULT(counts) });
   });
 
   it("CO-27 stops between two overdue jobs when the budget runs out", async () => {

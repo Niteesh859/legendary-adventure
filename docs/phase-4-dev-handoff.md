@@ -6,8 +6,8 @@ Target the operator-designated AWS dev account ending in `1846` in `ap-southeast
 
 | Area | Last recorded evidence | Remaining acceptance |
 | --- | --- | --- |
-| Sydney infrastructure | `FilmAssetsDevToolkit` bootstrap version 34. `FilmAssets-dev` reached `UPDATE_COMPLETE`. The preview uses a 256 MB API, a 512 MB Worker, two enabled queue mappings and the 15-minute schedule. | Recheck the exact target and disabled controls before the paid smoke. |
-| Neon and secrets | 16 migration hashes through 0015, restricted pooled runtime login, three version-1 SecureStrings under the runtime KMS key, and a December application cap of USD 10. | Confirm the isolated branch is active and the current UTC budget has headroom. Its recorded expiry is December 17, 2026 at 07:08 UTC. |
+| Sydney infrastructure | `FilmAssets-dev` reached `UPDATE_COMPLETE` with the dialogue API, 512 MB Worker and provider alarm. Health and tokenless profile checks passed. Scheduled maintenance completed with zero invariant mismatches. | Validate the signed-in browser and private S3 path on the intended hosted origin. |
+| Neon and secrets | 23 matching migration hashes through 0022, verified restricted pooled runtime login and a December application cap of USD 10. The CountTokens credential passed a live probe and pricing version 2 is installed. The branch expires December 17, 2026 at 07:08:40 UTC. | Capture actual provider usage and credit settlement for the operator's automatic dialogue clip. |
 | Auth and integration | Sydney localhost managed login, scoped API reads, HTTP 204 preflight and delivered SNS test email. Frontend Cognito flow, cursor paging, credit precision and WAV download passed with local browser fixtures. | Confirm the Vercel stable domain and run hosted OAuth, API and S3 checks. [Frontend operator handoff](frontend-auth-handoff.md) |
 | Gemini TTS | The authorized Sydney dev job completed once, settled 3 credits, and published an original WAV verified against PostgreSQL and its manifest. The operator played and downloaded it from the signed-in localhost frontend. Paid SSM controls were reset. | Record project tier and quota values. [Smoke evidence](#verified-sydney-one-job-execution) |
 | Final review | Repository re-review passed. Hosted email backfill, SNS delivery and the one-job execution have evidence. | Complete deployed independent review and the separate Phase 5 hosted acceptance. |
@@ -530,9 +530,112 @@ On 2026-12-11 the operator approved a separate one-time R5 exception and confirm
 
 ## Final review and disposition
 
-The separate duration-based dialogue change remains local. Complete the [dialogue implementation and reviews](plans/phase-4-duration-based-tts.md) before preparing the operator deployment. A dialogue canary requires a fresh job selection, explicit spend approval and provider output-cap evidence.
+Follow the [Sydney dialogue preview upgrade](#sydney-dialogue-preview-upgrade) after local verification and independent review. A dialogue canary requires a fresh job selection and explicit spend approval. Reduced exposure requires independent endpoint and billing evidence about the output cap.
 
 - **Recorded as passed.** Phase 4 repository independent re-review, Sydney preview deployment at 512 MB, Worker maintenance and private-bucket inventory, scoped browser reads and origin checks from localhost, SNS delivery, and the frontend's local build and browser/API acceptance. See the [review evidence](plans/phase-4-gemini-tts.md#repository-closeout) and [frontend API audit](frontend-auth-handoff.md#frontend-api-coverage-audit).
 - **Hosted job evidence recorded.** Job and attempt, credit settlement, application-metered expense, WAV integrity, timestamp-correlated Worker REPORT, signed-in localhost playback and download, and control reset are recorded above. Project tier and quota inventory, late cost reconciliation and independent review remain open. Invoice matching was deferred.
 - **Pending hosted frontend closeout.** Record the stable Vercel domain and deployed revision, browser OAuth and logout, API preflight and workspace reads, and direct WAV playback or download from S3. Apply the proposed allowlist entries through the operator. Registration and Google federation remain outside this staged frontend milestone.
 - **Review gate.** After the applicable deployed acceptance evidence is available, run the independent review under RULES.md R7 and record findings, disposition and re-review. Keep broader generation access and later Phase 5 work behind operator approval.
+
+## Sydney dialogue preview upgrade
+
+### Upgrade the isolated database before AWS
+
+Use the dev stack `FilmAssets-dev` and toolkit `FilmAssetsDevToolkit` in account `371861911846`, region `ap-southeast-2`, with profile `film-assets-dev`. Confirm the stack's current origin, Cognito settings, bucket and alarms. In Neon, confirm branch `phase4-sydney-dev` (`br-dawn-moon-bkbq8opn`), the endpoint and database, and the recorded December 17 expiry. Rehearse the migration on a disposable copy of that branch. Use the [guarded migration command](#prepare-and-deploy-without-spending) with the copy's confirmed host and database, then with the confirmed Sydney dev target. The upgrade applies `0016` through `0022` and the updated `runtime-grants.sql`. Verify all 23 migration hashes, counts and totals of existing jobs, reservations and credits, and confirm the restricted pooled login can read `dialogue_calls` and prune expired `tts_token_counts`. Apply this upgrade before the new Worker can run maintenance. Keep those additive migrations through an application rollback.
+
+On December 11, 2026, the operator authorized and Codex applied `0016`–`0022` and the reviewed runtime grants to `neondb` on `phase4-sydney-dev`. The direct owner connection rehearsed the changes on that branch inside a rolled-back transaction. The second transaction applied the same changes and committed after validation. All 23 Drizzle hashes matched after commit. The two jobs, two reservations, two assets, five ledger entries, 44 available credits, zero held credits and 1,142 micro-USD of prior Gemini expense were preserved. The independent pooled `film_runtime` check returned zero wallet, provider budget and unknown-attempt mismatches, and verified dialogue-call access, token-cache pruning permissions and identity-update restrictions. The branch expires December 17 at 07:08:40 UTC.
+
+### Deploy the preview with spending off
+
+The operator explicitly directed Codex to execute the Sydney deployment on December 11, 2026. `FilmAssets-dev` reached `UPDATE_COMPLETE` with both updated Lambda bundles, the dialogue organization setting and the provider-limit alarm. `GET /health` returned HTTP 200 and `GET /v1/me` without a token returned HTTP 401. SSM readback confirmed `live-generation-enabled=false`, `gemini-preview-job=disabled` and `gemini-dialogue-org=disabled`. The enabled 15-minute Scheduler recorded a completed maintenance pass at 17:11:40 UTC with zero wallet mismatches, budget mismatches, unknown attempts and pending assets or projects. Hosted authenticated acceptance remains open.
+
+The paid dialogue preflight found no CountTokens parameter, no v2 pricing card and zero eligible dialogue jobs. The existing Gemini database control is enabled without a pause. The December budget has a 10,000,000 micro-USD limit, 1,142 committed and zero reserved. Project-specific billing and quota still need confirmation in Google AI Studio. The public December Standard rate and full model window imply 151,552 micro-USD of modeled exposure for one call. [Google model limits](https://aistudio.google.com/docs/models/gemini-3.8-flash-tts#specifications) · [Google pricing](https://aistudio.google.com/docs/pricing#gemini-3.8-flash-tts)
+
+For routine dialogue, `gemini-dialogue-org` identifies the permitted Cognito organization and `gemini-dialogue-enabled=true` opens quote, admission and automatic paid execution for that organization. To pause routine dialogue, set `gemini-dialogue-enabled=false` and read it back. The Worker also rechecks the organization and flag before sending each paid call. `gemini-preview-job` remains the exact-job selector for v1 single-voice TTS.
+
+The operator confirmed automatic paid clip generation from the localhost frontend after the routine-dialogue deployment. [Deployment, pricing and operator evidence](../SESSION_LOG.md#2026-12-12--routine-paid-dialogue-in-sydney-dev)
+
+Keep the current stack's frontend, Cognito, SNS and retention options when synthesizing. To use a stable HTTPS dev alias, set the exact origin, callback and logout URLs according to the [infra guide](../infra/README.md#bootstrap-and-deploy-dev) and ensure API Gateway and S3 use that origin. Confirm the existing profile and account, then run the [512 MB preview synth, diff and deploy commands](#deploy-the-preview-with-the-paid-flag-off). Expect two Lambda code updates, one disabled dialogue admission parameter, API IAM for the dedicated counter, and one Gemini limit alarm on the existing SNS topic. Review the diff for unexpected changes before deploying. Confirm health 200, tokenless profile 401, authenticated profile, one successful maintenance pass with zero invariant mismatches, and both paid controls still off.
+
+The operator created `/film-assets/dev/secrets/gemini-count-api-key`. AWS metadata confirmed SecureString version 1 and that `alias/film-assets-dev-runtime` resolves to the stack's runtime KMS key. Confirm that the separate credential's approved use, exact model, quota and latency cover CountTokens before opening admission. Keep the generation key in the existing Worker-only entry.
+
+For the browser, set `NEXT_PUBLIC_AUTH_MODE=cognito`, `NEXT_PUBLIC_API_URL=https://80n3ucnmg9.execute-api.ap-southeast-2.amazonaws.com`, the existing Sydney Cognito settings and `NEXT_PUBLIC_DEV_DIALOGUE_PREVIEW=true`. A hosted dev frontend also needs `NEXT_PUBLIC_DEV_PREVIEW_ORIGIN` set to its exact HTTPS origin. Opt into library writes and MP3 with `NEXT_PUBLIC_DEV_LIBRARY_PREVIEW=true` and `NEXT_PUBLIC_DEV_MP3_PREVIEW=true`. Rebuild the preview using those public settings. Verify a signed-in project creation, rename/trash/restore, private WAV playback/download and MP3 export using synthetic material. Leaving the dialogue setting off preserves the existing v1 localhost smoke when `NEXT_PUBLIC_DEV_TTS_PREVIEW=true`.
+
+### Stage December Standard pricing for the historical single-call canary
+
+Verify the actual project tier, model and current billing rate before using this card. The December Standard rates give one call a minimum modeled exposure of 151,552 micro-USD using the full 8,192 input and 16,384 output windows. In January the same bound is 303,104 micro-USD. The existing 300,000 micro-USD authorization permits a December one-call job and cannot cover two calls or a January call at the full bound. The request still sends its smaller planned output limit. Keep the pricing card capped at one call for this exercise and use a separate approved budget and rate card for broader activation. [Gemini model limits](https://aistudio.google.com/docs/models/gemini-3.8-flash-tts) · [Gemini Standard rates](https://aistudio.google.com/docs/pricing#gemini-3.8-flash-tts)
+
+Generate the non-secret policy in the repository root. This command prints JSON without connecting to the database or Gemini.
+
+```bash
+dialogue_policy=$(
+  cd backend
+  node --import tsx --input-type=module -e '
+    import { localDialoguePolicy } from "./scripts/local-dialogue-pricing.ts";
+    const policy = localDialoguePolicy();
+    policy.limits.maxCalls = 1;
+    Object.assign(policy.gemini, {
+      input_micro_usd_per_million: "500000",
+      output_micro_usd_per_million: "9000000",
+      valid_until: "2027-01-01T00:00:00Z",
+      modeled_output_tokens: 16384,
+    });
+    if (Date.parse(policy.gemini.valid_until) <= Date.now())
+      throw new Error("December Standard rate card expired");
+    console.log(JSON.stringify(policy));
+  '
+)
+```
+
+In the private migration-owner psql session against the confirmed dev database, pass that JSON as the psql variable `dialogue_policy` (`-v dialogue_policy="$dialogue_policy"`). The insert is idempotent for an identical latest v2 card and preserves all v1 prices. Verify the existing rule and provider control first using the [v1 readback](#confirm-the-target-and-spending-bounds). Resolve any provider pause before activating. Confirm the applicable UTC month budget and prior unknown exposure have headroom.
+
+```sql
+\set ON_ERROR_STOP on
+BEGIN;
+SELECT id AS dialogue_rule_id
+FROM pricing_rules
+WHERE service='tts' AND provider='gemini' AND model='gemini-3.8-flash-tts'
+  AND billing_unit='PER_OUTPUT_MINUTE' AND enabled
+FOR UPDATE
+\gset
+
+INSERT INTO pricing_rule_ledger(
+  pricing_rule_id, version, credits_per_unit, output_ms_per_input_token,
+  provider_cost_micro_usd_per_unit, estimation_policy, reason
+)
+SELECT :'dialogue_rule_id', coalesce(max(version),0)+1, 500, 550, 0,
+  :'dialogue_policy'::jsonb, 'Sydney dialogue preview, December Standard'
+FROM pricing_rule_ledger
+WHERE pricing_rule_id=:'dialogue_rule_id'
+HAVING (
+  SELECT ROW(credits_per_unit, output_ms_per_input_token, estimation_policy)
+    IS DISTINCT FROM ROW(500::bigint, 550, :'dialogue_policy'::jsonb)
+  FROM pricing_rule_ledger
+  WHERE pricing_rule_id=:'dialogue_rule_id' AND estimation_policy->>'schema_version'='2'
+  ORDER BY version DESC LIMIT 1
+) IS DISTINCT FROM false;
+COMMIT;
+```
+
+### Run and close an authorized canary
+
+1. Confirm the Sydney account and profile as in the deploy block. Set the dialogue organization parameter to the verified Cognito test customer's organization UUID with `aws ssm put-parameter --name /film-assets/dev/config/gemini-dialogue-org --type String --value "$expected_org_id" --overwrite`. Use an internal account with an audited test credit grant. Existing production users are outside the preview.
+2. Leave the AWS paid flag off. Quote and queue exactly one test job from the browser, noting the UUID. For a two-voice check, use one short alternating exchange across two prebuilt voices. A duration-limited provider check requires its own script and approved evidence expectations. Read the frozen plan in psql while it is still in its dispatch window.
+
+   ```sql
+   SELECT id, dispatch_deadline, pricing_version,
+          billing_details->>'estimated_provider_micro_usd' AS exposure_micro_usd,
+          jsonb_array_length(billing_details->'calls') AS calls
+   FROM jobs
+   WHERE id=:'job_id' AND org_id=:'expected_org_id' AND status='ACCEPTED'
+     AND dispatch_deadline>clock_timestamp()
+     AND billing_details->>'schema_version'='2'
+     AND billing_details #>> '{policy,gemini,modeled_output_tokens}'='16384';
+   ```
+
+3. When that exact job and exposure are approved and the readback shows one call, use [Select and execute the admitted job](#select-and-execute-the-admitted-job), substituting the returned exposure for `ceiling`. Confirm it fits the remaining approved total before setting the selector and global flag. Send one wake-up. The Worker checks the selector again for each submission. Keep the Worker active for checkpointing and final WAV recovery.
+4. Check the matching job, child call, wallet hold, ledger and budget. Record one submission, exact reported usage, elapsed Worker time, peak memory, and SQS/DLQ disposition.
+   - **Short wiring probe.** Expect one verified WAV and manifest, one measured-duration customer settlement, and signed-in playback and download.
+   - **Cap-reaching probe.** Expect the adapter to reject capped or incomplete audio, preserve confirmed provider cost, refund the customer once and publish no WAV. Record the provider's terminal reason and usage. If the result has no usable metering, follow ambiguity recovery and leave the cost unresolved. A normal completion below the cap provides no cap evidence. This probe is a separate paid call if a short probe already ran, and two December calls require at least 303,104 micro-USD in aggregate.
+   - Use synthetic fixtures to verify missing-checkpoint handling and the maximum-length final WAV with the target role and Worker configuration.
+5. Set `/film-assets/dev/config/live-generation-enabled` to `false`, `/film-assets/dev/config/gemini-preview-job` to `disabled`, and `/film-assets/dev/config/gemini-dialogue-org` to `disabled` using `aws ssm put-parameter --type String --overwrite`. Verify all three values. On any ambiguity preserve attempts and expense evidence. If rollback is needed, keep the new Worker available until v2 jobs are terminal or isolated. If the Worker is unhealthy, pause the main mapping, preserve queues and replay evidence, and follow the [existing rollback steps](#pause-and-roll-back).

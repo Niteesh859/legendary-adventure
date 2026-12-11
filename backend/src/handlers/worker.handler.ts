@@ -11,6 +11,7 @@ import {
 } from "../integrations/aws/local-output-store.js";
 import {
   deployedDevPreview,
+  deployedDialogueEnabled,
   deployedPool,
   previewGemini,
   runtimeParameter,
@@ -40,9 +41,14 @@ import { repairDialogueJobs } from "../modules/jobs/dialogue-dispatch.js";
 import type { SendGeneration } from "../modules/jobs/dispatch.js";
 import type { Pool } from "pg";
 import { pruneExpiredDialogueCounts } from "../modules/pricing/token-counts.js";
-import { geminiDialogueTts, geminiTts } from "../integrations/gemini/tts.js";
+import {
+  geminiDialogueTimeoutMs,
+  geminiDialogueTts,
+  geminiTts,
+} from "../integrations/gemini/tts.js";
 import {
   dialogueExecutor,
+  dialogueSubmissionCutoff,
   type DialogueProvider,
 } from "../modules/jobs/dialogue-execution.js";
 import { mockDialogueProvider } from "../modules/jobs/dialogue-mock-provider.js";
@@ -215,11 +221,14 @@ export function createWorkerHandler(
             dialogue && Date.now() < deadline
               ? await repairDialogueJobs(
                   pool,
-                  dispatchEnabled ? dialogue.send : undefined,
+                  deployed || dispatchEnabled ? dialogue.send : undefined,
                   {
                     batch: config.DISPATCH_MAINTENANCE_BATCH,
                     cooldown: config.DISPATCH_COOLDOWN_SECONDS,
                     reconciliationMinutes: execution.TTS_RECONCILIATION_MINUTES,
+                    ...(deployed && !dispatchEnabled
+                      ? { outputOnly: true }
+                      : {}),
                   },
                   deadline,
                 )
@@ -412,7 +421,6 @@ export function localDialogueProvider(
     : mockDialogueProvider;
 }
 
-// Local dialogue execution only. The deployed Worker has no dialogue executor.
 export function localMockDialogue(
   env: NodeJS.ProcessEnv = process.env,
   gemini?: (key: string) => DialogueProvider,
@@ -448,10 +456,62 @@ export function localMockDialogue(
   };
 }
 
+const devDialogueJobCeiling = 10_000_000n;
+
+function deployedDialogue() {
+  return {
+    run: async (pool: Pool, id: string) => {
+      const {
+        rows: [job],
+      } = await pool.query<{ org_id: string }>(
+        "SELECT org_id FROM jobs WHERE id=$1",
+        [id],
+      );
+      const allowed = job
+        ? await deployedDialogueEnabled(job.org_id).catch(() => false)
+        : false;
+      const execution = mockExecutionSettings(process.env);
+      return dialogueExecutor({
+        provider: {
+          openForSubmission: async (identity) => {
+            const key = await runtimeParameter("secrets/gemini-api-key");
+            if (!job || !(await deployedDialogueEnabled(job.org_id))) return;
+            if (!key?.trim()) return async () => ({ kind: "credential_error" });
+            // Read the current fence after the SSM calls. A priced request
+            // must have room for its entire timeout before any cutoff.
+            const cutoff = await dialogueSubmissionCutoff(pool, identity);
+            if (!cutoff || Date.now() + geminiDialogueTimeoutMs >= cutoff)
+              return undefined;
+            return geminiDialogueTts(key);
+          },
+        },
+        openStore: deployedOutputStore,
+        send: sendDeployedGeneration,
+        settings: {
+          leaseSeconds: execution.WORKER_LEASE_SECONDS,
+          reconciliationMinutes: execution.TTS_RECONCILIATION_MINUTES,
+          cooldownSeconds: dispatchSettings(process.env)
+            .DISPATCH_COOLDOWN_SECONDS,
+          ceilingMicroUsd: devDialogueJobCeiling,
+          requireFullOutputExposure: true,
+        },
+        onProviderIncident: (incident) =>
+          reportMetrics(
+            "dev",
+            incident === "credential_error"
+              ? { ProviderAuthError: 1 }
+              : { DialogueProviderLimitBreach: 1, TerminalFailures: 1 },
+          ),
+      })(pool, id, allowed);
+    },
+    send: sendDeployedGeneration,
+  };
+}
+
 export const handler = createWorkerHandler(
   () => (deployedDevPreview() ? deployedPool() : getLocalPool()),
   () => (deployedDevPreview() ? deployedOutputStore() : localOutputStore()),
   () => (deployedDevPreview() ? deployedOutputStore() : localOutputStore()),
   undefined,
-  localMockDialogue(),
+  deployedDevPreview() ? deployedDialogue() : localMockDialogue(),
 );

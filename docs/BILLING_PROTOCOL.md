@@ -53,12 +53,12 @@ Freeze the rate card, request limits, plan and exposure in the accepted job. The
 ```
 forecast_call   = rounded rate-card cost of estimated billable input and output
 modeled_maximum = rounded rate-card cost of verified billable upper bounds,
-                  including the exact output limit sent in the request
+                  using the full model output window until the request cap is verified
 call_exposure   = max(2 × forecast_call, modeled_maximum)
 job_exposure    = sum(call_exposure)
 ```
 
-Round each call's rates to integer micro-USD consistently. At January rates, 100 spoken tokens estimate 1,430 output tokens. If the estimated input including styles and overhead is verified at 120 tokens, the forecast is 25,860 µUSD and the doubled forecast is 51,720 µUSD. With the full 8,192 input-token bound, the modeled maximum for that output cap is 33,932 µUSD, so the reservation is 51,720 µUSD. If no better input forecast is verified and the forecast also uses 8,192 tokens, hold 67,864 µUSD.
+Round each call's rates to integer micro-USD consistently. At January rates, 100 spoken tokens estimate 1,430 output tokens. Planning with 8,192 input tokens gives a 33,932 µUSD forecast and a 67,864 µUSD buffered forecast. The full 16,384-token output window raises the reservation to 303,104 µUSD until the request cap is verified. The December Standard rate card gives 151,552 µUSD for that same full-window bound.
 
 - Before sending the first call, atomically reserve the sum against the existing UTC monthly budget. Include current committed spend, current reservations, and outstanding older-month exposure. Record a durable fenced submission marker before each paid call.
 - Use actual Gemini usage metadata and the frozen rate card to settle provider cost per call. Release the corresponding share and commit valid actual cost even when the WAV is unusable. Release proven non-billable or never-submitted shares. Preserve uncertain submitted exposure after the customer deadline refund until audited reconciliation. Never assign zero to an unknown expense or automatically repeat a submitted call.
@@ -78,3 +78,5 @@ The selected first strategy is Gemini's model-specific `countTokens` for normali
 ## 7. Review and release
 
 Keep provider dollar amounts, token counts and rates internal. Return safe errors and credit values to customers. Preserve idempotency and execution fencing across retries and queue duplicates. Obtain an independent read-only review after every implementation milestone, address findings, rerun affected verification and obtain independent re-review. Production schema, configuration and deployments are operator-run. Paid calls require a separate approved scope and spending bound.
+
+The operator approved routine paid dialogue for the existing Sydney dev test organization under its USD 10 monthly application budget on December 11, 2026. An admitted schema-v2 job can run automatically while the organization's dev dialogue setting is enabled. Whole-plan provider reservation, usage reconciliation and the published full-window model bound apply to every job.

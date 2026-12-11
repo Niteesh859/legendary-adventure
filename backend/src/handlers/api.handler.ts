@@ -17,10 +17,20 @@ import {
 } from "../integrations/aws/local-generation-queue.js";
 import {
   deployedDevPreview,
+  deployedDialogueEnabled,
   deployedPool,
   runtimeParameter,
 } from "../integrations/aws/runtime-settings.js";
-import { localDialogue } from "../integrations/gemini/local-count.js";
+import {
+  approximateSpokenTokens,
+  localDialogue,
+} from "../integrations/gemini/local-count.js";
+import {
+  geminiCountRevision,
+  geminiCountTokens,
+} from "../integrations/gemini/count-tokens.js";
+import { tokenCountSettings } from "../modules/pricing/token-counts.js";
+import type { Phase2Dependencies } from "../phase2/api.js";
 
 const localKeys = z.object({
   current: z.number().int().positive().max(2_147_483_647),
@@ -78,6 +88,28 @@ async function openDatabase() {
 }
 const sendGeneration = localGenerationSender("container");
 
+const openPreviewDialogue: NonNullable<
+  Phase2Dependencies["openDialogue"]
+> = async (org) => {
+  try {
+    if (!(await deployedDialogueEnabled(org))) return undefined;
+    const key = await runtimeParameter("secrets/gemini-count-api-key");
+    if (!key?.trim()) return undefined;
+    return {
+      count: geminiCountTokens(key),
+      settings: tokenCountSettings.parse({
+        timeoutMs: 5_000,
+        counterRevision: geminiCountRevision,
+      }),
+      fallback: approximateSpokenTokens,
+      executionReady: true,
+      requireFullOutputExposure: true,
+    };
+  } catch {
+    return undefined;
+  }
+};
+
 const proxy = serverlessExpress({
   app: createApp(undefined, {
     currentClaims: () =>
@@ -90,10 +122,9 @@ const proxy = serverlessExpress({
     resolveEmail: cognitoEmail(process.env.COGNITO_DOMAIN),
     admission: openAdmission,
     dialogue: localDialogue(process.env),
+    openDialogue: deployedDevPreview() ? openPreviewDialogue : undefined,
     dispatch: async (pool, org_id, job_id, kind) => {
       const deployed = deployedDevPreview();
-      // Only the local Worker runs dialogue jobs.
-      if (kind === "dialogue" && deployed) return;
       const local =
         process.env.LOCAL_PHASE2 === "true" &&
         !process.env.AWS_LAMBDA_FUNCTION_NAME;

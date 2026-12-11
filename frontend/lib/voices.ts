@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
 import { emit } from "./bus";
-import { SUPPORTS } from "./config";
+import { canUseVoiceLibrary } from "./config";
 import { orgPath } from "./org";
 import { isEnabled } from "./catalog";
 import { stopAll } from "./player";
@@ -147,7 +147,7 @@ export async function loadDesigned() {
 }
 
 export async function loadLibrary(): Promise<Voice[]> {
-  if (!SUPPORTS.voiceLibrary) return []; // no voice library endpoint yet: the Voices page shows it faded
+  if (!canUseVoiceLibrary()) return [];
   if (state.library) return state.library;
   if (state.pending.library) return state.pending.library;
   state.pending.library = api("/v1/catalog/voices")

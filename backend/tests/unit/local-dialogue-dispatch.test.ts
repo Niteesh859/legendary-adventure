@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchAdmittedJob } from "../../src/modules/jobs/admitted-dispatch.js";
 import { approximateCountRevision } from "../../src/integrations/gemini/local-count.js";
 import { createFakePool } from "./helpers/fake-pool.js";
+import type { Phase2Dependencies } from "../../src/phase2/api.js";
 
 const ORG = "20000000-0000-4000-8000-000000000002";
 const JOB = "50000000-0000-4000-8000-000000000101";
@@ -12,6 +13,8 @@ const TICKET = "2026-12-09T12:01:00.000Z";
 const hold = vi.hoisted(() => ({
   deps: undefined as any,
   SEND: undefined as any,
+  DEPLOYED_SEND: vi.fn(async (_jobId: string) => {}),
+  PARAMETER: vi.fn(),
 }));
 vi.mock("../../src/app.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/app.js")>();
@@ -28,9 +31,19 @@ vi.mock("../../src/integrations/aws/local-generation-queue.js", async () => {
   hold.SEND = v.fn(async (_jobId: string) => {});
   return {
     localGenerationSender: () => (jobId: string) => hold.SEND(jobId),
-    sendDeployedGeneration: v.fn(async () => {
-      throw new Error("deployed sends must not happen");
-    }),
+    sendDeployedGeneration: hold.DEPLOYED_SEND,
+  };
+});
+vi.mock("../../src/integrations/aws/runtime-settings.js", async (original) => {
+  const real =
+    await original<
+      typeof import("../../src/integrations/aws/runtime-settings.js")
+    >();
+  return {
+    ...real,
+    runtimeParameter: hold.PARAMETER,
+    deployedDialogueEnabled: (orgId: string) =>
+      real.deployedDialogueEnabled(orgId, hold.PARAMETER),
   };
 });
 
@@ -47,6 +60,8 @@ beforeEach(() => {
   vi.unstubAllEnvs();
   hold.SEND?.mockReset();
   hold.SEND?.mockResolvedValue(undefined);
+  hold.DEPLOYED_SEND.mockClear();
+  hold.PARAMETER.mockReset();
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -142,6 +157,7 @@ async function loadHandler(env: Record<string, string | undefined>) {
       kind?: "dialogue",
     ) => Promise<void>;
     dialogue?: { executionReady?: boolean; settings: unknown };
+    openDialogue: Phase2Dependencies["openDialogue"];
   };
 }
 const local = { LOCAL_PHASE2: "true", LOCAL_DISPATCH_ENABLED: "true" };
@@ -199,16 +215,41 @@ describe("the API handler's dialogue wiring", () => {
     ).rejects.toThrow("Generation send deferred");
   });
 
-  it("never sends a dialogue wake from the deployed preview", async () => {
-    const deps = await loadHandler(local);
-    vi.stubEnv("LOCAL_PHASE2", undefined as unknown as string);
-    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "film-api");
-    vi.stubEnv("APP_ENV", "dev");
-    vi.stubEnv("SSM_PARAMETER_PREFIX", "/film-assets/dev");
-    vi.stubEnv("PHASE4_DEV_PREVIEW", "true");
+  it("admits dialogue only for the configured dev organization and wakes the deployed queue", async () => {
+    const deps = await loadHandler({
+      AWS_LAMBDA_FUNCTION_NAME: "film-api",
+      APP_ENV: "dev",
+      SSM_PARAMETER_PREFIX: "/film-assets/dev",
+      PHASE4_DEV_PREVIEW: "true",
+    });
+    hold.PARAMETER.mockResolvedValueOnce("false").mockResolvedValueOnce(ORG);
+    await expect(deps.openDialogue?.(ORG)).resolves.toBeUndefined();
+    hold.PARAMETER.mockResolvedValueOnce("true").mockResolvedValueOnce(
+      "disabled",
+    );
+    await expect(deps.openDialogue?.(ORG)).resolves.toBeUndefined();
+    expect(hold.PARAMETER.mock.calls).toEqual([
+      ["config/gemini-dialogue-enabled"],
+      ["config/gemini-dialogue-org"],
+      ["config/gemini-dialogue-enabled"],
+      ["config/gemini-dialogue-org"],
+    ]);
+    hold.PARAMETER.mockResolvedValueOnce("true")
+      .mockResolvedValueOnce(ORG)
+      .mockResolvedValueOnce("counter-fixture-key");
+    await expect(deps.openDialogue?.(ORG)).resolves.toMatchObject({
+      executionReady: true,
+      requireFullOutputExposure: true,
+    });
+    expect(hold.PARAMETER.mock.calls.slice(4)).toEqual([
+      ["config/gemini-dialogue-enabled"],
+      ["config/gemini-dialogue-org"],
+      ["secrets/gemini-count-api-key"],
+    ]);
     const fake = wakePool();
     await deps.dispatch(fake.pool, ORG, JOB, "dialogue");
-    expect(fake.calls).toHaveLength(0);
+    expect(fake.find(/claim_dialogue_wake/)[0].values).toEqual([JOB, 60]);
+    expect(hold.DEPLOYED_SEND).toHaveBeenCalledExactlyOnceWith(JOB);
     expect(hold.SEND).not.toHaveBeenCalled();
   });
 });

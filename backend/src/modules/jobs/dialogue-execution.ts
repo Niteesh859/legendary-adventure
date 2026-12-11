@@ -11,6 +11,10 @@ import {
 import { positiveDecimal } from "./contracts.js";
 import { dialogueRequest, geminiDialoguePayload } from "./dialogue.js";
 import { dispatchDialogueWake } from "./dialogue-dispatch.js";
+import {
+  fullGeminiOutputTokens,
+  maxProviderInputTokens,
+} from "../pricing/dialogue-estimate.js";
 import type { SendGeneration } from "./dispatch.js";
 import type { OutputStore } from "./mock-output.js";
 
@@ -60,6 +64,7 @@ export type DialogueExecutionSettings = {
   reconciliationMinutes: number;
   cooldownSeconds: number;
   ceilingMicroUsd: bigint;
+  requireFullOutputExposure?: boolean;
 };
 
 export const dialogueSegmentKey = (
@@ -79,6 +84,26 @@ const submissionClaim = z.object({
   token: z.uuid(),
   ordinal,
 });
+type DialogueSubmissionIdentity = [string, string, string, number];
+export async function dialogueSubmissionCutoff(
+  pool: Pool,
+  identity: DialogueSubmissionIdentity,
+) {
+  const { rows } = await pool.query<{ cutoff: Date }>(
+    `SELECT least(j.lease_expires_at, j.dialogue_continue_until,
+        CASE WHEN c.ordinal=0 THEN j.dispatch_deadline END,
+        (j.billing_details #>> '{policy,gemini,valid_until}')::timestamptz,
+        (a.budget_month + interval '1 month') AT TIME ZONE 'UTC') AS cutoff
+      FROM jobs j
+      JOIN job_attempts a ON a.id=j.current_attempt_id AND a.job_id=j.id
+      JOIN dialogue_calls c ON c.attempt_id=a.id
+      WHERE j.id=$1 AND a.id=$2 AND j.execution_token=$3 AND c.ordinal=$4
+        AND j.status='PROCESSING' AND c.state='SUBMITTING'`,
+    identity,
+  );
+  return rows[0]?.cutoff?.getTime();
+}
+
 const plannedCall = z.object({
   start_turn: z.number().int().min(0),
   end_turn: z.number().int().min(1),
@@ -155,11 +180,19 @@ export function dialogueExecutor({
   openStore,
   send,
   settings,
+  onProviderIncident,
 }: {
-  provider: DialogueProvider;
+  provider:
+    | DialogueProvider
+    | {
+        openForSubmission: (
+          identity: DialogueSubmissionIdentity,
+        ) => Promise<DialogueProvider | undefined>;
+      };
   openStore: OpenDialogueStore;
   send: SendGeneration;
   settings: DialogueExecutionSettings;
+  onProviderIncident?: (incident: "credential_error" | "limit_breach") => void;
 }) {
   // A wake is repaired by the scheduler, so a failure here never undoes committed work.
   const wake = (pool: Pool, jobId: string) =>
@@ -169,7 +202,7 @@ export function dialogueExecutor({
 
   async function checkpoint(
     pool: Pool,
-    identity: [string, string, string, number],
+    identity: DialogueSubmissionIdentity,
     verified: { frames: number; sha256: string },
   ) {
     const { status } = (
@@ -189,7 +222,7 @@ export function dialogueExecutor({
     raw: unknown,
   ): Promise<string> {
     const claim = submissionClaim.parse(raw);
-    const identity: [string, string, string, number] = [
+    const identity: DialogueSubmissionIdentity = [
       jobId,
       claim.attempt_id,
       claim.token,
@@ -215,9 +248,24 @@ export function dialogueExecutor({
 
     let prepared;
     try {
-      const { input, call } = z
-        .object({ input: z.unknown(), call: plannedCall })
+      const { input, call, policy } = z
+        .object({
+          input: z.unknown(),
+          call: plannedCall,
+          policy: z.unknown().optional(),
+        })
         .parse(raw);
+      if (
+        settings.requireFullOutputExposure &&
+        !z
+          .object({
+            gemini: z.object({
+              modeled_output_tokens: z.literal(fullGeminiOutputTokens),
+            }),
+          })
+          .safeParse(policy).success
+      )
+        return record("non_billable");
       const { rows } = await pool.query<{
         org_id: string;
         model: string;
@@ -259,9 +307,14 @@ export function dialogueExecutor({
       return record("non_billable");
     }
 
+    const generate =
+      typeof provider === "function"
+        ? provider
+        : await provider.openForSubmission(identity).catch(() => undefined);
+    if (!generate) return record("non_billable");
     let outcome: DialogueOutcome;
     try {
-      outcome = await provider(prepared.payload, prepared.remaining);
+      outcome = await generate(prepared.payload, prepared.remaining);
     } catch {
       outcome = { kind: "unknown" };
     }
@@ -269,6 +322,17 @@ export function dialogueExecutor({
       outcome.kind === "usable" || outcome.kind === "unusable"
         ? await record(outcome.kind, outcome.inputTokens, outcome.outputTokens)
         : await record(outcome.kind);
+    if (status !== "stale") {
+      if (outcome.kind === "credential_error")
+        onProviderIncident?.("credential_error");
+      if (
+        (outcome.kind === "usable" || outcome.kind === "unusable") &&
+        (outcome.inputTokens > maxProviderInputTokens ||
+          outcome.outputTokens >
+            prepared.payload.generation_config.max_output_tokens)
+      )
+        onProviderIncident?.("limit_breach");
+    }
     if (status !== "metered") return status;
     if (outcome.kind !== "usable")
       throw new Error("Unusable dialogue output was metered");
@@ -468,14 +532,20 @@ export function dialogueExecutor({
     );
   }
 
-  return async function run(pool: Pool, jobId: string): Promise<Status> {
-    const { claim } = (
-      await pool.query<{ claim: unknown }>(
-        "SELECT begin_dialogue_call($1,$2,$3) AS claim",
-        [jobId, settings.leaseSeconds, settings.ceilingMicroUsd.toString()],
-      )
-    ).rows[0];
-    if (claim) return { status: await submit(pool, jobId, claim) };
+  return async function run(
+    pool: Pool,
+    jobId: string,
+    submissionEnabled = true,
+  ): Promise<Status> {
+    if (submissionEnabled) {
+      const { claim } = (
+        await pool.query<{ claim: unknown }>(
+          "SELECT begin_dialogue_call($1,$2,$3) AS claim",
+          [jobId, settings.leaseSeconds, settings.ceilingMicroUsd.toString()],
+        )
+      ).rows[0];
+      if (claim) return { status: await submit(pool, jobId, claim) };
+    }
 
     const { output } = (
       await pool.query<{ output: unknown }>(

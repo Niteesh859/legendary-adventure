@@ -267,3 +267,26 @@ Open before customers: the credit denomination decision (§1), deployed wiring, 
   - An upper bound over a limit answers 503 `TOKEN_COUNT_UNAVAILABLE`.
   - No-key local mode still refuses admission.
 
+### Sydney dev-preview readiness audit (2026-12-11)
+
+The code at `d058fb7` matches remote `main` at `b06fe64`. The local phase suites, populated `0020` to `0022` rehearsal, and 192 integration checks passed. A separate scratch database advanced from the recorded Sydney baseline `0015` to `0022` and received the runtime grants. A populated rehearsal from an isolated copy of the actual Sydney dev branch remains open. The existing Worker now queries `dialogue_calls` and `tts_token_counts` during scheduled maintenance even while dialogue and paid generation are disabled, so a v1-only refresh also needs the schema and grants ahead of the Worker update.
+
+The standard `scripts/local test-arm64` exits with `ERR_MODULE_NOT_FOUND`. The bundled test now imports the local gateway, while the container mounts only the two bundles and the test file. All four checks passed in the same pinned ARM64 image with the gateway and its `jose` dependency mounted read-only. Repair the standard test entry point before release.
+
+Deployed v2 admission, dispatch, continuation, DLQ and recovery still need the dev-preview wiring described in Milestone 4. Confirm the isolated branch lifetime, test private S3 checkpoint recovery and largest-WAV runtime bounds using the target role and configuration, and verify tokenizer quota and credential isolation. The operator runs any paid canary after confirming the model limits, current rate card and budget and approving the exact job and exposure. Deployed independent review remains open. See [session evidence](../../SESSION_LOG.md#2026-12-11--sydney-dev-preview-readiness-audit).
+
+
+### Sydney dev-preview implementation
+
+Scope is Phase 4's deployed TTS path and Phase 5's signed-in Speak preview. Preserve single-voice v1 and its active rates. Install the existing additive migrations and grants ahead of either new Lambda. The existing tables, two Lambdas and queues cover this upgrade.
+
+1. Separate the local gateway socket test from the standalone ARM64 bundle suite.
+2. Wire one explicitly selected Cognito organization to the Sydney preview's v2 quote/admission path through a dedicated countTokens secret. Keep network reads outside SQL locks. Keep idempotent replay and expiry independent of the admission gate.
+3. Reuse the per-job AWS selector, global pause, and database fences for every paid call. Keep stored output recovery available during a pause. A paid canary price must reserve at least the full documented output window until cap behavior is verified.
+4. Expose the v2 Speak request shape behind a separate Sydney-only frontend opt-in. Verify the version gate, service permissions, paused execution, spend arithmetic, and ARM64 bundles with existing suites plus focused regressions. Apply R7 before live activation.
+
+Verification passed locally with 946 backend unit tests, 3 Phase 2 tests, 84 Phase 3 tests, 192 integration tests, 4 native bundle/gateway checks, 3 ARM64 bundle checks, 6 frontend test files and 10 CDK assertions. The 0015 rehearsal preserved a held synthetic v1 job, its wallet and its idempotent replay through 0022 and the runtime grants. The browser fixture selected two voices through the signed-in preview and received HTTP 202 for the ordered v2 request.
+
+Independent review caught the disabled Cognito voice picker, a UTC rollover window between the durable claim and HTTP, and incompatible pass criteria for short audio and cap-reaching probes. Re-review caught a column permission in the cutoff query. The fixed query passed using the real restricted role. Final local re-review found no code blockers for the paid-off handoff. Record the state and results of the actual branch upgrade and hosted checks in the [operator handoff](../phase-4-dev-handoff.md#sydney-dialogue-preview-upgrade). The paid canary and deployed review remain open.
+
+On December 11 the operator authorized the live Sydney dev database upgrade. The rolled-back rehearsal and committed upgrade both matched all 23 hashes and preserved existing job, wallet, artifact and spend totals. A separate `film_runtime` pooled connection verified the new permissions and returned zero wallet and budget mismatches. The paid-off AWS deployment reached `UPDATE_COMPLETE` and scheduled Worker maintenance returned zero wallet or budget mismatches. Live paid dialogue remains blocked on the CountTokens credential, v2 pricing and active Google project verification. [Live status and operator steps](../phase-4-dev-handoff.md#deploy-the-preview-with-spending-off)

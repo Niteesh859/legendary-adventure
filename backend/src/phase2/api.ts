@@ -33,6 +33,7 @@ import {
   type TokenCountSettings,
 } from "../modules/pricing/token-counts.js";
 import type { SpokenTokenCounter } from "../integrations/gemini/count-tokens.js";
+import { fullGeminiOutputTokens } from "../modules/pricing/dialogue-estimate.js";
 import { manualCreditGrant } from "../modules/credits/grants.js";
 import {
   adminAccount,
@@ -296,6 +297,15 @@ async function assetAction(
   }
 }
 
+type DialogueAccess = {
+  count: SpokenTokenCounter;
+  settings: TokenCountSettings;
+  fallback?: (text: string) => number;
+  approximate?: boolean;
+  executionReady?: boolean;
+  requireFullOutputExposure?: boolean;
+};
+
 export type Phase2Dependencies = {
   pool?: Pool;
   database?: () => Promise<Pool | undefined>;
@@ -307,21 +317,8 @@ export type Phase2Dependencies = {
     kind?: "dialogue",
   ) => Promise<void>;
   admission?: () => Promise<AdmissionConfig | undefined>;
-  dialogue?: {
-    count: SpokenTokenCounter;
-    settings: TokenCountSettings;
-    /**
-     * An uncached upper-bound count, never below the real one, used when
-     * `count` still fails after its retries (BILLING_PROTOCOL.md section 6).
-     */
-    fallback?: (text: string) => number;
-    /**
-     * No counter is configured (local, no key): every count is an
-     * approximation. Estimates still answer; job admission refuses with 503.
-     */
-    approximate?: boolean;
-    executionReady?: boolean;
-  };
+  dialogue?: DialogueAccess;
+  openDialogue?: (org: string) => Promise<DialogueAccess | undefined>;
   signWav?: (key: string) => Promise<string>;
   currentClaims: () => unknown;
   resolveEmail?: (token: string, subject: string) => Promise<string | null>;
@@ -482,12 +479,22 @@ export function phase2(options: Phase2Dependencies) {
     if (req.body?.schema_version === 2) {
       const input = dialogueRequest.parse(req.body);
       const config = await options.admission?.();
-      const dialogue = options.dialogue;
+      const dialogue =
+        options.dialogue ?? (await options.openDialogue?.(res.locals.org));
       if (!config || !dialogue)
         throw new ApiError(503, "UNAVAILABLE", "Estimation is unavailable");
       const prepared = await mutation(res.locals, async (db, org) => {
         await requireActiveProject(db, org, input.project_id?.toLowerCase());
         const price = await readDialoguePrice(db, input);
+        if (
+          dialogue.requireFullOutputExposure &&
+          price.policy.gemini.modeled_output_tokens !== fullGeminiOutputTokens
+        )
+          throw new ApiError(
+            503,
+            "PRICING_UNAVAILABLE",
+            "Pricing is unavailable",
+          );
         return { price, request: countableDialogue(input, price.policy) };
       });
       let approximate = dialogue.approximate === true;
@@ -547,7 +554,6 @@ export function phase2(options: Phase2Dependencies) {
     let result;
     if (request.kind === "dialogue") {
       const { input } = request;
-      const dialogue = options.dialogue;
       const preflight = await mutation(res.locals, async (db, org) => {
         const replay = await replayDialogue(
           db,
@@ -556,22 +562,34 @@ export function phase2(options: Phase2Dependencies) {
           config.digests,
         );
         if (replay) return { kind: "replay" as const, result: replay };
-        if (!dialogue?.executionReady)
+        if (!options.openDialogue && !options.dialogue?.executionReady)
           throw new ApiError(503, "UNAVAILABLE", "Admission is unavailable");
-        // Billing rule: admission needs a real counter. Without one, refusing
-        // here holds nothing and leaves the key unused.
-        if (dialogue.approximate) throw inexactCount();
+        if (options.dialogue?.approximate) throw inexactCount();
         await requireActiveProject(db, org, input.project_id?.toLowerCase());
         const price = await readDialoguePrice(db, input);
         return {
           kind: "new" as const,
           price,
           request: countableDialogue(input, price.policy),
-          dialogue,
         };
       });
       if (preflight.kind === "replay") result = preflight.result;
       else {
+        const dialogue =
+          options.dialogue ?? (await options.openDialogue?.(identity.org));
+        if (!dialogue?.executionReady)
+          throw new ApiError(503, "UNAVAILABLE", "Admission is unavailable");
+        if (dialogue.approximate) throw inexactCount();
+        if (
+          dialogue.requireFullOutputExposure &&
+          preflight.price.policy.gemini.modeled_output_tokens !==
+            fullGeminiOutputTokens
+        )
+          throw new ApiError(
+            503,
+            "PRICING_UNAVAILABLE",
+            "Pricing is unavailable",
+          );
         // After the counter's retries fail, the upper-bound fallback holds
         // at least the real amount; settlement charges measured audio only.
         let approximate = false;
@@ -580,9 +598,9 @@ export function phase2(options: Phase2Dependencies) {
           identity.org,
           preflight.request,
           config.digests,
-          preflight.dialogue.count,
-          preflight.dialogue.settings,
-          preflight.dialogue.fallback,
+          dialogue.count,
+          dialogue.settings,
+          dialogue.fallback,
           () => (approximate = true),
         );
         result = await approximateLimit(approximate, () =>

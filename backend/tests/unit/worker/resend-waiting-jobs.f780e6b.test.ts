@@ -131,6 +131,10 @@ const RESULT = (c: object) => ({
   ...c,
   ...PARTS,
 });
+const withDialogue = (counts: object) => ({
+  ...counts,
+  dialogue: { refunded: 0, reconciling: 0, sent: 0, deferred: 0 },
+});
 const V_SUMMARY = SUMMARY(COUNTS(0, 1));
 const V_RESULT = RESULT(COUNTS(0, 1));
 
@@ -405,13 +409,15 @@ describe("Resend waiting jobs (f780e6b)", () => {
       "claim",
       `deployed-send:${J1}`,
       "record",
+      "dialogue-recover-scan",
+      "dialogue-wake-scan",
       "token-prune",
     ]);
     expectValues(calls(isClaim)[0], [ORG, J1, 60]);
     expect(deployedSends()).toEqual([J1]);
     expectValues(calls(isRecord)[0], [ORG, J1, TICKET, 60]);
     expect(fakes.localSend).not.toHaveBeenCalled();
-    expect(spies.summaryLines()).toEqual([V_SUMMARY]);
+    expect(spies.summaryLines()).toEqual([SUMMARY(withDialogue(COUNTS(0, 1)))]);
     expect(metricLines(spies)).toEqual([maintenanceMetric("dev", 0)]);
     expect(outcome.kind).toBe("resolved");
   });
@@ -434,8 +440,11 @@ describe("Resend waiting jobs (f780e6b)", () => {
     expect(calls(isRecord)).toHaveLength(0);
     expect(fakes.localSend).not.toHaveBeenCalled();
     expect(fakes.sendDeployedGeneration).not.toHaveBeenCalled();
-    expect(outcome).toEqual({ kind: "resolved", value: RESULT(COUNTS(0)) });
-    expect(spies.summaryLines()).toEqual([SUMMARY(COUNTS(0))]);
+    expect(outcome).toEqual({
+      kind: "resolved",
+      value: RESULT(withDialogue(COUNTS(0))),
+    });
+    expect(spies.summaryLines()).toEqual([SUMMARY(withDialogue(COUNTS(0)))]);
     expect(metricLines(spies)).toHaveLength(1);
   });
 
@@ -457,7 +466,7 @@ describe("Resend waiting jobs (f780e6b)", () => {
     expect(fakes.localSend).not.toHaveBeenCalled();
     expect(fakes.sendDeployedGeneration).not.toHaveBeenCalled();
     expect(outcome.kind).toBe("resolved");
-    expect(spies.summaryLines()).toEqual([SUMMARY(COUNTS(0))]);
+    expect(spies.summaryLines()).toEqual([SUMMARY(withDialogue(COUNTS(0)))]);
     expect(metricLines(spies)).toHaveLength(1);
   });
 

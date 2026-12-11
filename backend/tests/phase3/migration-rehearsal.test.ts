@@ -59,7 +59,8 @@ const runtimeHost = "postgres://film_runtime:film_runtime@127.0.0.1:55433/";
 // database was left behind by a killed run and sweep it.
 const suffix =
   Date.now().toString(16).padStart(12, "0") + randomBytes(2).toString("hex");
-const rehearsalName = /^rehearsal_([0-9a-f]{12})[0-9a-f]{4}_(upgraded|empty)$/;
+const rehearsalName =
+  /^rehearsal_([0-9a-f]{12})[0-9a-f]{4}_(upgraded|empty|sydney)$/;
 const staleAfterMs = 60 * 60 * 1000;
 
 /** Rehearsal databases older than an hour: leftovers of a killed run. */
@@ -109,6 +110,7 @@ const replaced = [
 // Grants that arrived together with 0021 (commit f349196) in runtime-grants.sql.
 const grantsAfter0020 =
   /claim_dialogue_output|fail_dialogue_output|settle_dialogue_output|\(frames\)/;
+const grantsAfter0015 = /dialogue|tts_token_|\(estimated_cost_micro_usd\)/;
 
 type Journal = {
   entries: { idx: number; tag: string; when: number; breakpoints: boolean }[];
@@ -190,6 +192,7 @@ afterAll(async () => {
 // stock drizzle migrator (as in scripts/local-migrate.ts) applies exactly
 // 0000..lastIdx with its own statement-breakpoint splitting and bookkeeping.
 async function migrateThrough(pool: Pool, lastIdx: number) {
+  if (folder) await rm(folder, { recursive: true, force: true });
   folder = await mkdtemp(join(tmpdir(), "migration-rehearsal-"));
   await mkdir(join(folder, "meta"));
   const entries = journal.entries.filter((entry) => entry.idx <= lastIdx);
@@ -208,7 +211,7 @@ async function migrateThrough(pool: Pool, lastIdx: number) {
   await migrate(drizzle(pool), { migrationsFolder: folder });
 }
 
-async function grantsAt0020(pool: Pool) {
+async function grantsAt(pool: Pool, laterGrants: RegExp, excluded: number) {
   const statements = (
     await readFile(
       new URL("../../scripts/runtime-grants.sql", import.meta.url),
@@ -218,9 +221,8 @@ async function grantsAt0020(pool: Pool) {
     .split(";")
     .map((statement) => statement.trim())
     .filter(Boolean);
-  const earlier = statements.filter((s) => !grantsAfter0020.test(s));
-  // Exactly the two statements that came with 0021; fail loudly if that drifts.
-  expect(statements.length - earlier.length).toBe(2);
+  const earlier = statements.filter((s) => !laterGrants.test(s));
+  expect(statements.length - earlier.length).toBe(excluded);
   await pool.query(earlier.join(";\n") + ";");
 }
 
@@ -351,10 +353,10 @@ function bySignature(rows: Catalog["functions"]) {
   return new Map(rows.map((row) => [row.signature as string, row]));
 }
 
-function appFor(sub: string) {
+function appFor(sub: string, pool = runtimePool()) {
   return request(
     createApp(() => {}, {
-      pool: runtimePool(),
+      pool,
       issuer,
       clientId: "film-local",
       scope,
@@ -527,7 +529,7 @@ it("builds a 0020 database holding the scenario seed and v1 jobs in every state"
       )
     ).rows[0].fn,
   ).toBeNull();
-  await grantsAt0020(db);
+  await grantsAt(db, grantsAfter0020, 2);
 
   // The scenario seed: 7 orgs, legacy jobs in all states, two price versions.
   await timed("scenario seed", async () => {
@@ -1124,6 +1126,81 @@ it("installs 0000-0022 and the runtime grants cleanly on an empty database", asy
     pending_assets: 0,
     pending_projects: 0,
   });
+}, 60_000);
+
+it("upgrades a 0015 Sydney-shaped database with a held v1 job to 0022", async () => {
+  const name = `rehearsal_${suffix}_sydney`;
+  await marker!.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+  created.push(name);
+  const db = createPool(host + name);
+  const login = createPool(runtimeHost + name);
+  try {
+    await migrateThrough(db, 15);
+    expect(await appliedMigrations(db)).toEqual(await expectedMigrations(15));
+    await grantsAt(db, grantsAfter0015, 10);
+    const customer = appFor("sydney-v1-customer", login);
+    const operator = appFor("sydney-v1-admin", login);
+    const { org_id: org } = (await customer.get("/v1/me").expect(200)).body;
+    const { id: adminId } = (await operator.get("/v1/me").expect(200)).body;
+    await db.query("INSERT INTO platform_admins(user_id) VALUES ($1)", [
+      adminId,
+    ]);
+    await db.query(
+      `WITH rule AS (
+        INSERT INTO pricing_rules(service,provider,model,billing_unit,enabled)
+        VALUES ('tts','mock',$1,'PER_OUTPUT_MINUTE',true) RETURNING id
+      ) INSERT INTO pricing_rule_ledger(pricing_rule_id,version,credits_per_unit,
+        output_ms_per_input_token,provider_cost_micro_usd_per_unit,estimation_policy,reason)
+      SELECT id,1,60,200,300,$2,'Sydney migration rehearsal' FROM rule`,
+      [model, policy],
+    );
+    await db.query(
+      "INSERT INTO provider_controls(provider,enabled) VALUES ('mock',true)",
+    );
+    await operator
+      .post(`/v1/admin/orgs/${org}/credits/grants`)
+      .set("Idempotency-Key", "sydney-rehearsal-grant")
+      .send({ credits: "100", reason: "Sydney migration rehearsal" })
+      .expect(200);
+    const submitted = () =>
+      customer
+        .post(`/v1/orgs/${org}/jobs`)
+        .set("Idempotency-Key", "sydney-rehearsal-job")
+        .send({
+          service: "tts",
+          model,
+          input: { text, voice_id: "mock-narrator" },
+          max_authorized_credits: "50",
+        });
+    const { job_id: job } = (await submitted().expect(202)).body;
+    const snapshotJob = () =>
+      db.query(
+        "SELECT to_jsonb(j) - 'dialogue_continue_until' AS evidence FROM jobs j WHERE id=$1",
+        [job],
+      );
+    const original = (await snapshotJob()).rows;
+    expect(original[0].evidence.status).toBe("ACCEPTED");
+    const wallets = await money(db);
+    await migrate(drizzle(db), { migrationsFolder });
+    await grantLocalRuntime(db);
+    expect(await appliedMigrations(db)).toEqual(await expectedMigrations(22));
+    expect((await snapshotJob()).rows).toEqual(original);
+    expect(await money(db)).toEqual(wallets);
+    expect((await submitted().expect(202)).body.job_id).toBe(job);
+    expect(await checkWorkspaceInvariants(login)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+    expect(
+      (
+        await login.query(
+          "SELECT count(attempt_id)::int AS n FROM dialogue_calls",
+        )
+      ).rows[0].n,
+    ).toBe(0);
+  } finally {
+    await Promise.all([db.end(), login.end()]);
+  }
 }, 60_000);
 
 it("sweeps only rehearsal databases a killed run left more than an hour ago", () => {
