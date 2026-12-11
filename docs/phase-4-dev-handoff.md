@@ -9,7 +9,8 @@ Target the operator-designated AWS dev account ending in `1846` in `ap-southeast
 | Sydney infrastructure | `FilmAssetsDevToolkit` bootstrap version 34. `FilmAssets-dev` reached `UPDATE_COMPLETE`. The preview uses a 256 MB API, a 512 MB Worker, two enabled queue mappings and the 15-minute schedule. | Recheck the exact target and disabled controls before the paid smoke. |
 | Neon and secrets | 16 migration hashes through 0015, restricted pooled runtime login, three version-1 SecureStrings under the runtime KMS key, and a December application cap of USD 10. | Confirm the isolated branch is active and the current UTC budget has headroom. Its recorded expiry is December 17, 2026 at 07:08 UTC. |
 | Auth and integration | Sydney localhost managed login, scoped API reads, HTTP 204 preflight and delivered SNS test email. Frontend Cognito flow, cursor paging, credit precision and WAV download passed with local browser fixtures. | Confirm the Vercel stable domain and run hosted OAuth, API and S3 checks. [Frontend operator handoff](frontend-auth-handoff.md) |
-| Gemini TTS | The authorized Sydney dev job completed once, settled 3 credits, and published an original WAV verified against PostgreSQL and its manifest. The operator played and downloaded it from the signed-in localhost frontend. Paid SSM controls were reset. | Record project tier and quota values. [Smoke evidence](#verified-sydney-one-job-execution) |
+| Gemini TTS v1 | Two separately authorized Sydney jobs each completed once and settled 3 credits. The operator played and downloaded both from signed-in localhost. Paid SSM controls were reset. | Record project tier and quota values. [First smoke](#verified-sydney-one-job-execution) · [Second smoke](#second-authorized-sydney-dev-job) |
+| Gemini dialogue v2 | PR #4 merged local API, Worker and Speak support, including streamed output, recovery and measured settlement. | Wire the hosted paths and rehearse the upgrade. [Dialogue release order](#duration-based-dialogue-release) |
 | Final review | Repository re-review passed. Hosted email backfill, SNS delivery and the one-job execution have evidence. | Complete deployed independent review and the separate Phase 5 hosted acceptance. |
 
 ## Milestone 1 — Sydney discovery and database isolation
@@ -528,9 +529,18 @@ The attempt recorded 8 input units, 61 audio tokens, 2.420 seconds and 553 micro
 
 On 2026-12-11 the operator approved a separate one-time R5 exception and confirmed quota for one request. Sydney dev job `63053e01-9cbb-4cdc-b91b-0eadf06f7acc` completed after one SQS wake-up and one attempt, with a ceiling of 151,552 micro-USD. It settled 3 credits, leaving 44 available and zero held. The application metered 589 micro-USD. PostgreSQL recorded asset `9ccb3b8e-5dbe-4e85-9cb4-00e5ed9172bf` at 2.590 seconds and 132,080 bytes. SSM readback verified that the global paid flag was false and the selector disabled. The operator confirmed successful playback and WAV download for this second clip. Google billing remains unverified.
 
-## Final review and disposition
+## Duration-based dialogue release
 
-The separate duration-based dialogue change remains local. Complete the [dialogue implementation and reviews](plans/phase-4-duration-based-tts.md) before preparing the operator deployment. A dialogue canary requires a fresh job selection, explicit spend approval and provider output-cap evidence.
+The merged implementation at `44c8030` enables schema v2 in the local stack. The deployed API still uses the local-only dialogue dependency, the deployed Worker receives no v2 executor, and Cognito Speak exposes the existing v1 preview. The commands above apply to v1. Its job approvals and USD 0.151552 ceilings were scoped to the completed jobs.
+
+1. Wire a default-off Sydney v2 preview for API quote/admission and dispatch, Worker execution and recovery, and Cognito Speak. Use verified spoken-text counts and a separate API tokenizer credential. Recheck the paid switch, selected job and approved whole-job exposure before every Gemini submission. Keep recovery available when paid calls are paused.
+2. Rehearse migrations and restricted grants through `0022` on an isolated v1-populated database with in-flight jobs. Run the missing Phase 0 PostgreSQL integration check and exercise v2 checkpoint inventory with real PostgreSQL. Review the hosted wiring independently and prepare the target assembly, exact operator commands and rollback.
+3. With operator approval, deploy with paid generation off. Reconfirm the Sydney account, isolated Neon branch lifetime, existing v1 behavior, mappings and metrics. Verify missing-segment behavior under the deployed Worker role and measure near-limit WAV processing against the 512 MB allocation without a paid call where possible.
+4. With separate spend approval, select a fresh canary job and verify the provider cap, truncation and usage under a conservative bound. After that evidence, verify a bounded multi-call job for speaker attribution and turn order, WAV integrity and playback/download, measured credit settlement, and restoration of the disabled paid controls. Run the deployed R7 review.
+
+[Implementation and verification evidence](plans/phase-4-duration-based-tts.md) · [Local test prerequisites](../LOCAL_DEVELOPMENT.md#local-dialogue)
+
+## Final review and disposition
 
 - **Recorded as passed.** Phase 4 repository independent re-review, Sydney preview deployment at 512 MB, Worker maintenance and private-bucket inventory, scoped browser reads and origin checks from localhost, SNS delivery, and the frontend's local build and browser/API acceptance. See the [review evidence](plans/phase-4-gemini-tts.md#repository-closeout) and [frontend API audit](frontend-auth-handoff.md#frontend-api-coverage-audit).
 - **Hosted job evidence recorded.** Job and attempt, credit settlement, application-metered expense, WAV integrity, timestamp-correlated Worker REPORT, signed-in localhost playback and download, and control reset are recorded above. Project tier and quota inventory, late cost reconciliation and independent review remain open. Invoice matching was deferred.

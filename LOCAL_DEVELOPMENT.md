@@ -203,11 +203,19 @@ scripts/local worker                                     # mock provider; Ctrl-C
 scripts/local worker --gemini                            # real Gemini TTS from backend/.env, for jobs you start
 ```
 
-- The API counts spoken tokens with Gemini `countTokens`, which is free and runs no inference. It uses `GEMINI_COUNT_API_KEY`, falling back to `GEMINI_API_KEY` locally. Deployed environments must use a separate counter credential. Without a key, or when Google is unreachable or the call fails or times out, the API uses an approximation: the turn's UTF-8 byte length plus 8. This over-counts, so quotes and reservations run high and long dialogues hit the 981-token limit sooner. Approximate counts are cached under their own revision or not at all. They are never stored as real counts.
+- The API prefers Gemini `countTokens` with `GEMINI_COUNT_API_KEY` or the local `GEMINI_API_KEY`. The local approximation takes the largest UTF-8 byte length across the turn and its NFC and NFKC forms, then adds 8. With no key, those counts use an approximate cache revision. After a failed Gemini request, fallback counts are uncached. Approximate counts can raise the quote, and an estimate that exceeds a limit with approximate counts returns retryable `TOKEN_COUNT_UNAVAILABLE`. Hosted v2 requires a separate counter credential and verified spoken-text counts.
 - `scripts/local worker` polls the generation queue and DLQ and runs maintenance every 30 seconds until stopped. A dialogue needs one queue message per provider call plus one for its output. It defaults to the network-free mock provider. With `--gemini` (or `LOCAL_DIALOGUE_PROVIDER=gemini`), it calls Gemini TTS for each dialogue job that reaches the queue. Each job is capped at `LOCAL_DIALOGUE_MAX_MICRO_USD`, which defaults to 5,000,000. The key is never logged.
 - The voices are Gemini's prebuilt voice names with their official casing, for example `Kore`, `Puck` and `Zephyr`.
 - `pnpm --dir backend test:integration` writes test users and jobs into this local database. Run `scripts/local reset` before manual frontend testing afterwards. Then run `seed-dialogue` again, make your local user an admin with `bootstrap-admin <user id>`, and grant credits with `POST /v1/admin/orgs/{orgId}/credits/grants`.
 - Start the frontend against the local stack without editing `frontend/.env`: `NEXT_PUBLIC_AUTH_MODE=local NEXT_PUBLIC_API_URL=http://127.0.0.1:5001 NEXT_PUBLIC_DEV_TTS_PREVIEW=false pnpm --dir frontend dev`, then open `http://localhost:3000`.
+
+For the full integration suite, start both local database fixtures and run the files serially. The root Compose database serves the Phase 0 smoke on port `55432`. The local stack serves the runtime integration fixtures on port `55433`.
+
+```bash
+docker compose up -d --wait postgres
+scripts/local up
+pnpm --dir backend test:integration --no-file-parallelism
+```
 
 ## What the tests establish
 

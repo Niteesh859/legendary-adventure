@@ -1,6 +1,6 @@
 # Duration-based dialogue generation and provider exposure
 
-The operator approved the architecture and milestones with clarifications recorded in the [billing protocol](../BILLING_PROTOCOL.md). The local implementation uses baseline `4ae577c`, the verified spoken-text tokenizer, and the approved full model input allowance and bounded payloads. No live changes or paid provider validation were performed.
+The operator approved the architecture and milestones with clarifications recorded in the [billing protocol](../BILLING_PROTOCOL.md). The implementation began at `4ae577c`. PR #4, merged at `44c8030`, completes local quote, admission, Worker, and Speak integration. Sydney remains on the last recorded v1 preview. See the [Sydney dialogue release order](../phase-4-dev-handoff.md#duration-based-dialogue-release).
 
 ## Approved behavior
 
@@ -20,8 +20,8 @@ The operator approved the architecture and milestones with clarifications record
 | Input counting | Select Gemini model-specific `countTokens` as the first v2 customer counter. Count each normalized spoken turn, then sum by speaker and job. Use the same pinned model and counter policy at quote/admission. Verify support for the exact model, a separately scoped counter credential, billing treatment and latency before live use. The counting API accepts a different request shape from TTS Interactions. Do not assume a text count measures serialized speech annotations. Use 8,192 as the modeled billable input bound. Bounded payload sizes replace the 6,963-token admission guard. |
 | Estimate versus actual WAV | 120 s per speaker and 540 s per job are estimated admission limits. The final WAV has a separate hard cap of 540 measured seconds. Validate each provider response against its own request, bounded bytes/time and the remaining final PCM allowance. A two-speaker provider WAV may exceed 120 s. No per-speaker measurement. An unusable partial response fails the full customer job and refunds it while retaining all incurred provider expense. |
 | Call planning | Greedily pack contiguous turns with at most two prebuilt voices. Set the request limit to `ceil(call_estimated_ms × 26 / 1000)` and keep the protocol's 13,926 outer guard. A 218-token single-speaker call needs 3,118 output tokens and a full two-speaker batch needs 6,235, so the current 3,000 schema cap must be raised for v2. Split only during planning at turn boundaries or reject before holding credits. No paid fallback and no truncation of the plan. |
-| Output size | 120 s at 24 kHz mono PCM16 is 5,760,000 PCM bytes. At 540 s the final PCM alone is 25,920,000 bytes. The current 120 s limit is present in the adapter, native WAV validation, final manifest validation and SQL settlement. The frontend MP3 reader is limited to 16 MiB, roughly 5 min 49 s for this PCM format. WAV playback/download and MP3 need separate long-asset memory and browser acceptance. |
-| Budget interpretation | Reserve the greater of twice the forecast and the modeled maximum billable cost for each call. A static 13,926-token outbound limit allows a January modeled cost of 257,631 micro-USD with a 6,963-token input bound, while the protocol's 100-text-token example forecasts and doubles to 51,720 micro-USD. The smaller reservation is valid only if the corresponding request's modeled maximum also fits. Long jobs can naturally exceed the historical 151,552 micro-USD dev smoke authorization. No fixed dollar cutoff is proposed as a product duration limit. |
+| Output size | At 540 s, 24 kHz mono PCM16 occupies 25,920,000 PCM bytes. The local v2 Worker streams the final WAV, and the browser MP3 exporter accepts the 540-second format. Near-limit Worker resource measurements and long-file browser acceptance remain open. |
+| Budget interpretation | Use the 8,192-token input allowance and the dynamic output cap for each call. At January rates a 100-spoken-token call has a 1,430-token cap, a modeled maximum of 33,932 micro-USD, and a 67,864 micro-USD buffered reservation. Sum the reservations across the plan. Long jobs can exceed the historical 151,552 micro-USD v1 smoke authorization. |
 
 Official references for the table. [Speech generation](https://aistudio.google.com/docs/speech-generation#multi-speaker) · [Model limits](https://aistudio.google.com/docs/models/gemini-3.8-flash-tts) · [Interactions reference](https://aistudio.google.com/api-reference/interactions-api.md) · [Token counting](https://aistudio.google.com/docs/tokens) · [Standard rates](https://aistudio.google.com/docs/pricing#gemini-3.8-flash-tts)
 
@@ -161,7 +161,7 @@ Final local checks passed: 780 unit tests and 73 PostgreSQL tests across Phase 2
 
 Independent review found that the output window was measured from the continuation deadline, not the lease. Re-review then found that the cap could fall before a long lease ended. Both are fixed and covered by the new PostgreSQL and unit cases.
 
-Release gates before Sydney dev-preview:
+Release findings at the end of 3B. Milestone 3C below records the fixes for DLQ recovery, upload timeouts, and in-memory assembly.
 
 - The DLQ terminal path refunds without checking storage.
 - Measure the 4-second S3 client timeout against a 26 MB final put, and the memory used by in-memory assembly.
@@ -218,7 +218,6 @@ Integration tests write into the local database, so reset it before manual front
 
 Backend OpenAPI and frontend schema regeneration showed no drift. Infra tests passed 10 of 10, and offline `cdk synth --no-lookups --strict` succeeded.
 
-Remaining before Sydney dev-preview:
-- Migration rehearsal on a v1-populated clone.
-- Deployed metrics.
-- The separately authorized paid canary.
+The next milestone is hosted dev-preview wiring. The local scripts, approximate-count fallback and static frontend voice catalog are local fixtures. Use verified counts with a separate API credential in the hosted path. Review host-side job selection, whole-job exposure and per-call paid gates.
+
+Before the operator deploys, rehearse migrations and grants through `0022` on an isolated v1-populated clone with in-flight jobs, rerun the missing integration check with the Phase 0 database, and verify checkpoint inventory SQL against real PostgreSQL. The existing segment-classification assertions use a fake pool. After disabled deployment, verify IAM behavior for missing keys, S3 timing and near-limit Worker memory, queue recovery and deployed metrics. Paid cap and multi-call validation remain separately approved. [Sydney release order](../phase-4-dev-handoff.md#duration-based-dialogue-release)

@@ -1,6 +1,6 @@
 # Sydney dev frontend sign-in and workspace reads
 
-This handoff covers hosted sign-in and read-only workspace acceptance. The [Sydney deployment handoff](phase-4-dev-handoff.md) records the AWS deployment, review status and one successful Gemini smoke. Localhost can stage a job. AWS selection and paid execution use the separate approved dev runbook. Vercel remains read-only.
+This handoff covers hosted sign-in and read-only workspace acceptance. The [Sydney deployment handoff](phase-4-dev-handoff.md) records two successful single-speaker Gemini smokes from the opted-in localhost Cognito frontend. AWS selection and paid execution use the separate dev runbook. Vercel remains read-only.
 
 ## Choose the Vercel origin
 
@@ -60,6 +60,8 @@ Model/voice catalogs, credit ledger, asset text search, asset move, job status f
 The existing local-mode clip delete action maps to recoverable trash, while its confirmation and toast describe deletion. Update that copy when exposing the trash lifecycle in the hosted UI. The hosted guard currently prevents the action.
 
 ## Stage one Gemini TTS smoke from localhost
+
+The merged schema v2 dialogue editor and multi-speaker generation are available through the [local stack](../LOCAL_DEVELOPMENT.md#local-dialogue) in `NEXT_PUBLIC_AUTH_MODE=local`. The localhost Cognito opt-in below still uses the Sydney schema v1 Kore path. Hosted dialogue needs the [separate v2 preview wiring and acceptance](phase-4-dev-handoff.md#duration-based-dialogue-release).
 
 The standard Cognito build remains read-only. The dev browser preview uses the existing estimate and admission routes and the reviewed Gemini 3.8 Flash TTS / Kore preset. The API owns price, credits, limits, authorization and model validation. There is no new browser provider integration.
 
