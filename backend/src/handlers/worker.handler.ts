@@ -396,7 +396,7 @@ export function createWorkerHandler(
 }
 
 // Local mock dialogue execution only. The deployed Worker has no dialogue executor.
-function localMockDialogue(env = process.env) {
+export function localMockDialogue(env: NodeJS.ProcessEnv = process.env) {
   const ceiling = env.LOCAL_DIALOGUE_MAX_MICRO_USD ?? "5000000";
   if (
     deployedDevPreview(env) ||
