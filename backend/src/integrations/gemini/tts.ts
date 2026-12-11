@@ -129,8 +129,12 @@ export function geminiTts(
             if (res.statusCode !== 200) {
               res.destroy();
               if (res.statusCode === 429) resolve(providerThrottled);
-              else resolve(res.statusCode === 401 || res.statusCode === 403
-                ? authorizationRejected : undefined);
+              else
+                resolve(
+                  res.statusCode === 401 || res.statusCode === 403
+                    ? authorizationRejected
+                    : undefined,
+                );
               return;
             }
             const chunks: Buffer[] = [];

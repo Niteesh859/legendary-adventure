@@ -89,10 +89,17 @@ test("keeps metering for malformed WAV and treats missing usage and throttling a
     actualMicroUsd: "436",
     usage: { output_ms: "0" },
   });
-  const missing = fixture({ ...response(native.toString("base64")), usage: undefined });
-  await expect(geminiTts("fixture", missing.send)(selection)).resolves.toEqual({ kind: "unknown" });
+  const missing = fixture({
+    ...response(native.toString("base64")),
+    usage: undefined,
+  });
+  await expect(geminiTts("fixture", missing.send)(selection)).resolves.toEqual({
+    kind: "unknown",
+  });
   const throttle = fixture({}, 429);
-  await expect(geminiTts("fixture", throttle.send)(selection)).resolves.toEqual({ kind: "throttled" });
+  await expect(geminiTts("fixture", throttle.send)(selection)).resolves.toEqual(
+    { kind: "throttled" },
+  );
   expect(throttle.posted).toHaveBeenCalledTimes(1);
 });
 
@@ -109,28 +116,44 @@ test("does not submit over the approved exposure or after a rate card expires", 
   expect(posted).not.toHaveBeenCalled();
 });
 
-test.each(["timeout", "oversize"] as const)("production transport stops after one %s response", async (mode) => {
-  let calls = 0;
-  const server = createServer((_request, res) => {
-    calls++;
-    res.writeHead(200);
-    if (mode === "timeout") res.write("{");
-    else res.end(Buffer.alloc(9 * 1024 * 1024));
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing test listener");
-  const send = ((_url: string, options: object, onResponse: () => void) =>
-    localRequest(`http://127.0.0.1:${address.port}`, options, onResponse)) as typeof request;
-  try {
-    await expect(geminiTts("fixture", send, undefined, mode === "timeout" ? 150 : 2_000)(selection))
-      .rejects.toThrow(mode === "timeout" ? /abort/i : "Gemini response exceeded bound");
-    expect(calls).toBe(1);
-  } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-});
+test.each(["timeout", "oversize"] as const)(
+  "production transport stops after one %s response",
+  async (mode) => {
+    let calls = 0;
+    const server = createServer((_request, res) => {
+      calls++;
+      res.writeHead(200);
+      if (mode === "timeout") res.write("{");
+      else res.end(Buffer.alloc(9 * 1024 * 1024));
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing test listener");
+    const send = ((_url: string, options: object, onResponse: () => void) =>
+      localRequest(
+        `http://127.0.0.1:${address.port}`,
+        options,
+        onResponse,
+      )) as typeof request;
+    try {
+      await expect(
+        geminiTts(
+          "fixture",
+          send,
+          undefined,
+          mode === "timeout" ? 150 : 2_000,
+        )(selection),
+      ).rejects.toThrow(
+        mode === "timeout" ? /abort/i : "Gemini response exceeded bound",
+      );
+      expect(calls).toBe(1);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+);
