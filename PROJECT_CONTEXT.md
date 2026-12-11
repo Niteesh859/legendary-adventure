@@ -4,7 +4,7 @@
 **Revision:** 2026-12-09 — optional projects, WAV-only storage and 15-day recycle bin
 **Audience:** Codex / coding agents and project developers  
 **Repository starting point:** Empty repository (per team confirmation)  
-**Current assignment:** Sydney dev email persistence and the one-job Gemini smoke are verified. Signed-in playback, deployed Phase 4 review and hosted Vercel read-only acceptance remain open. See the [production handoff](PRODUCTION_HANDOFF.md).
+**Current assignment:** Sydney dev email persistence, the one-job Gemini smoke and signed-in WAV playback and download are verified. Deployed Phase 4 review and hosted Vercel read-only acceptance remain open. See the [production handoff](PRODUCTION_HANDOFF.md).
 **AWS region:** `ap-southeast-2` — Asia Pacific (Sydney), Australia.
 
 ## 0. Instructions for Codex
@@ -809,7 +809,8 @@ The initialization baseline and candidate contract are recorded in the [Phase 4 
 - [x] Persist real provider usage and verify rate-card expense accounting in the authorized emulator run.
 - [ ] Verify recording late provider cost evidence after a customer refund. Invoice matching remains deferred at the operator's direction.
 - [x] Verify approved hosted dev API admission, queue execution, private S3 WAV/manifest integrity and credit settlement. [Sydney evidence](docs/phase-4-dev-handoff.md#verified-sydney-one-job-execution)
-- [ ] Verify signed playback URL and audio from the operator’s signed-in browser for the completed Sydney job.
+- [x] Verify original WAV download from the operator’s signed-in frontend for the completed Sydney job. [Operator evidence](docs/phase-4-dev-handoff.md#verified-sydney-one-job-execution)
+- [x] Verify playback in the browser player for that WAV. [Operator evidence](docs/phase-4-dev-handoff.md#verified-sydney-one-job-execution)
 
 The [local emulator run](docs/plans/phase-4-gemini-tts.md#signed-api-and-emulator-evidence) covers signed admission and replay, queue acknowledgment, PostgreSQL accounting, private WAV and manifest storage, and playback. Operator-approved local credit defaults and published-rate metering were used. Invoice reconciliation is deferred at the operator's direction. Cloud setup, account limits and commercial pricing remain open.
 
@@ -824,6 +825,7 @@ The staged Cognito email/password and read-only workspace milestone passed local
 - [ ] Integrate typed API client, TanStack Query, personal organization context (no switching/invitations UI).
 - [ ] Build TTS form, live estimate, authorization confirmation, generation status polling/history.
 - [ ] Build project creation/selection, flat artifact library, title edits, WAV playback/download, browser MP3 feasibility, recycle bin and credit views.
+- [x] Verify local project archive/unarchive and trash/restore, clip rename and trash/restore, and browser MP3 export in Chromium. [Local evidence](docs/plans/frontend-asset-lifecycle.md#local-evidence)
 - [ ] Build admin user/org management, manual grants, audit, pricing/model controls, jobs/failures and provider cost dashboards.
 - [ ] Deploy Vercel commercial plan with root `frontend/`, correct environment/CORS/callbacks.
 - [ ] Minimal Playwright smoke tests, accessibility basics, error/empty/loading states, mobile/desktop layout.
@@ -1025,6 +1027,18 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 | 2026-12-10 | Sydney dev Gemini pricing enabled | Installed v1 on isolated Neon. Localhost operator quote displayed 2 credits, preflight 204, wallet/budget mismatches zero | Paid controls off. Hosted execution and settlement remain open | Use the guarded one-job runbook |
 | 2026-12-10 | Sydney dev Gemini selected-job smoke | One completed attempt, 3 credits settled, private WAV and manifest checksum verified, 553 micro-USD metered | Paid flags reset. Operator playback, Vercel acceptance and independent deployed review pending | Verify playback and close Phase 4 review |
 
+| 2026-12-11 | Sydney signed-in WAV playback | At local HEAD `bd074b9`, the operator confirmed audible playback and successful download of the existing clip from localhost. Retained offline production template and 16-entry migration journal inspected | Provider tier and quotas, late-cost verification, deployed R7 review, stable Vercel domain and production targets remain open. Commercial Gemini pricing and billing deferred by the operator | Continue local frontend work when edits are specified |
+
+| 2026-12-11 | Frontend asset lifecycle and MP3 | Chromium mock and local API smoke, frontend build/lint/typecheck, 10 PostgreSQL lifecycle and purge checks, and one scheduled Worker/emulator check passed | Five SQL-mock assertions failed against the unchanged backend. Hosted writes and MP3 rollout remain gated | Review browser compatibility and encoder distribution before hosted rollout |
+
+| 2026-12-11 | Second authorized Sydney dev job | One SQS wake-up and one completed attempt. Three credits settled, 44 available and zero held, and 589 micro-USD metered. Both AWS paid controls reset and verified | Operator confirmed playback and WAV download of the second clip. Google billing remains unverified | Continue the open deployed review and hosted acceptance gates |
+
+| 2026-12-11 | Sydney localhost library and MP3 preview | Signed-in browser fixture passed project creation, clip rename and MP3 export with intercepted API calls | Preview requires the registered localhost origin and Sydney dev API. Live browser acceptance and hosted rollout remain open | Verify under the authorized Sydney dev session |
+
+| 2026-12-11 | Speak MP3 download and production library handoff | Operator verified the Sydney localhost library in the frontend and database. Build, lint, typecheck and browser downloads from Speak and Audio clips passed. ffprobe confirmed 128 kbps | Hosted library release needs production route controls and verified scheduled purge with paid generation off. Hosted MP3 needs browser and encoder distribution checks | Review the [production release checks](docs/plans/frontend-asset-lifecycle.md#production-handoff) |
+
+| 2026-12-11 | Speak clip lifecycle | Browser smoke passed rename and trash in Speak, restoration in Audio clips and readback in Speak. Build, lint and typecheck passed | Same Sydney localhost opt-in and production lifecycle release gates apply | Verify during hosted library acceptance |
+
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
 ## 21. Reference material and verification
@@ -1052,4 +1066,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Verify playback of the existing Sydney dev WAV and complete deployed Phase 4 review. Continue stable-domain Vercel acceptance separately. Use the [production handoff](PRODUCTION_HANDOFF.md) for the baseline and gated production path.
+**Immediate next action:** Complete the outstanding provider acceptance checks and deployed Phase 4 review. Continue frontend changes as specified by the operator and track stable-domain Vercel acceptance in its handoff. Use the [production handoff](PRODUCTION_HANDOFF.md) for the baseline and gated production path.

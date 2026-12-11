@@ -475,3 +475,47 @@ Downloaded the private WAV and manifest for the exact attempt. Size and SHA-256 
 ### 2026-12-11 — Hosted smoke documentation reconciliation
 
 Reconciled the production checkpoint, Sydney deployment runbook, frontend handoff, Phase 4 and Phase 5 plans and canonical checklist with the verified one-job execution. Preserved the authorization limit, job evidence, guard restoration and rollback workflow. Documented the confirmation styling and differentiated quote errors. The checklist distinguishes verified private WAV integrity from pending operator playback. The phase remains open for deployed review and hosted Vercel acceptance remains separate. No live access, application changes, commit or deployment occurred in this documentation pass.
+
+### 2026-12-11 — Signed-in WAV download confirmed
+
+The operator confirmed that the generated Sydney dev WAV downloaded successfully from the frontend. Recorded the result in the handoffs and marked the download check complete. In-browser playback and hosted Vercel acceptance remain separate. No live calls or application changes ran for this update.
+
+### 2026-12-11 — Signed-in WAV playback and local handoff baseline
+
+`git status --short` and `git log -1 --oneline` exited 0. Local HEAD was `bd074b9 phase 5 checkpoint-1 local frontend testing done tts generated` with existing edits in the production, project and session handoffs and four Sydney/frontend docs. Preserved those edits. The operator confirmed audible playback and successful download of asset `e0737a8f-df16-4f60-b5b1-1dfae83952d6` from signed-in localhost for completed job `73d8651c-3641-443f-ab6d-e1ba0c4374b9`.
+
+Checked frontend origin-derived callback and logout against the hosted allowlist instructions. The assigned stable Vercel origin and its served revision still need confirmation. Inspected the retained synthetic production CDK assembly and the local 16-entry Drizzle journal. The prior migration rehearsal stands. Live target, quota, grants, Cognito and release artifact verification remain open. The R7 review remains pending provider tier, quota and late-cost evidence. The operator deferred finalized Gemini pricing and billing. No live service calls, application changes, deployment, commit or push ran.
+
+### 2026-12-11 — Frontend asset lifecycle and MP3
+
+From local HEAD `bd074b9`, added archive/unarchive, project trash, clip rename and trash, and paginated project and clip recycle-bin listing/restoration using existing API contracts. Archived projects retain readable clips and stay out of the generation picker. The recycle bin shows the server's cleanup deadline. Local and mock modes expose the write actions and a lazy browser-worker MP3 download. No storage, credit, provider, contract, migration or deployment changes ran.
+
+Node 26 `next build`, `eslint`, `next typegen`, `tsc --noEmit` and `git diff --check` exited 0. Brave headless passed the mock lifecycle and WAV/MP3 downloads and exercised project actions against the real local API. FFprobe and FFmpeg verified decodable 128 kbps output at 16 and 24 kHz. `vitest run --no-file-parallelism tests/phase2/foundation.test.ts tests/integration/worker/verified-purge.int.test.ts` passed 10 tests. `vitest run tests/phase3/dispatch.test.ts -t 'automatic project purge'` passed the selected scheduled Worker and S3 emulator case. `vitest run tests/unit/api/recycle-bin.test.ts` exited 1 with 30 passing and five failures in the existing SQL mock (RB-01, RB-02, RB-17, RB-45, RB-60). Backend files were unchanged. Hosted acceptance, physical mobile and cross-browser MP3 checks, and encoder distribution review remain open. See [milestone evidence](docs/plans/frontend-asset-lifecycle.md#local-evidence).
+
+### 2026-12-11 — Second authorized Sydney dev job
+
+On 2026-12-11 the operator approved a separate one-time R5 exception and confirmed quota for one request. Sydney dev job `63053e01-9cbb-4cdc-b91b-0eadf06f7acc` completed after one SQS wake-up and one attempt, with a ceiling of 151,552 micro-USD. It settled 3 credits, leaving 44 available and zero held. The application metered 589 micro-USD. PostgreSQL recorded asset `9ccb3b8e-5dbe-4e85-9cb4-00e5ed9172bf` at 2.590 seconds and 132,080 bytes. SSM readback verified that the global paid flag was false and the selector disabled. Google billing and playback for this second clip remain unverified. The read-only Neon preflight confirmed the job, reservation, pricing, provider control and budget headroom. AWS STS, stack and SSM readback matched the dev target. No deployment or database configuration change ran.
+
+### 2026-12-11 — Second Sydney dev clip playback and download
+
+The operator confirmed successful playback and WAV download for asset `9ccb3b8e-5dbe-4e85-9cb4-00e5ed9172bf` from completed job `63053e01-9cbb-4cdc-b91b-0eadf06f7acc`. Recorded the result in the handoffs and project checklist. No live checks or changes ran for this update.
+
+### 2026-12-11 — Sydney localhost library and MP3 preview
+
+The operator approved separate local opt-ins for project and clip actions and browser MP3 export. Added exact-origin and Sydney dev API gates, a method/path allowlist for library writes, and matching controls in Audio clips and Speak. Removed the disabled New project placeholder from read-only views. Set both flags in the ignored frontend environment and started the app on localhost:3000.
+
+Frontend ESLint and TypeScript checks exited 0. Headless Chromium with Sydney requests intercepted passed project creation, clip rename and MP3 download. The existing Cognito fixture passed OAuth, reads, WAV download and read-only method assertions on a non-preview origin with both flags set. `git diff --check` passed. Live project and clip changes are pending operator browser acceptance. No live AWS calls or deployment ran.
+
+### 2026-12-11 — Speak MP3 and production library handoff
+
+The operator verified the Sydney localhost library in the frontend and database. Added MP3 beside WAV for completed takes in Speak and reused the same download button in Audio clips, including progress, one in-flight conversion per tab and a WAV fallback message. The localhost dev preview continues to use the existing two independent opt-ins.
+
+Frontend ESLint, Next production build, TypeScript and whitespace checks exited 0. The headless Chromium mock smoke passed MP3 downloads from both screens and reran the clip and project lifecycle checks. FFprobe reported MP3 at 128,000 bit/s for the Speak export. Updated the frontend and production handoffs and the lifecycle plan. The production rollout checklist covers stable-origin auth and CORS, owner and tenant checks, scheduled purge ahead of enabling trash, MP3 release checks, and rollback. This update ran locally with synthetic data. No production deployment, cloud mutation, commit or push occurred.
+
+### 2026-12-11 — Speak clip rename and recycle-bin actions
+
+Completed takes in Speak and active assets in Audio clips now share the same Clip actions menu and confirmation dialog. Rename refreshes the title and trash removes the take from the active list. The Audio clips recycle bin can restore it. The existing library preview and organization authorization apply. Frontend ESLint, Next production build, TypeScript and `git diff --check` passed. The headless mock smoke passed renaming and trashing from Speak, restoration through Audio clips, and display of the restored title in Speak. It also reran the existing MP3 and project lifecycle checks. No cloud access or deployment ran.
+
+### 2026-12-11 — Oldest Speak take menu
+
+The oldest take's downward-opening menu extended past the scrolling Takes list. The last card now opens its menu upward. The local Next build, `git diff --check` and headless Chromium smoke passed, including the newest and oldest take menus and rename, trash and restore of the oldest take. No deployment ran.

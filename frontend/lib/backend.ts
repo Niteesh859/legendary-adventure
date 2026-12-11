@@ -147,6 +147,8 @@ const projectView = (p: any) => ({
   name: p.name,
   description: "",
   is_archived: p.status === "ARCHIVED",
+  status: p.status,
+  purge_after: p.purge_after,
   asset_count: null, // not reported by the backend
 });
 
@@ -173,7 +175,9 @@ const assetView = (a: any) => ({
   job_id: a.job_id,
   project_id: a.project_id,
   service: "tts",
+  title: a.title ?? null,
   summary: a.title ?? null,
+  purge_after: a.purge_after,
   voices: null,
   duration_ms: Number(a.duration_ms) || 0,
   mime_type: "audio/wav",
@@ -318,6 +322,30 @@ async function route(
   if (res === "jobs" && id && method === "GET")
     return jobView(await get(ctx, `${base}/jobs/${id}`), true);
 
+  if (
+    res === "recycle-bin" &&
+    (id === "projects" || id === "assets") &&
+    method === "GET"
+  ) {
+    const data = await get(
+      ctx,
+      `${base}/recycle-bin/${id}${query({ cursor: qs.get("cursor"), limit: limitOf(qs) })}`,
+    );
+    return {
+      items: data.items.map(id === "projects" ? projectView : assetView),
+      next_cursor: data.next_cursor,
+    };
+  }
+  if (
+    (res === "projects" || res === "assets") &&
+    id &&
+    sub === "restore" &&
+    method === "POST"
+  ) {
+    await call(ctx, `${base}/${res}/${id}/restore`, { method });
+    return {};
+  }
+
   if (res === "assets") {
     if (!id && method === "GET") {
       if (qs.get("q")) notSupported("Searching clips");
@@ -336,8 +364,15 @@ async function route(
     }
     if (id && !sub && method === "GET")
       return assetView(await get(ctx, `${base}/assets/${id}`));
-    if (id && !sub && method === "PATCH")
-      notSupported("Moving clips between projects");
+    if (id && !sub && method === "PATCH") {
+      if (body?.project_id !== undefined)
+        notSupported("Moving clips between projects");
+      const { data } = await call(ctx, `${base}/assets/${id}`, {
+        method,
+        body: { title: body?.title },
+      });
+      return assetView(data);
+    }
     if (id && !sub && method === "DELETE") {
       await call(ctx, `${base}/assets/${id}`, { method: "DELETE" }); // the backend moves it to its recycle bin
       return { __status: 202, deletion_status: "TRASHED" };
@@ -345,6 +380,10 @@ async function route(
   }
 
   if (res === "projects") {
+    if (id && !sub && method === "DELETE") {
+      await call(ctx, `${base}/projects/${id}`, { method });
+      return {};
+    }
     if (!id && method === "GET") {
       return {
         items: (await allProjects(ctx, org)).map(projectView),

@@ -3,7 +3,13 @@
 // Every call carries the auth header and fails with an ApiError that has an error code. Branch on err.code,
 // never on the status or the message.
 
-import { API_URL, MOCK, READ_ONLY, devTtsPreview } from "./config";
+import {
+  API_URL,
+  MOCK,
+  READ_ONLY,
+  canEditLibrary,
+  devTtsPreview,
+} from "./config";
 import {
   authHeaders,
   ensureFreshToken,
@@ -63,6 +69,18 @@ async function mock() {
   return mockHandler;
 }
 
+const orgLibraryPath =
+  /^\/v1\/orgs\/[a-f0-9-]{36}\/(projects|assets)(?:\/([a-f0-9-]{36})(\/restore)?)?$/;
+
+function isLibraryWrite(path: string, method: string | undefined) {
+  const route = orgLibraryPath.exec(path);
+  if (!route) return false;
+  const [, resource, id, restore] = route;
+  if (restore) return method === "POST";
+  if (id) return method === "PATCH" || method === "DELETE";
+  return resource === "projects" && method === "POST";
+}
+
 async function send(
   path: string,
   { method, body, signal, idempotencyKey }: ApiRequest,
@@ -72,7 +90,8 @@ async function send(
     method === "POST" &&
     devTtsPreview() &&
     /^\/v1\/orgs\/[a-f0-9-]{36}\/(estimates|jobs)$/.test(path);
-  if (READ_ONLY && method !== "GET" && !previewWrite) {
+  const libraryWrite = canEditLibrary() && isLibraryWrite(path, method);
+  if (READ_ONLY && method !== "GET" && !previewWrite && !libraryWrite) {
     throw new ApiError("This workspace is read-only.", {
       code: "NOT_SUPPORTED",
     });

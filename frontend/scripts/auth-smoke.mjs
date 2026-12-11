@@ -367,13 +367,18 @@ try {
     .getByRole("navigation", { name: "Projects" })
     .getByText("Fixture Project", { exact: true })
     .waitFor();
-  assert.ok(
+  assert.equal(
     await page
       .getByRole("button", { name: "New project", exact: true })
-      .isDisabled(),
+      .count(),
+    0,
   );
   assert.equal(
-    await page.getByRole("button", { name: "Delete clip" }).count(),
+    await page.locator('summary[aria-label="Clip actions"]').count(),
+    0,
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "MP3", exact: true }).count(),
     0,
   );
   const downloadEvent = page.waitForEvent("download");

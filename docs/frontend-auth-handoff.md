@@ -10,6 +10,8 @@ The supplied deployment, `legendary-adventure-c68qsvf8e-niteeshreddy859-2914.ver
 
 Set Root Directory to `frontend` and set these public variables in the environment that serves `ORIGIN` before pushing. Use the existing GitHub integration to build the commit. The browser derives callback and logout URLs from the origin it was opened on.
 
+Record the assigned stable domain, its branch or environment, and the Git revision currently served before applying the AWS allowlists. Leave `NEXT_PUBLIC_DEV_TTS_PREVIEW` unset or false in Vercel.
+
 ```dotenv
 NEXT_PUBLIC_AUTH_MODE=cognito
 NEXT_PUBLIC_API_URL=https://80n3ucnmg9.execute-api.ap-southeast-2.amazonaws.com
@@ -70,7 +72,7 @@ The standard Cognito build remains read-only. The dev browser preview uses the e
 
 ### Evidence and troubleshooting
 
-The first localhost run showed “About 2 credits” and reserved up to 3 credits when the operator chose **Queue job**. The approved selected job completed and published a verified WAV. See the [Sydney job evidence](phase-4-dev-handoff.md#verified-sydney-one-job-execution). On the same signed-in account, refresh **Audio clips** or **Speak** and use the completed clip to verify browser playback and download. Keep both AWS paid controls off for playback.
+The first localhost run showed “About 2 credits” and reserved up to 3 credits when the operator chose **Queue job**. The approved selected job completed and published a verified WAV. See the [Sydney job evidence](phase-4-dev-handoff.md#verified-sydney-one-job-execution). On 2026-12-11 the operator confirmed audible playback and successful WAV download from the signed-in localhost frontend. The same asset is the candidate for the hosted S3 check.
 
 | Symptom | Check |
 | --- | --- |
@@ -80,3 +82,16 @@ The first localhost run showed “About 2 credits” and reserved up to 3 credit
 | Queue job label invisible | Refresh the current frontend build. The dialog now uses a primary confirmation style, including on hover. |
 | Job stays queued | Check its deadline and selected-job controls. Submit only the one authorized UUID using the runbook. |
 | Completed clip missing | Refresh the list and check its project filter. Use the signed-in organization that submitted the job. |
+
+## Preview library edits and MP3 on localhost
+
+For the Sydney Cognito dev account, set these independent flags in the ignored `frontend/.env.local` and restart the frontend. Both require exactly `http://localhost:3000` and the Sydney dev API origin in the settings above. Leave both flags unset or false on Vercel.
+
+```dotenv
+NEXT_PUBLIC_DEV_LIBRARY_PREVIEW=true
+NEXT_PUBLIC_DEV_MP3_PREVIEW=true
+```
+
+**Audio clips** shows New project, clip and project action menus, and the MP3 button. The library preview admits only the existing organization-scoped project and clip create, rename, archive, trash and restore routes that the UI uses. The backend continues to require owner authorization for those writes. MP3 uses the existing authorized WAV read and converts locally in the browser. Each flag works independently of the Gemini job preview.
+
+The operator verified the preview against the Sydney frontend and database. **Speak → Takes** and **Audio clips** both offer MP3 download, Rename clip, and Move to recycle bin on active assets when the corresponding opt-ins are enabled. Follow the [production release checks](plans/frontend-asset-lifecycle.md#production-handoff) when preparing the hosted rollout.

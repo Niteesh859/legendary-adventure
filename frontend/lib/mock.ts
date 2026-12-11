@@ -728,10 +728,17 @@ function tick() {
   }
   for (const a of db.assets) {
     if (
-      a.deletion_status === "DELETION_PENDING" &&
-      t - Date.parse(a.deleting_at) > 3000
+      (a.deletion_status === "DELETION_PENDING" &&
+        t - Date.parse(a.deleting_at) > 3000) ||
+      (a.deletion_status === "TRASHED" && t >= Date.parse(a.purge_after))
     ) {
       a.deletion_status = "DELETED";
+      changed = true;
+    }
+  }
+  for (const project of db.projects) {
+    if (project.status === "TRASHED" && t >= Date.parse(project.purge_after)) {
+      project.status = "DELETED";
       changed = true;
     }
   }
@@ -764,6 +771,8 @@ const assetView = (a: any) => {
     job_id: a.job_id,
     project_id: a.project_id,
     service: a.service,
+    title: a.title ?? null,
+    purge_after: a.purge_after ?? null,
     summary: summary(job?.input),
     voices: voicesOf(job?.input),
     duration_ms: a.duration_ms,
@@ -777,8 +786,10 @@ const projectView = (p: any) => ({
   name: p.name,
   description: p.description,
   is_archived: p.is_archived,
+  status: p.status ?? (p.is_archived ? "ARCHIVED" : "ACTIVE"),
+  purge_after: p.purge_after ?? null,
   asset_count: db.assets.filter(
-    (a: any) => a.project_id === p.id && a.deletion_status !== "DELETED",
+    (a: any) => a.project_id === p.id && a.deletion_status === "ACTIVE",
   ).length,
 });
 
@@ -949,7 +960,10 @@ function route(
       body.project_id &&
       !db.projects.some(
         (p: any) =>
-          p.id === body.project_id && p.org_id === org.id && !p.is_archived,
+          p.id === body.project_id &&
+          p.org_id === org.id &&
+          !p.is_archived &&
+          !p.status,
       )
     )
       fail(404, "NOT_FOUND", "That project does not exist.");
@@ -1028,6 +1042,25 @@ function route(
     return jobView(j, true);
   }
 
+  if (res === "recycle-bin" && method === "GET") {
+    if (id === "projects")
+      return pageOf(
+        mine(db.projects)
+          .filter((p) => p.status === "TRASHED")
+          .sort(newest)
+          .map(projectView),
+        qs,
+      );
+    if (id === "assets")
+      return pageOf(
+        mine(db.assets)
+          .filter((a) => a.deletion_status === "TRASHED")
+          .sort(newest)
+          .map(assetView),
+        qs,
+      );
+  }
+
   if (res === "assets") {
     const asset = id
       ? mine(db.assets).find(
@@ -1039,7 +1072,7 @@ function route(
       const q = (qs.get("q") || "").toLowerCase();
       const svc = qs.get("service");
       const list = mine(db.assets)
-        .filter((a) => a.deletion_status !== "DELETED")
+        .filter((a) => a.deletion_status === "ACTIVE")
         .filter(
           (a) =>
             !pid || (pid === "none" ? !a.project_id : a.project_id === pid),
@@ -1049,7 +1082,7 @@ function route(
         .filter(
           (a) =>
             !q ||
-            `${a.summary} ${a.voices.map((v: any) => `${v.speaker} ${v.voice_id}`).join(" ")}`
+            `${a.title ?? ""} ${a.summary} ${a.voices.map((v: any) => `${v.speaker} ${v.voice_id}`).join(" ")}`
               .toLowerCase()
               .includes(q),
         )
@@ -1064,11 +1097,39 @@ function route(
         expires_at: new Date(Date.now() + 15 * MIN).toISOString(),
       };
     }
+    if (sub === "restore" && method === "POST") {
+      if (asset.deletion_status !== "TRASHED")
+        fail(409, "INVALID_STATE", "This clip cannot be restored.");
+      if (mine(db.projects).some((p) => p.id === asset.project_id && p.status))
+        asset.project_id = null;
+      asset.deletion_status = "ACTIVE";
+      asset.purge_after = null;
+      asset.trashed_by_project = null;
+      persist();
+      return {};
+    }
     if (method === "PATCH") {
+      if (asset.deletion_status !== "ACTIVE")
+        fail(409, "INVALID_STATE", "This clip is in the recycle bin.");
+      if (body?.title !== undefined) {
+        const title = String(body.title).trim();
+        if (!title || title.length > 200)
+          fail(
+            400,
+            "VALIDATION_FAILED",
+            "Give the clip a title of up to 200 characters.",
+          );
+        asset.title = title;
+        persist();
+        return assetView(asset);
+      }
       const pid = body?.project_id ?? null;
       if (
         pid &&
-        !db.projects.some((p: any) => p.id === pid && p.org_id === org.id)
+        !db.projects.some(
+          (p: any) =>
+            p.id === pid && p.org_id === org.id && !p.status && !p.is_archived,
+        )
       )
         fail(404, "NOT_FOUND", "That project does not exist.");
       asset.project_id = pid;
@@ -1076,15 +1137,19 @@ function route(
       return assetView(asset);
     }
     if (method === "DELETE") {
-      asset.deletion_status = "DELETION_PENDING";
-      asset.deleting_at = now();
-      persist();
-      return { __status: 202, deletion_status: "DELETION_PENDING" };
+      if (asset.deletion_status === "ACTIVE") {
+        asset.deletion_status = "TRASHED";
+        asset.purge_after = new Date(
+          Date.now() + 15 * 24 * 60 * MIN,
+        ).toISOString();
+        persist();
+      }
+      return { __status: 202, deletion_status: "TRASHED" };
     }
   }
 
   if (res === "projects") {
-    const list = mine(db.projects);
+    const list = mine(db.projects).filter((p) => !p.status);
     const nameTaken = (name: string, except?: string) =>
       list.some(
         (p) => p.id !== except && p.name.toLowerCase() === name.toLowerCase(),
@@ -1093,7 +1158,7 @@ function route(
       return {
         items: list.sort(newest).map(projectView),
         unfiled_count: mine(db.assets).filter(
-          (a) => !a.project_id && a.deletion_status !== "DELETED",
+          (a) => !a.project_id && a.deletion_status === "ACTIVE",
         ).length,
       };
     }
@@ -1124,6 +1189,58 @@ function route(
       db.projects.push(p);
       persist();
       return projectView(p);
+    }
+    if (
+      id &&
+      (method === "DELETE" || (sub === "restore" && method === "POST"))
+    ) {
+      const p =
+        mine(db.projects).find(
+          (project) => project.id === id && project.status !== "DELETED",
+        ) || fail(404, "NOT_FOUND", "No such project.");
+      if (method === "DELETE") {
+        if (p.status === "TRASHED") return {};
+        if (
+          mine(db.jobs).some(
+            (j) =>
+              j.project_id === id &&
+              ["ACCEPTED", "PROCESSING", "RECONCILING"].includes(j.status),
+          )
+        )
+          fail(409, "PROJECT_HAS_ACTIVE_JOBS", "This project has active jobs.");
+        p.status = "TRASHED";
+        p.purge_after = new Date(Date.now() + 15 * 24 * 60 * MIN).toISOString();
+        for (const clip of mine(db.assets)) {
+          if (clip.project_id !== id || clip.deletion_status !== "ACTIVE")
+            continue;
+          clip.deletion_status = "TRASHED";
+          clip.trashed_by_project = id;
+          clip.purge_after = p.purge_after;
+        }
+      } else {
+        if (p.status !== "TRASHED")
+          fail(409, "INVALID_STATE", "This project cannot be restored.");
+        if (nameTaken(p.name))
+          fail(
+            409,
+            "PROJECT_NAME_TAKEN",
+            "A project with this name already exists.",
+          );
+        delete p.status;
+        p.purge_after = null;
+        for (const clip of mine(db.assets)) {
+          if (
+            clip.trashed_by_project !== id ||
+            clip.deletion_status !== "TRASHED"
+          )
+            continue;
+          clip.deletion_status = "ACTIVE";
+          clip.trashed_by_project = null;
+          clip.purge_after = null;
+        }
+      }
+      persist();
+      return {};
     }
     if (id && method === "PATCH") {
       const p =

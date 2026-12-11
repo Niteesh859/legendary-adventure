@@ -43,6 +43,31 @@ export const COGNITO = {
     .replace(/\/+$/, ""),
 };
 
+// The authenticated preview is restricted to the registered localhost origin and Sydney dev API.
+function sydneyDevPreview() {
+  return (
+    READ_ONLY &&
+    typeof location !== "undefined" &&
+    location.origin === "http://localhost:3000" &&
+    API_URL === "https://80n3ucnmg9.execute-api.ap-southeast-2.amazonaws.com"
+  );
+}
+
+export function canEditLibrary() {
+  return (
+    !READ_ONLY ||
+    (process.env.NEXT_PUBLIC_DEV_LIBRARY_PREVIEW === "true" &&
+      sydneyDevPreview())
+  );
+}
+
+export function canExportMp3() {
+  return (
+    !READ_ONLY ||
+    (process.env.NEXT_PUBLIC_DEV_MP3_PREVIEW === "true" && sydneyDevPreview())
+  );
+}
+
 // What the real backend supports today (docs/openapi.yaml). The mock supports everything, so the UI can still be
 // designed against the full feature set. A feature whose flag is false is shown faded and cannot be used; nothing
 // is filled in by the frontend. When the backend adds the route, set its flag to true.

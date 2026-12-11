@@ -15,7 +15,7 @@ import {
 import {
   DEV_TTS_MODEL,
   DEV_TTS_VOICE,
-  READ_ONLY,
+  canEditLibrary,
   SUPPORTS,
   devTtsPreview,
 } from "@/lib/config";
@@ -108,6 +108,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
   const busyRef = useRef(false);
   const [tracked, setTracked] = useState<Map<string, any>>(() => new Map()); // job id -> job, this org's unfinished jobs
   const [takes, setTakes] = useState<Takes>(null);
+  const takesRequest = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
 
   // ---------------------------------------------------------------------------
@@ -654,14 +655,16 @@ export default function SpeakPage({ active }: { active: boolean }) {
   async function loadTakes({
     autoplay = null,
   }: { autoplay?: string | null } = {}) {
+    const request = ++takesRequest.current;
     const project = getCurrentProject();
     try {
       const qs = new URLSearchParams({ service: "tts", limit: "30" });
       if (project) qs.set("project_id", project);
       const { items } = await api(orgPath(`/assets?${qs}`));
-      setTakes({ items, autoplay });
+      if (request === takesRequest.current) setTakes({ items, autoplay });
     } catch (err) {
-      setTakes({ error: `Could not load takes: ${errorText(err)}` });
+      if (request === takesRequest.current)
+        setTakes({ error: `Could not load takes: ${errorText(err)}` });
     }
   }
 
@@ -727,6 +730,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
     loadTakes();
   });
   useOn("clips-moved", () => loadTakes());
+  useOn("clips-changed", () => loadTakes());
   useOn("voices", () => commit((prev) => prev)); // voice names and avatars follow the voice lists
   useOn("use-voice", (v) => {
     // Give the voice to the first speaker; with one speaker that is the whole script.
@@ -804,7 +808,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
                 {p.name}
               </option>
             ))}
-            {!READ_ONLY && <option value="new">New project…</option>}
+            {canEditLibrary() && <option value="new">New project…</option>}
           </select>
         </div>
       </header>

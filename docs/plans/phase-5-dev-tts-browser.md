@@ -13,4 +13,4 @@ The Chromium fixture verified the exact model, voice, script, maximum quote and 
 
 The signed-in localhost operator saw the live 2-credit quote, confirmed the 3-credit hold and queued one job. The confirmation button's white-on-white hover CSS was corrected and verified in Chromium, including cancellation without a submission. Missing pricing and a paused provider now have distinct messages. The approved AWS smoke completed, settled the hold and published a checksum-verified WAV. Paid controls were reset. [Evidence and repeat workflow](../phase-4-dev-handoff.md#verified-sydney-one-job-execution)
 
-Signed-in playback of the completed clip remains pending. The Vercel auth/workspace milestone remains read-only and requires the stable domain and API/S3 CORS checks.
+The operator confirmed audible playback and successful download of the generated WAV from the signed-in localhost frontend. The Vercel auth/workspace milestone remains read-only and requires the stable domain and API/S3 CORS checks.
