@@ -2,8 +2,14 @@ import { z } from "zod";
 import { normalizeContent } from "./contracts.js";
 import { geminiModel } from "../pricing/estimate.js";
 
+/**
+ * Operator decision (2026-12-11): a dialogue never has more than 12 turns, in
+ * any environment. A price's own limit can only lower this.
+ */
+export const dialogueTurnCeiling = 12;
+
 export const dialogueDefaults = {
-  maxTurns: 24,
+  maxTurns: dialogueTurnCeiling,
   maxCalls: 12,
   continuationMinutes: 60,
 };

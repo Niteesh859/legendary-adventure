@@ -8,7 +8,9 @@ import { enableLocalGemini } from "../../scripts/local-gemini-pricing.js";
 import {
   checkWorkspaceInvariants,
   cleanJobStorage,
+  orphanGraceMs,
 } from "../../src/modules/jobs/verified-purge.js";
+import { inspectStorageInventory } from "../../src/modules/jobs/storage-inventory.js";
 import { pruneExpiredDialogueCounts } from "../../src/modules/pricing/token-counts.js";
 import type { Pool } from "pg";
 import request from "supertest";
@@ -350,7 +352,8 @@ it("rejects on counting failure, disabled execution and excess calls before hold
   expect(failure.body.error.code).toBe("TOKEN_COUNT_UNAVAILABLE");
 
   const over = await fixture(vi.fn(async () => 1));
-  over.input.input.speakers = Array.from({ length: 24 }, (_, index) => ({
+  // The 12-turn ceiling: 12 speakers, one turn each, pair up into 6 calls.
+  over.input.input.speakers = Array.from({ length: 12 }, (_, index) => ({
     id: `s${index}`,
     voice_id: "Kore",
   }));
@@ -358,7 +361,7 @@ it("rejects on counting failure, disabled execution and excess calls before hold
     speaker: id,
     text: "Same line.",
   }));
-  // Twelve calls exceed the configured limit of eleven, even with one token per turn.
+  // Six calls exceed a configured limit of five, even with one token per turn.
   const tighterVersion = await owner.query(
     "SELECT estimation_policy, pricing_rule_id FROM pricing_rule_ledger WHERE version=$1 AND estimation_policy->>'schema_version'='2' AND pricing_rule_id=(SELECT id FROM pricing_rules WHERE model=$2)",
     [version, model],
@@ -366,7 +369,7 @@ it("rejects on counting failure, disabled execution and excess calls before hold
   const row = tighterVersion.rows[0];
   const restrictive = {
     ...row.estimation_policy,
-    limits: { ...dialogueDefaults, maxCalls: 11 },
+    limits: { ...dialogueDefaults, maxCalls: 5 },
   };
   await owner.query(
     `INSERT INTO pricing_rule_ledger(pricing_rule_id,version,credits_per_unit,output_ms_per_input_token,
@@ -1046,7 +1049,9 @@ describe("durable dialogue call accounting", () => {
     );
   });
 
-  function workerFixture() {
+  function workerFixture(
+    execute = async (_pool: Pool, _id: string) => ({ status: "fixture" }),
+  ) {
     vi.stubEnv("APP_ENV", "dev");
     vi.stubEnv("PROVIDER_MODE", "mock");
     vi.stubEnv("LIVE_GENERATION_ENABLED", "false");
@@ -1059,9 +1064,7 @@ describe("durable dialogue call accounting", () => {
     vi.stubEnv("SQS_GENERATION_ARN", generation);
     vi.stubEnv("SQS_DLQ_ARN", dlq);
     const send = vi.fn(async (_id: string) => {});
-    const run = vi.fn(async (_pool: Pool, _id: string) => ({
-      status: "fixture",
-    }));
+    const run = vi.fn(execute);
     const worker = createWorkerHandler(
       () => runtime,
       undefined,
@@ -1798,9 +1801,14 @@ describe("durable dialogue call accounting", () => {
     });
   });
 
-  function executorFixture(fault: { put?: string; read?: string } = {}) {
+  function executorFixture(
+    fault: { put?: string; read?: string; stall?: string } = {},
+  ) {
     const objects = new Map<string, Buffer>();
     const faults = { ...fault };
+    // A removal that never returns: the Worker is killed while cleaning up.
+    let reachStall = () => {};
+    const stalled = new Promise<void>((resolve) => (reachStall = resolve));
     const store = {
       put: vi.fn(async (key: string, bytes: Buffer) => {
         if (faults.put && key.endsWith(faults.put)) {
@@ -1848,6 +1856,11 @@ describe("durable dialogue call accounting", () => {
         );
       }),
       remove: vi.fn(async (key: string) => {
+        if (faults.stall && key.endsWith(faults.stall)) {
+          delete faults.stall;
+          reachStall();
+          return new Promise<void>(() => {});
+        }
         objects.delete(key);
       }),
     };
@@ -1869,7 +1882,7 @@ describe("durable dialogue call accounting", () => {
         "UPDATE jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
         [job],
       );
-    return { objects, provider, send, run, expireLease };
+    return { objects, provider, send, run, expireLease, stalled };
   }
 
   it("executes every call once through the Worker executor, recovers a stored segment and settles one WAV", async () => {
@@ -2156,6 +2169,319 @@ describe("durable dialogue call accounting", () => {
       wallet_mismatches: 0,
       budget_mismatches: 0,
     });
+  });
+
+  /** Forwards to the runtime pool but fails the first statement naming `fn`. */
+  function crashingPool(fn: string, when: "before" | "after") {
+    let armed = true;
+    return new Proxy(runtime, {
+      get(target, property) {
+        if (property !== "query") {
+          const value: unknown = Reflect.get(target, property);
+          return typeof value === "function" ? value.bind(target) : value;
+        }
+        return async (text: string, params?: unknown[]) => {
+          if (!armed || !text.includes(fn)) return target.query(text, params);
+          armed = false;
+          // "after": the statement commits, but its response never arrives.
+          if (when === "after") await target.query(text, params);
+          throw Error(
+            when === "before"
+              ? "simulated Worker crash"
+              : "simulated lost response",
+          );
+        };
+      },
+    });
+  }
+
+  async function runUntilReady(
+    run: (pool: Pool, job: string) => Promise<{ status: string }>,
+    job: string,
+  ) {
+    for (let index = 0; index < 12; index++) {
+      const { status } = await run(runtime, job);
+      if (status === "ready_to_finalize") return;
+      expect(status).toBe("call_checkpointed");
+    }
+    throw Error("never ready to finalize");
+  }
+
+  const segmentKeys = (objects: Map<string, Buffer>) =>
+    [...objects.keys()]
+      .filter((key) => /\/calls\/\d{3}\.wav$/.test(key))
+      .sort();
+
+  /**
+   * The settled state after exactly one terminal SETTLE: the whole job,
+   * attempt, wallet, reservation, ledger and asset, for later comparison.
+   */
+  async function expectSettledOnce(
+    job: string,
+    org: string,
+    provider: { mock: { calls: unknown[] } },
+  ) {
+    const state = (
+      await owner.query<{
+        status: string;
+        reserved: string;
+        charged: string;
+        token: string | null;
+        lease: Date | null;
+        attempt: string;
+        result: string | null;
+        manifest: string | null;
+        frames: string;
+        calls: number;
+      }>(
+        `SELECT j.status, j.reserved_credits::text AS reserved, j.charged_credits::text AS charged,
+           j.execution_token AS token, j.lease_expires_at AS lease, a.id AS attempt,
+           a.result_s3_key AS result, a.manifest_s3_key AS manifest,
+           (SELECT sum(frames) FROM dialogue_calls WHERE attempt_id=a.id)::text AS frames,
+           jsonb_array_length(j.billing_details->'calls') AS calls
+         FROM jobs j JOIN job_attempts a ON a.id=j.current_attempt_id WHERE j.id=$1`,
+        [job],
+      )
+    ).rows[0];
+    const prefix = `org/${org}/jobs/${job}/attempts/${state.attempt}/`;
+    const charge = Math.min(
+      Number(state.reserved),
+      Math.ceil((Number(state.frames) * 500) / 1_440_000),
+    );
+    expect(state).toMatchObject({
+      status: "COMPLETED",
+      charged: String(charge),
+      token: null,
+      lease: null,
+      result: prefix + "original.wav",
+      manifest: prefix + "manifest.json",
+    });
+    // No call was submitted to the provider twice.
+    expect(provider.mock.calls).toHaveLength(state.calls);
+    const ledger = (
+      await owner.query(
+        `SELECT kind, available_delta::text AS available, reserved_delta::text AS reserved,
+           operation_key FROM credit_ledger WHERE job_id=$1 ORDER BY id`,
+        [job],
+      )
+    ).rows;
+    expect(ledger.map(({ kind }) => kind)).toEqual(["RESERVE", "SETTLE"]);
+    expect(ledger[1]).toEqual({
+      kind: "SETTLE",
+      available: String(Number(state.reserved) - charge),
+      reserved: "-" + state.reserved,
+      operation_key: "settle:" + job,
+    });
+    const reservation = (
+      await owner.query(
+        "SELECT status, settled_amount::text AS settled FROM credit_reservations WHERE job_id=$1",
+        [job],
+      )
+    ).rows;
+    expect(reservation).toEqual([
+      { status: "SETTLED", settled: String(charge) },
+    ]);
+    // The fixture grants 1000 credits to a fresh organization with one job.
+    const wallet = (
+      await owner.query(
+        "SELECT available::text, reserved::text FROM credit_accounts WHERE org_id=$1",
+        [org],
+      )
+    ).rows;
+    expect(wallet).toEqual([
+      { available: String(1000 - charge), reserved: "0" },
+    ]);
+    const assets = (
+      await owner.query(
+        "SELECT id, attempt_id, s3_key FROM assets WHERE job_id=$1",
+        [job],
+      )
+    ).rows;
+    expect(assets).toEqual([
+      {
+        id: expect.any(String),
+        attempt_id: state.attempt,
+        s3_key: prefix + "original.wav",
+      },
+    ]);
+    expect(await checkWorkspaceInvariants(runtime)).toMatchObject({
+      wallet_mismatches: 0,
+      budget_mismatches: 0,
+    });
+    return { state, ledger, reservation, wallet, assets, prefix };
+  }
+
+  /** One storage inventory pass over the fixture objects, all past the grace period. */
+  async function sweepInventory(objects: Map<string, Buffer>) {
+    const modified = new Date(Date.now() - orphanGraceMs - 60_000);
+    const listed = (prefix: string) =>
+      [...objects]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, bytes]) => ({ key, bytes: bytes.length, modified }));
+    const store = {
+      verifyUnversioned: vi.fn(async () => {}),
+      list: vi.fn(async (prefix: string, limit: number) =>
+        listed(prefix).slice(0, limit),
+      ),
+      remove: vi.fn(async (key: string) => {
+        objects.delete(key);
+      }),
+      page: vi.fn(async () => ({ objects: listed("") })),
+    };
+    const { complete } = await inspectStorageInventory(
+      runtime,
+      async () => store,
+      100,
+    );
+    expect(complete).toBe(true);
+    return store.remove.mock.calls.map(([key]) => key).sort();
+  }
+
+  /** A redelivered message and then the dead-letter path leave a settled job untouched. */
+  async function expectRedeliveryIsHarmless(
+    executor: ReturnType<typeof executorFixture>,
+    job: string,
+    org: string,
+    /** Dead-letter outcomes audited before this check, oldest first. */
+    earlierAudit: string[] = [],
+  ) {
+    const settled = await expectSettledOnce(job, org, executor.provider);
+    expect(await executor.run(runtime, job)).toEqual({ status: "skipped" });
+    const { wake } = workerFixture(executor.run);
+    try {
+      // Through the Worker: redelivery acknowledges, the DLQ records TERMINAL.
+      expect(await wake(job)).toEqual({ status: "skipped" });
+      expect(await wake(job, true)).toEqual({ status: "TERMINAL" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(
+      (
+        await runtime.query(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome,
+    ).toBe("TERMINAL");
+    expect(await deadLetterAudit(job)).toEqual([
+      ...earlierAudit,
+      "TERMINAL",
+      "TERMINAL",
+    ]);
+    expect(await claimOutput(job)).toBeNull();
+    expect(await expectSettledOnce(job, org, executor.provider)).toEqual(
+      settled,
+    );
+    return settled;
+  }
+
+  it("settles once when the Worker dies after storing the manifest but before settling", async () => {
+    const { job, org } = await admitted();
+    const executor = executorFixture();
+    await runUntilReady(executor.run, job);
+    await expect(
+      executor.run(crashingPool("settle_dialogue_output", "before"), job),
+    ).rejects.toThrow(/Worker crash/);
+    const attempt = (
+      await owner.query("SELECT current_attempt_id FROM jobs WHERE id=$1", [
+        job,
+      ])
+    ).rows[0].current_attempt_id as string;
+    const prefix = `org/${org}/jobs/${job}/attempts/${attempt}/`;
+    const wav = executor.objects.get(prefix + "original.wav")!;
+    const manifest = executor.objects.get(prefix + "manifest.json")!;
+    expect(wav).toBeDefined();
+    expect(manifest).toBeDefined();
+    expect(await holdState(job)).toMatchObject({
+      status: "PROCESSING",
+      reservation: "RESERVED",
+      ledger: ["RESERVE"],
+    });
+
+    // The dead Worker's lease still fences the job.
+    expect(await executor.run(runtime, job)).toEqual({ status: "skipped" });
+    await executor.expireLease(job);
+    // A DLQ delivery now, with the WAV and manifest stored but unsettled,
+    // defers: no refund, the hold stays for the next run to settle.
+    expect(
+      (
+        await runtime.query(
+          "SELECT resolve_dialogue_dead_letter($1) AS outcome",
+          [job],
+        )
+      ).rows[0].outcome,
+    ).toBe("DEFERRED");
+    expect(await holdState(job)).toMatchObject({
+      status: "PROCESSING",
+      reservation: "RESERVED",
+      ledger: ["RESERVE"],
+    });
+    expect(await executor.run(runtime, job)).toEqual({ status: "completed" });
+    // Both puts found the earlier objects (412) and kept them; the read-back
+    // checks passed against those objects.
+    expect(executor.objects.get(prefix + "original.wav")).toBe(wav);
+    expect(executor.objects.get(prefix + "manifest.json")).toBe(manifest);
+    expect(segmentKeys(executor.objects)).toEqual([]);
+    const { state } = await expectSettledOnce(job, org, executor.provider);
+    expect(
+      (
+        await owner.query(
+          "SELECT checksum_sha256 FROM assets WHERE job_id=$1",
+          [job],
+        )
+      ).rows[0].checksum_sha256,
+    ).toBe(createHash("sha256").update(wav).digest("hex"));
+    expect(state.attempt).toBe(attempt);
+    await expectRedeliveryIsHarmless(executor, job, org, ["DEFERRED"]);
+  });
+
+  it("does not settle again when the Worker dies after settlement, before cleanup; redelivery and the DLQ change nothing", async () => {
+    const { job, org } = await admitted();
+    const executor = executorFixture({ stall: "/calls/000.wav" });
+    await runUntilReady(executor.run, job);
+    // The finalizing run settles, then never returns: the Worker is killed.
+    void executor.run(runtime, job);
+    await executor.stalled;
+    const leftovers = segmentKeys(executor.objects);
+    const { prefix, state } = await expectRedeliveryIsHarmless(
+      executor,
+      job,
+      org,
+    );
+    expect(leftovers).toHaveLength(state.calls);
+    expect(segmentKeys(executor.objects)).toEqual(leftovers);
+
+    // The storage inventory removes the settled job's leftover checkpoints
+    // and keeps the asset-referenced WAV and manifest.
+    expect(await sweepInventory(executor.objects)).toEqual(leftovers);
+    expect([...executor.objects.keys()].sort()).toEqual([
+      prefix + "manifest.json",
+      prefix + "original.wav",
+    ]);
+    await expectSettledOnce(job, org, executor.provider);
+  });
+
+  it("does not settle again when the settlement commits but its response is lost; redelivery and the DLQ change nothing", async () => {
+    const { job, org } = await admitted();
+    const executor = executorFixture();
+    await runUntilReady(executor.run, job);
+    await expect(
+      executor.run(crashingPool("settle_dialogue_output", "after"), job),
+    ).rejects.toThrow(/lost response/);
+    const leftovers = segmentKeys(executor.objects);
+    const { prefix, state } = await expectRedeliveryIsHarmless(
+      executor,
+      job,
+      org,
+    );
+    expect(leftovers).toHaveLength(state.calls);
+    expect(segmentKeys(executor.objects)).toEqual(leftovers);
+    expect(await sweepInventory(executor.objects)).toEqual(leftovers);
+    expect([...executor.objects.keys()].sort()).toEqual([
+      prefix + "manifest.json",
+      prefix + "original.wav",
+    ]);
+    await expectSettledOnce(job, org, executor.provider);
   });
 
   it("still refunds dead-lettered dialogue jobs that have no stored output to check", async () => {

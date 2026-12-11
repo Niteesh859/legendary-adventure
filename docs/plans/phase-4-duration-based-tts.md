@@ -172,7 +172,7 @@ Release gates before Sydney dev-preview:
 
 Operator decisions:
 - Real Gemini TTS runs only for jobs started with Generate in the local frontend, through `scripts/local worker --gemini`. Every automated test uses the mock provider.
-- Token counting uses Gemini countTokens, which is free and runs no inference. It falls back to a conservative local upper bound, and approximate counts are never cached as real counts.
+- Token counting uses Gemini countTokens, which is free and runs no inference. It falls back to a conservative local upper bound, and approximate counts are never cached as real counts. Since Milestone 3D the fallback serves estimates only; job admission needs real counts.
 - The final WAV is streamed on the server, holding at most one segment at a time.
 - The local database was reset to clear integration-test residue.
 
@@ -186,7 +186,7 @@ Local enablement:
 - A new job gets its first wake straight from admission.
 - `scripts/local seed-dialogue` adds the schema 2 price with Gemini's 30 prebuilt voices. Voice names and descriptions were checked against Google's speech-generation page.
 - `scripts/local worker [--gemini]` runs every call and the finalization.
-- The frontend local mode serves a static `gemini-3.8-flash-tts` catalog, sends schema 2 requests, enforces 24 turns and the 16 KiB request limit, and exports MP3 up to 540 s.
+- The frontend local mode serves a static `gemini-3.8-flash-tts` catalog, sends schema 2 requests, enforces 24 turns (12 since Milestone 3D) and the 16 KiB request limit, and exports MP3 up to 540 s.
 
 Local checks passed:
 - Backend unit tests: 904. Phase 2 and Phase 3 PostgreSQL: 77, including 33 dialogue cases.
@@ -222,3 +222,48 @@ Remaining before Sydney dev-preview:
 - Migration rehearsal on a v1-populated clone.
 - Deployed metrics.
 - The separately authorized paid canary.
+
+## Milestone 3D billing hardening (local)
+
+Scope: the critical jobs only. Alerts for modelled-bound violations (§5) and the local load test (§2) are deferred. Autoplay was dropped.
+
+- **Real counts only for holds (BILLING_PROTOCOL.md §6).**
+  - `POST /jobs` for dialogue now refuses with 503 `TOKEN_COUNT_UNAVAILABLE` ("Could not count this script's speech exactly. Try again shortly.") when the counter has no key. The refusal comes before any count, hold or write, so the Idempotency-Key stays unused.
+  - Admission counting no longer receives the local fallback: a counter failure answers 503.
+  - Estimates may still be approximate, and only real counts are cached.
+  - Local Generate needs a key in `backend/.env`.
+- **Settlement crash tests on PostgreSQL.** Three crash points: after the manifest but before settle, after settle but before cleanup, and a settle that commits but loses its response.
+  - Each recovers with exactly one RESERVE and one SETTLE, the correct wallet, one asset and zero invariant mismatches.
+  - Redelivery is acknowledged as skipped. The DLQ records TERMINAL after settlement and DEFERRED before it.
+  - The leftover-segment sweep removes only checkpoints.
+  - No product bug was found.
+- **Migration rehearsal** (`tests/phase3/migration-rehearsal.test.ts`):
+  - A throwaway database is migrated to 0020 and seeded with the scenario seed plus v1 jobs in every state, at two prices. 0021, 0022 and the grants are then applied.
+  - Every row, sequence and balance is byte-identical afterwards.
+  - Only the five dialogue functions change. All are SECURITY DEFINER and not executable by PUBLIC.
+  - In-flight v1 jobs end with exactly one SETTLE or RELEASE at their admitted price.
+  - A fresh 0000–0022 install matches the upgraded schema and grants.
+  - Leftover rehearsal databases older than an hour are swept.
+  - Not covered: v2 dialogue rows predating 0022. A database migrated from `main` before the 0015→0020 rename re-applies an identical `CREATE OR REPLACE`.
+
+Review (§7): an independent re-review found no blocker. Its fixes were applied: a DLQ step in the before-settle crash test, stale wording, and the rehearsal database sweep. One design note was kept: a counter failure at admission still spends rate-limit quota.
+
+Checks:
+- Backend unit 929. PostgreSQL phase 2 and 3: 85 (dialogue 36, rehearsal 5).
+- Integration 191 of 192 (the port 55432 prerequisite).
+- Lambda 3 of 3; typecheck, lint, Prettier and Drizzle clean.
+
+Open before customers: the credit denomination decision (§1), deployed wiring, alerts (§5), the load test (§2), and the operator-run deploy and canary.
+
+### Operator decisions after Milestone 3D (2026-12-11)
+
+- Credits stay 1 credit = 1 paisa; existing balances are not converted. The price stays ₹5 per minute. Margins were checked at the January 2027 rates of $1/$18 per million tokens, which the local rate card already uses.
+- The monthly Gemini budget is $50 and must stay configurable. Production counting uses a separate API key in the same Google project.
+- Alerts go by email (SNS). Rollout starts with internal accounts. The operator-run paid canary is capped at $0.30 in total.
+- **12 turns per job, permanently** (`dialogueTurnCeiling`). A price may lower this, never raise it. The frontend enforces 12 turns and 12 speakers. With 12 turns a plan needs at most 6 calls; `maxCalls` stays 12.
+- **Counting retries and fallback** (BILLING_PROTOCOL.md §6 amendment):
+  - `countTokens` is retried three times per turn inside the request (200/400/800 ms), each retry claiming rate-limit quota, all within the request timeout.
+  - If it still fails, estimates and admission use the UTF-8 bytes + 8 upper bound, uncached.
+  - An upper bound over a limit answers 503 `TOKEN_COUNT_UNAVAILABLE`.
+  - No-key local mode still refuses admission.
+

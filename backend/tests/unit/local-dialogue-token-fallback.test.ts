@@ -28,7 +28,11 @@ const request = {
   },
 } as DialogueRequest;
 const settings = (overrides: Record<string, unknown> = {}) =>
-  tokenCountSettings.parse({ counterRevision: "test-v1", ...overrides });
+  tokenCountSettings.parse({
+    counterRevision: "test-v1",
+    retryDelayMs: 0,
+    ...overrides,
+  });
 
 function pool() {
   const fake = createFakePool();
@@ -82,7 +86,11 @@ describe("countDialogueTurns with a local fallback", () => {
     expect(counts).toEqual(texts.map(approximateSpokenTokens));
     expect(inserts(fake)).toHaveLength(0);
     expect(console.log).toHaveBeenCalledWith(
-      JSON.stringify({ event: "token_count_approximated", turns: 3 }),
+      // The first turn to use up its retries stops the others, so the
+      // retry total depends on timing.
+      expect.stringMatching(
+        /^\{"event":"token_count_approximated","turns":3,"retries":\d+\}$/,
+      ),
     );
   });
 
@@ -240,5 +248,126 @@ describe("countDialogueTurns approximation signal", () => {
       onApproximate,
     );
     expect(onApproximate).not.toHaveBeenCalled();
+  });
+});
+
+describe("countDialogueTurns retries", () => {
+  const quotaClaims = (fake: ReturnType<typeof pool>) =>
+    fake.find(/tts_token_rate_limits/).map((call) => call.values?.[1]);
+
+  it("defaults to three retries with doubling delays from 200 ms", () => {
+    const parsed = tokenCountSettings.parse({ counterRevision: "x" });
+    expect(parsed.retries).toBe(3);
+    expect(parsed.retryDelayMs).toBe(200);
+  });
+
+  it("uses and caches a count that succeeds on a retry", async () => {
+    const fake = pool();
+    const count = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("blip"))
+      .mockRejectedValueOnce(new Error("blip"))
+      .mockResolvedValue(7);
+    const fallback = vi.fn(approximateSpokenTokens);
+    const counts = await countDialogueTurns(
+      fake.pool as unknown as Pool,
+      ORG,
+      request,
+      keys,
+      count,
+      settings({ concurrency: 1 }),
+      fallback,
+    );
+    expect(counts).toEqual([7, 7, 7]);
+    expect(count).toHaveBeenCalledTimes(5);
+    expect(fallback).not.toHaveBeenCalled();
+    // The first claim covers the three turns; each retry claims one more.
+    expect(quotaClaims(fake)).toEqual([3, 1, 1]);
+    expect(inserts(fake)[0].values?.[2]).toEqual([7, 7, 7]);
+  });
+
+  it("tries each turn four times before the fallback", async () => {
+    const fake = pool();
+    const count = vi.fn(async () => {
+      throw new Error("unavailable");
+    });
+    await countDialogueTurns(
+      fake.pool as unknown as Pool,
+      ORG,
+      request,
+      keys,
+      count,
+      settings({ concurrency: 1 }),
+      approximateSpokenTokens,
+    );
+    // The first turn exhausts its retries; the rest fall back untried.
+    expect(count).toHaveBeenCalledTimes(4);
+    expect(quotaClaims(fake)).toEqual([3, 1, 1, 1]);
+  });
+
+  it("stops retrying and falls back when a retry has no quota", async () => {
+    const fake = createFakePool();
+    let claims = 0;
+    fake.respond(/tts_token_rate_limits/, () =>
+      ++claims === 1 ? [{ org_id: ORG }] : [],
+    );
+    const count = vi.fn(async () => {
+      throw new Error("unavailable");
+    });
+    const counts = await countDialogueTurns(
+      fake.pool as unknown as Pool,
+      ORG,
+      request,
+      keys,
+      count,
+      settings({ concurrency: 1 }),
+      approximateSpokenTokens,
+    );
+    expect(counts).toEqual(texts.map(approximateSpokenTokens));
+    expect(count).toHaveBeenCalledTimes(1);
+  });
+
+  it("doubles the wait between attempts", async () => {
+    const fake = pool();
+    const at: number[] = [];
+    const count = vi.fn(async () => {
+      at.push(performance.now());
+      throw new Error("unavailable");
+    });
+    const counts = await countDialogueTurns(
+      fake.pool as unknown as Pool,
+      ORG,
+      request,
+      keys,
+      count,
+      settings({ concurrency: 1, retryDelayMs: 20 }),
+      approximateSpokenTokens,
+    );
+    expect(counts).toEqual(texts.map(approximateSpokenTokens));
+    expect(at).toHaveLength(4);
+    const gaps = at.slice(1).map((time, index) => time - at[index]);
+    // 20, 40 and 80 ms, less a little timer slack.
+    [20, 40, 80].forEach((wait, index) =>
+      expect(gaps[index]).toBeGreaterThanOrEqual(wait - 2),
+    );
+  });
+
+  it("does not retry past the request timeout", async () => {
+    const fake = pool();
+    const count = vi.fn(async () => {
+      throw new Error("unavailable");
+    });
+    const started = Date.now();
+    const counts = await countDialogueTurns(
+      fake.pool as unknown as Pool,
+      ORG,
+      request,
+      keys,
+      count,
+      settings({ timeoutMs: 50, retryDelayMs: 1_000 }),
+      approximateSpokenTokens,
+    );
+    expect(Date.now() - started).toBeLessThan(900);
+    expect(counts).toEqual(texts.map(approximateSpokenTokens));
   });
 });

@@ -143,6 +143,25 @@ test("a retried finalization reuses identical objects and verifies them", async 
   ).toBe(true);
 });
 
+test("a failed checkpoint removal after settlement still completes and leaves the rest for the sweep", async () => {
+  const fixture = dialogueFixture();
+  storedSegments(fixture, [pcm(4, 1), pcm(3, 2)]);
+  fixture.fake.respond(/settle_dialogue_output/, [{ settled: true }]);
+  fixture.store.remove.mockImplementationOnce(async () => {
+    throw new Error("simulated storage outage");
+  });
+
+  await expect(fixture.run()).resolves.toEqual({ status: "completed" });
+
+  expect(fixture.fake.find(/settle_dialogue_output/)).toHaveLength(1);
+  expect(fixture.store.remove.mock.calls.map(([key]) => key)).toEqual([
+    fixture.key(0),
+    fixture.key(1),
+  ]);
+  expect(fixture.store.objects.has(fixture.key(0))).toBe(true);
+  expect(fixture.store.objects.has(fixture.key(1))).toBe(false);
+});
+
 test("a stale settlement keeps checkpoints", async () => {
   const fixture = dialogueFixture();
   storedSegments(fixture, [pcm(2, 1)]);

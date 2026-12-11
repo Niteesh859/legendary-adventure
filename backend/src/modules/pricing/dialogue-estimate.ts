@@ -3,6 +3,7 @@ import { ApiError } from "../../common/api-error.js";
 import { maxPgBigint } from "../jobs/contracts.js";
 import {
   dialogueLimits,
+  dialogueTurnCeiling,
   geminiDialoguePayload,
   normalizeDialogue,
   type DialogueRequest,
@@ -36,7 +37,10 @@ export function countableDialogue(
     throw new ApiError(503, "PRICING_UNAVAILABLE", "Pricing is unavailable");
   const request = normalizeDialogue(input);
   const { speakers, turns } = request.input;
-  if (turns.length > price.limits.maxTurns || speakers.length > turns.length)
+  if (
+    turns.length > Math.min(price.limits.maxTurns, dialogueTurnCeiling) ||
+    speakers.length > turns.length
+  )
     throw exceedsLimit();
   const used = new Set(turns.map((turn) => turn.speaker));
   const configured = new Set(speakers.map((speaker) => speaker.id));

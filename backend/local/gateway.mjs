@@ -42,7 +42,8 @@ export async function gateway(port = 0, bind = "127.0.0.1") {
         res.setHeader("access-control-allow-origin", req.headers.origin);
         res.setHeader(
           "access-control-allow-headers",
-          "Authorization, Content-Type, Idempotency-Key",
+          // X-Local-Test: the frontend's local sign-in asks /local/token with it.
+          "Authorization, Content-Type, Idempotency-Key, X-Local-Test",
         );
         res.setHeader(
           "access-control-allow-methods",
