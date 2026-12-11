@@ -11,6 +11,7 @@ import {
   isExpiryScan,
   isRecord,
   isRepairScan,
+  isTokenPrune,
   sentJobId,
 } from "./worker-maintenance.helpers.js";
 
@@ -565,6 +566,7 @@ export function kindOf(c: QueryCall): string {
   if (isRecord(c)) return "record";
   if (isRepairScan(c)) return "repair-scan";
   if (isExpiryScan(c)) return "expiry-scan";
+  if (isTokenPrune(c)) return "token-prune";
   if (isTxControl(c)) return "tx";
   return `other:${c.text}`;
 }

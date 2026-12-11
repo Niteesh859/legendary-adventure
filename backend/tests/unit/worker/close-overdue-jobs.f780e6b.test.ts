@@ -195,7 +195,7 @@ describe("Close overdue jobs (f780e6b)", () => {
 
     // Assert
     const sql = flow(fakes.pool1).filter((k) => !k.startsWith("<<"));
-    expect(sql).toEqual(["expiry-scan", "expire"]);
+    expect(sql).toEqual(["expiry-scan", "expire", "token-prune"]);
     expectValues(calls(isExpire)[0], [ORG, J1]);
     expect(sendersCalled()).toBe(0);
     expect(spies.summaryLines()).toEqual([SUMMARY(COUNTS(1))]);
