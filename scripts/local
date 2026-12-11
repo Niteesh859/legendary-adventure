@@ -8,7 +8,8 @@ state="$PWD/.phase1b"
 # The API container counts dialogue tokens with Gemini countTokens (free, no
 # inference). Locally it may reuse GEMINI_API_KEY from backend/.env; deployed
 # environments must use a separate counter credential. The value is never
-# printed. Without a key the API falls back to approximate counts.
+# printed. Without a key estimates use approximate counts and Generate (job
+# admission) refuses with 503: holds need real counts (BILLING_PROTOCOL.md §6).
 counter_key() {
   [[ -f backend/.env ]] || return 0
   node -e 'try { const e = require("node:util").parseEnv(require("node:fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(e.GEMINI_COUNT_API_KEY || e.GEMINI_API_KEY || "") } catch {}' backend/.env

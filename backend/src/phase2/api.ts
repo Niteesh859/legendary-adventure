@@ -310,9 +310,15 @@ export type Phase2Dependencies = {
   dialogue?: {
     count: SpokenTokenCounter;
     settings: TokenCountSettings;
-    /** Local only: an uncached upper-bound count used when `count` fails. */
+    /**
+     * Local only: an uncached upper-bound count used when `count` fails.
+     * Estimates only; job admission never uses it.
+     */
     fallback?: (text: string) => number;
-    /** Every count is an upper-bound approximation (no counter key). */
+    /**
+     * Every count is an upper-bound approximation (no counter key). Estimates
+     * still answer; job admission refuses with 503.
+     */
     approximate?: boolean;
     executionReady?: boolean;
   };
@@ -323,6 +329,14 @@ export type Phase2Dependencies = {
   clientId: string;
   scope: string;
 };
+
+/** Job admission refuses approximate counts (docs/BILLING_PROTOCOL.md §6). */
+const inexactCount = () =>
+  new ApiError(
+    503,
+    "TOKEN_COUNT_UNAVAILABLE",
+    "Could not count this script's speech exactly. Try again shortly.",
+  );
 
 /**
  * An approximate (upper-bound) count can exceed the model limits for a script
@@ -544,6 +558,9 @@ export function phase2(options: Phase2Dependencies) {
         if (replay) return { kind: "replay" as const, result: replay };
         if (!dialogue?.executionReady)
           throw new ApiError(503, "UNAVAILABLE", "Admission is unavailable");
+        // Billing rule: only real counts admit a job. Approximations are for
+        // estimates. Refusing here holds nothing and leaves the key unused.
+        if (dialogue.approximate) throw inexactCount();
         await requireActiveProject(db, org, input.project_id?.toLowerCase());
         const price = await readDialoguePrice(db, input);
         return {
@@ -555,7 +572,8 @@ export function phase2(options: Phase2Dependencies) {
       });
       if (preflight.kind === "replay") result = preflight.result;
       else {
-        let approximate = preflight.dialogue.approximate === true;
+        // No fallback: a counter failure answers 503 instead of admitting
+        // with approximate counts.
         const counts = await countDialogueTurns(
           res.locals.pool,
           identity.org,
@@ -563,19 +581,15 @@ export function phase2(options: Phase2Dependencies) {
           config.digests,
           preflight.dialogue.count,
           preflight.dialogue.settings,
-          preflight.dialogue.fallback,
-          () => (approximate = true),
         );
-        result = await approximateLimit(approximate, () =>
-          mutation(res.locals, (db) =>
-            admitDialogueJob(
-              db,
-              identity,
-              input,
-              config,
-              preflight.price,
-              counts,
-            ),
+        result = await mutation(res.locals, (db) =>
+          admitDialogueJob(
+            db,
+            identity,
+            input,
+            config,
+            preflight.price,
+            counts,
           ),
         );
       }

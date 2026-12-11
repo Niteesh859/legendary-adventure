@@ -3,17 +3,23 @@ import { randomBytes } from "node:crypto";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
-import { approximateSpokenTokens } from "../../src/integrations/gemini/local-count.js";
+import {
+  approximateSpokenTokens,
+  localDialogue,
+} from "../../src/integrations/gemini/local-count.js";
 import { tokenCountSettings } from "../../src/modules/pricing/token-counts.js";
 import type { Phase2Dependencies } from "../../src/phase2/api.js";
 import { createFakePool } from "./helpers/fake-pool.js";
 
-// The router hands the dialogue fallback to the counter and tells the
-// dispatch hook which admissions are dialogue. Admission internals and the
-// counter are replaced so no database or network is needed.
+// The router hands the dialogue fallback to the estimate counter only and
+// tells the dispatch hook which admissions are dialogue. Admission internals
+// and the counter are replaced so no database or network is needed; `real`
+// keeps the real counter for tests that run it against the fake pool.
 const hold = vi.hoisted(() => ({
   counts: undefined as any,
+  real: undefined as any,
   admit: undefined as any,
+  replay: undefined as any,
 }));
 vi.mock("../../src/modules/pricing/token-counts.js", async (importOriginal) => {
   const real =
@@ -24,6 +30,7 @@ vi.mock("../../src/modules/pricing/token-counts.js", async (importOriginal) => {
   hold.counts = v.fn(async (_p: any, _o: any, req: any) =>
     req.input.turns.map(() => 10),
   );
+  hold.real = real.countDialogueTurns;
   return { ...real, countDialogueTurns: hold.counts };
 });
 vi.mock("../../src/modules/jobs/admission.js", async (importOriginal) => {
@@ -52,9 +59,10 @@ vi.mock("../../src/modules/jobs/admission.js", async (importOriginal) => {
     newlyAccepted: true,
     response: { job_id: JOB, status: "ACCEPTED" },
   }));
+  hold.replay = v.fn(async () => undefined);
   return {
     ...real,
-    replayDialogue: v.fn(async () => undefined),
+    replayDialogue: hold.replay,
     requireActiveProject: v.fn(async () => undefined),
     readDialoguePrice: v.fn(async () => price),
     recheckDialoguePrice: v.fn(async () => price),
@@ -88,12 +96,21 @@ const body = {
   },
 };
 
-function app(dispatch: Phase2Dependencies["dispatch"]) {
+function app(
+  dispatch: Phase2Dependencies["dispatch"],
+  dialogue: Phase2Dependencies["dialogue"] = {
+    count: async () => 1,
+    settings: tokenCountSettings.parse({ counterRevision: "test" }),
+    fallback: approximateSpokenTokens,
+    executionReady: true,
+  },
+) {
   const fake = createFakePool();
   fake.respond(/FROM users/, [
     { id: USER, org_id: ORG, is_active: true, email: null },
   ]);
   fake.respond(/memberships/, [{ role: "OWNER" }]);
+  fake.respond(/tts_token_rate_limits/, [{ org_id: ORG }]);
   const options: Phase2Dependencies = {
     pool: fake.pool as any,
     issuer: claims.iss,
@@ -107,12 +124,7 @@ function app(dispatch: Phase2Dependencies["dispatch"]) {
       },
       digests: { current: 1, keys: new Map([[1, randomBytes(32)]]) },
     }),
-    dialogue: {
-      count: async () => 1,
-      settings: tokenCountSettings.parse({ counterRevision: "test" }),
-      fallback: approximateSpokenTokens,
-      executionReady: true,
-    },
+    dialogue,
     dispatch,
   };
   return { http: request(createApp(() => {}, options)), fake };
@@ -121,7 +133,25 @@ function app(dispatch: Phase2Dependencies["dispatch"]) {
 beforeEach(() => {
   hold.counts.mockClear();
   hold.admit.mockClear();
+  hold.replay.mockClear();
 });
+
+const noKey = () => localDialogue({ LOCAL_PHASE2: "true" })!;
+const failing = (fallback = vi.fn(approximateSpokenTokens)) => ({
+  count: vi.fn(async () => {
+    throw new Error("counter unreachable");
+  }),
+  settings: tokenCountSettings.parse({ counterRevision: "test" }),
+  fallback,
+  executionReady: true,
+});
+const writes = (fake: ReturnType<typeof app>["fake"]) =>
+  fake.find(/^\s*(INSERT|UPDATE)\b|\bDELETE FROM\b/i).map((call) => call.text);
+const admitJob = (http: ReturnType<typeof app>["http"], key: string) =>
+  http
+    .post(`/v1/orgs/${ORG}/jobs`)
+    .set("Idempotency-Key", key)
+    .send({ ...body, max_authorized_credits: "1000" });
 
 describe("local dialogue routes", () => {
   it("passes the approximation fallback to the estimate counter", async () => {
@@ -132,7 +162,7 @@ describe("local dialogue routes", () => {
     expect(hold.counts.mock.calls[0][6]).toBe(approximateSpokenTokens);
   });
 
-  it("passes the fallback to admission counting and marks the dispatch as dialogue", async () => {
+  it("counts admission without the fallback and marks the dispatch as dialogue", async () => {
     const dispatch = vi.fn(async () => {});
     const { http, fake } = app(dispatch);
     const res = await http
@@ -140,7 +170,8 @@ describe("local dialogue routes", () => {
       .set("Idempotency-Key", "dialogue-key-1")
       .send({ ...body, max_authorized_credits: "1000" });
     expect(res.status).toBe(202);
-    expect(hold.counts.mock.calls[0][6]).toBe(approximateSpokenTokens);
+    expect(hold.counts.mock.calls[0][6]).toBeUndefined();
+    expect(hold.counts.mock.calls[0][7]).toBeUndefined();
     expect(hold.admit).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(
       fake.pool,
@@ -163,6 +194,102 @@ describe("local dialogue routes", () => {
     expect(log).toHaveBeenCalledWith(
       JSON.stringify({ event: "job_dispatch_deferred", job_id: JOB }),
     );
+    log.mockRestore();
+  });
+});
+
+describe("dialogue admission requires real counts", () => {
+  it("refuses a job in no-key mode before counting, holding or storing the key", async () => {
+    const dispatch = vi.fn(async () => {});
+    const { http, fake } = app(dispatch, noKey());
+    const res = await admitJob(http, "dialogue-key-3");
+    expect(res.status).toBe(503);
+    expect(res.body.error).toMatchObject({
+      code: "TOKEN_COUNT_UNAVAILABLE",
+      message:
+        "Could not count this script's speech exactly. Try again shortly.",
+    });
+    expect(hold.replay).toHaveBeenCalledTimes(1);
+    expect(hold.counts).not.toHaveBeenCalled();
+    expect(hold.admit).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(writes(fake)).toEqual([]);
+  });
+
+  it("still replays an admitted job in no-key mode", async () => {
+    hold.replay.mockResolvedValueOnce({
+      newlyAccepted: false,
+      response: { job_id: JOB, status: "ACCEPTED" },
+    });
+    const dispatch = vi.fn(async () => {});
+    const { http } = app(dispatch, noKey());
+    const res = await admitJob(http, "dialogue-key-4");
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({ job_id: JOB, status: "ACCEPTED" });
+    expect(hold.counts).not.toHaveBeenCalled();
+    expect(hold.admit).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 without approximating when the counter fails at admission", async () => {
+    hold.counts.mockImplementationOnce(hold.real);
+    const dialogue = failing();
+    const dispatch = vi.fn(async () => {});
+    const { http, fake } = app(dispatch, dialogue);
+    const res = await admitJob(http, "dialogue-key-5");
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("TOKEN_COUNT_UNAVAILABLE");
+    expect(dialogue.count).toHaveBeenCalled();
+    expect(dialogue.fallback).not.toHaveBeenCalled();
+    expect(hold.admit).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    // Only the counter's own rate-limit claim is written; no count is cached.
+    expect(writes(fake)).toEqual([
+      expect.stringContaining("tts_token_rate_limits"),
+    ]);
+  });
+
+  it("admits with real counts from the counter", async () => {
+    hold.counts.mockImplementationOnce(hold.real);
+    const dialogue = {
+      count: vi.fn(async () => 12),
+      settings: tokenCountSettings.parse({ counterRevision: "test" }),
+      fallback: vi.fn(approximateSpokenTokens),
+      executionReady: true,
+    };
+    const dispatch = vi.fn(async () => {});
+    const { http } = app(dispatch, dialogue);
+    const res = await admitJob(http, "dialogue-key-6");
+    expect(res.status).toBe(202);
+    expect(dialogue.count).toHaveBeenCalledTimes(2);
+    expect(dialogue.fallback).not.toHaveBeenCalled();
+    expect(hold.admit).toHaveBeenCalledTimes(1);
+    expect(hold.admit.mock.calls[0][5]).toEqual([12, 12]);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("dialogue estimates may stay approximate", () => {
+  it("quotes approximate counts in no-key mode", async () => {
+    hold.counts.mockImplementationOnce(hold.real);
+    const { http } = app(vi.fn(), noKey());
+    const res = await http.post(`/v1/orgs/${ORG}/estimates`).send(body);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      estimated_credits: expect.any(String),
+      max_credits: expect.any(String),
+    });
+  });
+
+  it("quotes with the fallback when the counter fails", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    hold.counts.mockImplementationOnce(hold.real);
+    const dialogue = failing();
+    const { http } = app(vi.fn(), dialogue);
+    const res = await http.post(`/v1/orgs/${ORG}/estimates`).send(body);
+    expect(res.status).toBe(200);
+    expect(res.body.max_credits).toEqual(expect.any(String));
+    expect(dialogue.fallback).toHaveBeenCalledTimes(2);
     log.mockRestore();
   });
 });
