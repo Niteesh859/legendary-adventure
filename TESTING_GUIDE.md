@@ -82,7 +82,8 @@ docker compose -p phase0-check -f docker-compose.yml up -d --wait
 (cd backend && npx vitest run tests/integration/postgres.test.ts)
 docker compose -p phase0-check -f docker-compose.yml down -v
 
-# 3.5 Phase 3: admission and dispatch through the emulator. Expect 35/35.
+# 3.5 Phase 3: admission, dispatch, dialogue and the migration rehearsal.
+#     Expect 82/82.
 cd backend && npx vitest run tests/phase3 --no-file-parallelism && cd ..
 
 # 3.6 Phase 2 and the built Lambda handlers. Expect 2/2 and 2/2.

@@ -2,7 +2,7 @@
 // answers those two routes with the fixed values below. Each number is the backend's own rule:
 //   price      500 credits per minute of measured output (docs/BILLING_PROTOCOL.md section 1; the
 //              pricing rule backend/tests/phase3/dialogue-admission.test.ts seeds: PER_OUTPUT_MINUTE, 500)
-//   turns      24 (backend/src/modules/jobs/dialogue.ts dialogueDefaults.maxTurns)
+//   turns      12 (backend/src/modules/jobs/dialogue.ts dialogueTurnCeiling)
 //   speakers   every speaker needs a turn of its own, so at most one per turn (pricing/dialogue-estimate.ts)
 //   text       8,000 characters per turn, 500 per style (jobs/dialogue.ts dialogueRequest)
 //   body       16 KiB per request (backend/local/gateway.mjs, express.json limit in backend/src/app.ts)
@@ -61,8 +61,8 @@ export const DIALOGUE_LIMITS = {
   // A UTF-16 code unit is at least one UTF-8 byte, so a longer script can never fit in one request.
   max_chars: MAX_REQUEST_BYTES,
   max_turn_chars: MAX_TURN_CHARS,
-  max_turns: 24,
-  max_speakers: 24,
+  max_turns: 12,
+  max_speakers: 12,
   max_style_chars: 500,
   max_request_bytes: MAX_REQUEST_BYTES,
 };

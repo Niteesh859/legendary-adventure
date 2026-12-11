@@ -593,3 +593,21 @@ Final checks passed:
 - End-to-end local jobs settled 101 and 120 credits from measured frames with zero invariant mismatches.
 
 The local database was reset afterwards, and the local user has 20,000 granted credits. No AWS access, paid Gemini call, deployment or push ran.
+
+### 2026-12-11 — Dialogue billing hardening (critical jobs)
+
+Operator scope: critical jobs only. Alerts (§5) and the load test (§2) were deferred and autoplay dropped. Nothing is deployed; Claude never deploys.
+
+Implemented by three parallel sub-agents, with tests written alongside the code:
+- Job admission refuses approximate counts with 503 before any hold, and holds use real counts only (BILLING_PROTOCOL.md §6).
+- Three settlement crash-point tests on PostgreSQL.
+- A migration rehearsal from 0020 with v1 data, through 0022 and the grants.
+
+The independent re-review found no blocker. Its minor fixes were applied, with a new test for the rehearsal database sweep.
+
+Checks passed:
+- Backend unit 929, phase 2 and 3 PostgreSQL 85, integration 191 of 192 (port 55432 prerequisite).
+- Lambda 3 of 3, plus typecheck, lint, Prettier and Drizzle.
+
+PR #4 had already been merged by the repository owner, so this work is on the new branch `feat/dialogue-billing-hardening` off the updated `main`. Committed locally; no push, AWS access or paid Gemini call ran.
+

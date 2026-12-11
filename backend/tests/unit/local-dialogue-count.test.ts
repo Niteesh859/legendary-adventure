@@ -128,7 +128,7 @@ describe("localDialogueCounting", () => {
 });
 
 describe("localDialogue", () => {
-  it("is ready for admission on the local stack", () => {
+  it("is ready on the local stack, with approximate counts in no-key mode", () => {
     const dialogue = localDialogue({ LOCAL_PHASE2: "true" }, noNetwork());
     expect(dialogue).toMatchObject({ executionReady: true });
     expect(dialogue?.settings.counterRevision).toBe(approximateCountRevision);

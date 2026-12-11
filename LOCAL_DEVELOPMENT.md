@@ -188,7 +188,7 @@ The Worker uses a 180-second execution lease and a 15-minute reconciliation wind
 
 ## Local dialogue
 
-Multi-speaker (schema 2) dialogue runs on the local stack only. Optionally create `backend/.env` (ignored by git, never commit it):
+Multi-speaker (schema 2) dialogue runs on the local stack only. Generate admits a dialogue job only when a Gemini token counter is configured, so creating dialogue jobs locally needs a Gemini key in `backend/.env` (ignored by git, never commit it). Without one, estimates still show (approximate), but Generate answers "try again":
 
 ```bash
 GEMINI_API_KEY=<your key>
@@ -203,7 +203,7 @@ scripts/local worker                                     # mock provider; Ctrl-C
 scripts/local worker --gemini                            # real Gemini TTS from backend/.env, for jobs you start
 ```
 
-- The API counts spoken tokens with Gemini `countTokens`, which is free and runs no inference. It uses `GEMINI_COUNT_API_KEY`, falling back to `GEMINI_API_KEY` locally. Deployed environments must use a separate counter credential. Without a key, or when Google is unreachable or the call fails or times out, the API uses an approximation: the turn's UTF-8 byte length plus 8. This over-counts, so quotes and reservations run high and long dialogues hit the 981-token limit sooner. Approximate counts are cached under their own revision or not at all. They are never stored as real counts.
+- The API counts spoken tokens with Gemini `countTokens`, which is free and runs no inference. It uses `GEMINI_COUNT_API_KEY`, falling back to `GEMINI_API_KEY` locally. Deployed environments must use a separate counter credential. Without a key, or when Google is unreachable or the call fails or times out, estimates use an approximation: the turn's UTF-8 byte length plus 8. This over-counts, so quotes run high and long dialogues hit the 981-token limit sooner. Approximate counts are cached under their own revision or not at all. They are never stored as real counts. Each failed count is retried three times inside the same request (200, 400 and 800 ms apart, each retry claiming rate-limit quota). If it still fails, Generate holds credits on the approximation, which is never below the real count; settlement charges only the measured audio and refunds the rest. If the approximation exceeds a limit, Generate answers 503 `TOKEN_COUNT_UNAVAILABLE`. Without a key, Generate always answers 503 `TOKEN_COUNT_UNAVAILABLE` before any credit hold, and the same Idempotency-Key can be retried.
 - `scripts/local worker` polls the generation queue and DLQ and runs maintenance every 30 seconds until stopped. A dialogue needs one queue message per provider call plus one for its output. It defaults to the network-free mock provider. With `--gemini` (or `LOCAL_DIALOGUE_PROVIDER=gemini`), it calls Gemini TTS for each dialogue job that reaches the queue. Each job is capped at `LOCAL_DIALOGUE_MAX_MICRO_USD`, which defaults to 5,000,000. The key is never logged.
 - The voices are Gemini's prebuilt voice names with their official casing, for example `Kore`, `Puck` and `Zephyr`.
 - `pnpm --dir backend test:integration` writes test users and jobs into this local database. Run `scripts/local reset` before manual frontend testing afterwards. Then run `seed-dialogue` again, make your local user an admin with `bootstrap-admin <user id>`, and grant credits with `POST /v1/admin/orgs/{orgId}/credits/grants`.
