@@ -41,6 +41,8 @@ import type { SendGeneration } from "../modules/jobs/dispatch.js";
 import type { Pool } from "pg";
 import { pruneExpiredDialogueCounts } from "../modules/pricing/token-counts.js";
 import { geminiTts } from "../integrations/gemini/tts.js";
+import { dialogueExecutor } from "../modules/jobs/dialogue-execution.js";
+import { mockDialogueProvider } from "../modules/jobs/dialogue-mock-provider.js";
 
 const localSend = localGenerationSender("host");
 let localPool: ReturnType<typeof createPool> | undefined;
@@ -393,8 +395,42 @@ export function createWorkerHandler(
   };
 }
 
+// Local mock dialogue execution only. The deployed Worker has no dialogue executor.
+function localMockDialogue(env = process.env) {
+  const ceiling = env.LOCAL_DIALOGUE_MAX_MICRO_USD ?? "5000000";
+  if (
+    deployedDevPreview(env) ||
+    env.AWS_LAMBDA_FUNCTION_NAME ||
+    env.APP_ENV !== "dev" ||
+    env.PROVIDER_MODE !== "mock" ||
+    env.LIVE_GENERATION_ENABLED !== "false" ||
+    env.LOCAL_DIALOGUE_WORKER_ENABLED !== "true" ||
+    !/^[1-9][0-9]{0,18}$/.test(ceiling)
+  )
+    return undefined;
+  return {
+    run: (pool: Pool, id: string) => {
+      const execution = mockExecutionSettings(env);
+      return dialogueExecutor({
+        provider: mockDialogueProvider,
+        openStore: localOutputStore,
+        send: localSend,
+        settings: {
+          leaseSeconds: execution.WORKER_LEASE_SECONDS,
+          reconciliationMinutes: execution.TTS_RECONCILIATION_MINUTES,
+          cooldownSeconds: dispatchSettings(env).DISPATCH_COOLDOWN_SECONDS,
+          ceilingMicroUsd: BigInt(ceiling),
+        },
+      })(pool, id);
+    },
+    send: localSend,
+  };
+}
+
 export const handler = createWorkerHandler(
   () => (deployedDevPreview() ? deployedPool() : getLocalPool()),
   () => (deployedDevPreview() ? deployedOutputStore() : localOutputStore()),
   () => (deployedDevPreview() ? deployedOutputStore() : localOutputStore()),
+  undefined,
+  localMockDialogue(),
 );

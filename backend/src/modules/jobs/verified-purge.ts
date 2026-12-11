@@ -12,8 +12,9 @@ export type OpenPurgeStore = () => Promise<PurgeStore>;
 
 export const orphanGraceMs = 60 * 60 * 1000;
 const pageSize = 10;
+// v1 outputs plus v2 dialogue checkpoints (calls/000.wav-calls/099.wav).
 const outputName =
-  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/(original\.wav|manifest\.json)$/;
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/(original\.wav|manifest\.json|calls\/[0-9]{3}\.wav)$/;
 
 export async function cleanJobStorage(
   pool: Pool,

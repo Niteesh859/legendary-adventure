@@ -2,15 +2,29 @@ import { z } from "zod";
 import type { Pool } from "pg";
 import { maxPgBigint } from "./contracts.js";
 
-const settings = z.object({
-  WORKER_LEASE_SECONDS: z.coerce.number().int().min(151).max(900).default(180),
-  TTS_RECONCILIATION_MINUTES: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(60)
-    .default(15),
-});
+const settings = z
+  .object({
+    WORKER_LEASE_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(151)
+      .max(900)
+      .default(180),
+    TTS_RECONCILIATION_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(60)
+      .default(15),
+  })
+  // Stored dialogue output is recovered in a window that begins when the last
+  // lease ends, capped at one reconciliation window after the continuation
+  // deadline. A lease taken just before that deadline must end inside the cap,
+  // or a crashed call could be refunded before storage is ever checked.
+  .refine(
+    (value) =>
+      value.WORKER_LEASE_SECONDS <= value.TTS_RECONCILIATION_MINUTES * 60,
+  );
 export function mockExecutionSettings(env: NodeJS.ProcessEnv) {
   const result = settings.safeParse(env);
   if (!result.success) throw new Error("Invalid mock execution configuration");

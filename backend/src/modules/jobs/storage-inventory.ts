@@ -15,8 +15,15 @@ export type InventoryStore = PurgeStore & {
 };
 export type OpenInventoryStore = () => Promise<InventoryStore>;
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
+const attemptPath = `^org/(${uuid})/jobs/(${uuid})/attempts/(${uuid})/`;
+// Retained v1 clips are checked against their own two files only.
+const retainedPath = new RegExp(
+  `${attemptPath}(original\\.wav|manifest\\.json)$`,
+);
+// v2 dialogue checkpoints are never asset-referenced: they are live while the
+// job is ACCEPTED/PROCESSING/RECONCILING and leftovers once it is terminal.
 const outputPath = new RegExp(
-  `^org/(${uuid})/jobs/(${uuid})/attempts/(${uuid})/(original\\.wav|manifest\\.json)$`,
+  `${attemptPath}(original\\.wav|manifest\\.json|calls/[0-9]{3}\\.wav)$`,
 );
 const count = z.string().regex(/^\d+$/);
 const totals = z.object({
@@ -64,6 +71,7 @@ export async function inspectStorageInventory(
               org_id: match[1],
               job_id: match[2],
               attempt_id: match[3],
+              segment: match[4].startsWith("calls/"),
             },
           ]
         : [];
@@ -75,16 +83,33 @@ export async function inspectStorageInventory(
       id: string;
       org_id: string;
     }>(
-      `SELECT entry.key, j.id, j.org_id, coalesce(j.status IN ('COMPLETED','FAILED'),false) AS terminal,
-          coalesce((j.status IN ('PROCESSING','RECONCILING') AND j.current_attempt_id=a.id)
-          OR (asset.attempt_id=a.id AND asset.deletion_status<>'DELETED'),false) AS kept
-       FROM jsonb_to_recordset($1) AS entry(key text,org_id uuid,job_id uuid,attempt_id uuid)
+      `SELECT entry.key, j.id, j.org_id, coalesce(j.status IN ('COMPLETED','FAILED')
+            AND (entry.segment IS NOT TRUE OR j.lease_expires_at IS NULL
+              OR j.lease_expires_at<=statement_timestamp()),false) AS terminal,
+          coalesce(CASE WHEN entry.segment THEN j.status IN ('ACCEPTED','PROCESSING','RECONCILING')
+            ELSE (j.status IN ('PROCESSING','RECONCILING') AND j.current_attempt_id=a.id)
+              OR (asset.attempt_id=a.id AND asset.deletion_status<>'DELETED') END,false) AS kept
+       FROM jsonb_to_recordset($1) AS entry(key text,org_id uuid,job_id uuid,attempt_id uuid,segment boolean)
        LEFT JOIN jobs j ON j.id=entry.job_id AND j.org_id=entry.org_id
        LEFT JOIN job_attempts a ON a.id=entry.attempt_id AND a.job_id=j.id
        LEFT JOIN assets asset ON asset.job_id=j.id AND asset.org_id=j.org_id`,
       [JSON.stringify(parsed)],
     );
     const rows = new Map(observed.rows.map((row) => [row.key, row]));
+    const segments = new Set(
+      parsed.filter((entry) => entry.segment).map((entry) => entry.key),
+    );
+    const mayDelete = async () => {
+      if (safeToDelete === undefined) {
+        try {
+          await store.verifyUnversioned();
+          safeToDelete = true;
+        } catch {
+          safeToDelete = false;
+        }
+      }
+      return safeToDelete;
+    };
     let bytes = BigInt(scan.bytes);
     let orphans = BigInt(scan.orphans);
     for (const object of page.objects) {
@@ -92,6 +117,25 @@ export async function inspectStorageInventory(
       const row = rows.get(object.key);
       if (row?.kept) continue;
       orphans++;
+
+      // A settled job's checkpoint is not creative output or spend evidence:
+      // remove it alone, leaving the job's other files and records untouched.
+      if (segments.has(object.key)) {
+        if (
+          row?.terminal &&
+          safeToDelete !== false &&
+          Date.now() < deadline &&
+          object.modified.getTime() <= Date.now() - orphanGraceMs &&
+          (await mayDelete())
+        ) {
+          try {
+            await store.remove(object.key);
+          } catch {
+            // The next pass observes the leftover again.
+          }
+        }
+        continue;
+      }
 
       // S3 objects are the durable evidence for retry. Scan one known terminal
       // prefix to completion per page. Failed candidates leave other work eligible.
@@ -104,15 +148,7 @@ export async function inspectStorageInventory(
         object.modified.getTime() <= Date.now() - orphanGraceMs
       ) {
         tried.add(row.id);
-        if (safeToDelete === undefined) {
-          try {
-            await store.verifyUnversioned();
-            safeToDelete = true;
-          } catch {
-            safeToDelete = false;
-          }
-        }
-        if (safeToDelete) {
+        if (await mayDelete()) {
           try {
             cleaned = await cleanJobStorage(
               pool,
@@ -152,7 +188,7 @@ export async function inspectStorageInventory(
     for (const asset of retained.rows) {
       if (Date.now() >= deadline) break;
       const prefix = asset.s3_key.slice(0, -"original.wav".length);
-      const objects = outputPath.test(asset.s3_key)
+      const objects = retainedPath.test(asset.s3_key)
         ? await store.list(prefix, 3)
         : [];
       if (

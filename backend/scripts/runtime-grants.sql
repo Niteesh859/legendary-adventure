@@ -34,3 +34,6 @@ GRANT SELECT (estimated_cost_micro_usd) ON job_attempts TO film_runtime;
 GRANT EXECUTE ON FUNCTION claim_dialogue_wake(uuid,integer), record_dialogue_wake(uuid,timestamptz),
   defer_dialogue_recovery(uuid), resolve_dialogue_dead_letter(uuid) TO film_runtime;
 GRANT SELECT (ordinal) ON dialogue_calls TO film_runtime;
+GRANT EXECUTE ON FUNCTION claim_dialogue_output(uuid,integer), fail_dialogue_output(uuid,uuid,uuid,integer),
+  settle_dialogue_output(uuid,uuid,uuid,bigint,text,integer) TO film_runtime;
+GRANT SELECT (frames) ON dialogue_calls TO film_runtime;

@@ -35,7 +35,17 @@ export async function repairDialogueJobs(
         WHEN 'ACCEPTED' THEN j.dispatch_deadline <= statement_timestamp()
         WHEN 'PROCESSING' THEN EXISTS (SELECT 1 FROM dialogue_calls c
           WHERE c.attempt_id=j.current_attempt_id AND c.state='SUBMITTING')
-          OR (j.dialogue_continue_until <= statement_timestamp() AND a.phase<>'SUCCEEDED')
+          -- Matches recover_dialogue_execution: stored output gets one
+          -- reconciliation window from the end of its last lease, capped at
+          -- one window after the continuation deadline.
+          OR coalesce(CASE WHEN a.phase='SUCCEEDED'
+            OR (SELECT c.state FROM dialogue_calls c WHERE c.attempt_id=j.current_attempt_id
+              AND c.state<>'READY' ORDER BY c.ordinal LIMIT 1)='METERED'
+            THEN least(greatest(j.dialogue_continue_until,
+                coalesce(j.lease_expires_at, j.dialogue_continue_until)),
+              j.dialogue_continue_until + make_interval(mins => $2::integer))
+              + make_interval(mins => $2::integer)
+            ELSE j.dialogue_continue_until END <= statement_timestamp(), true)
       END AS recovery_due
       FROM jobs j LEFT JOIN job_attempts a ON a.id=j.current_attempt_id
       WHERE j.billing_details->>'schema_version'='2' AND j.billing_details->>'provider'='gemini'
@@ -44,7 +54,7 @@ export async function repairDialogueJobs(
     )`;
   const { rows } = await pool.query<{ id: string }>(
     `${candidates} SELECT id FROM candidates WHERE recovery_due ORDER BY updated_at,id LIMIT $1`,
-    [config.batch],
+    [config.batch, config.reconciliationMinutes],
   );
   const result = { refunded: 0, reconciling: 0, sent: 0, deferred: 0 };
   let failures = 0;
@@ -73,7 +83,7 @@ export async function repairDialogueJobs(
          AND (status='PROCESSING' OR (status='ACCEPTED' AND EXISTS
            (SELECT 1 FROM provider_controls WHERE provider='gemini' AND enabled)))
        ORDER BY updated_at,id LIMIT $1`,
-      [config.batch],
+      [config.batch, config.reconciliationMinutes],
     );
     for (const { id } of wakes.rows) {
       if (Date.now() >= deadline) break;

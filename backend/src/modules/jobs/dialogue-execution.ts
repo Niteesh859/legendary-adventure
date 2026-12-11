@@ -1,0 +1,428 @@
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { Pool } from "pg";
+import { z } from "zod";
+import {
+  dialogueWavHeader,
+  inspectDialogueWav,
+  maxDialogueWavFrames,
+  pcmWavByteLimit,
+} from "../audio/native-wav.js";
+import { positiveDecimal } from "./contracts.js";
+import { dialogueRequest, geminiDialoguePayload } from "./dialogue.js";
+import { dispatchDialogueWake } from "./dialogue-dispatch.js";
+import type { SendGeneration } from "./dispatch.js";
+import type { OutputStore } from "./mock-output.js";
+
+export type DialogueOutcome =
+  | {
+      kind: "usable";
+      inputTokens: number;
+      outputTokens: number;
+      wav: Buffer;
+      pcm: { frames: number; sha256: string };
+    }
+  | { kind: "unusable"; inputTokens: number; outputTokens: number }
+  | { kind: "non_billable" | "unknown" | "credential_error" };
+export type DialogueProvider = (
+  payload: ReturnType<typeof geminiDialoguePayload>,
+  remainingFrames: number,
+) => Promise<DialogueOutcome>;
+
+export type DialogueStore = OutputStore & {
+  remove?(key: string): Promise<void>;
+};
+export type OpenDialogueStore = () => Promise<DialogueStore>;
+
+export type DialogueExecutionSettings = {
+  leaseSeconds: number;
+  reconciliationMinutes: number;
+  cooldownSeconds: number;
+  ceilingMicroUsd: bigint;
+};
+
+export const dialogueSegmentKey = (
+  orgId: string,
+  jobId: string,
+  attemptId: string,
+  ordinal: number,
+) =>
+  `org/${orgId}/jobs/${jobId}/attempts/${attemptId}/calls/${String(ordinal).padStart(3, "0")}.wav`;
+
+const ordinal = z.number().int().min(0).max(999);
+const frames = z.number().int().min(1).max(maxDialogueWavFrames);
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+
+const submissionClaim = z.object({
+  attempt_id: z.uuid(),
+  token: z.uuid(),
+  ordinal,
+});
+const plannedCall = z.object({
+  start_turn: z.number().int().min(0),
+  end_turn: z.number().int().min(1),
+  max_output_tokens: z.number().int().min(1),
+});
+
+const evidenceShape = {
+  job_id: z.uuid(),
+  org_id: z.uuid(),
+  attempt_id: z.uuid(),
+  pricing_rule_id: z.uuid(),
+  pricing_version: z.number().int().positive(),
+  reserved_credits: positiveDecimal,
+  model: z.string().min(1).max(100),
+};
+const checkpointRecord = z.strictObject({ ordinal, frames, sha256 });
+const outputClaim = z.discriminatedUnion("mode", [
+  z.object({
+    ...evidenceShape,
+    mode: z.literal("checkpoint"),
+    token: z.uuid(),
+    ordinal,
+    remaining_frames: frames,
+  }),
+  z.object({
+    ...evidenceShape,
+    mode: z.literal("finalize"),
+    token: z.uuid(),
+    total_frames: frames,
+    calls: z.array(checkpointRecord).min(1).max(100),
+  }),
+]);
+type FinalizeClaim = Extract<z.infer<typeof outputClaim>, { mode: "finalize" }>;
+
+const dialogueManifest = z.strictObject({
+  schema_version: z.literal(2),
+  evidence: z.strictObject({
+    ...evidenceShape,
+    provider: z.literal("gemini"),
+    calls: z.array(checkpointRecord).min(1).max(100),
+  }),
+  wav: z.strictObject({
+    bytes: z
+      .number()
+      .int()
+      .min(46)
+      .max(44 + 2 * maxDialogueWavFrames),
+    frames,
+    duration_ms: z
+      .number()
+      .int()
+      .min(1)
+      .max(maxDialogueWavFrames / 24),
+    sample_rate_hz: z.literal(24000),
+    channels: z.literal(1),
+    bits_per_sample: z.literal(16),
+    sha256,
+  }),
+});
+export const maxDialogueManifestBytes = 16_384;
+
+type Status = { status: string };
+
+export function dialogueExecutor({
+  provider,
+  openStore,
+  send,
+  settings,
+}: {
+  provider: DialogueProvider;
+  openStore: OpenDialogueStore;
+  send: SendGeneration;
+  settings: DialogueExecutionSettings;
+}) {
+  // A wake is repaired by the scheduler, so a failure here never undoes committed work.
+  const wake = (pool: Pool, jobId: string) =>
+    dispatchDialogueWake(pool, jobId, send, settings.cooldownSeconds).catch(
+      () => "deferred",
+    );
+
+  async function checkpoint(
+    pool: Pool,
+    identity: [string, string, string, number],
+    verified: { frames: number; sha256: string },
+  ) {
+    const { status } = (
+      await pool.query<{ status: string }>(
+        "SELECT checkpoint_dialogue_call($1,$2,$3,$4,$5,$6) AS status",
+        [...identity, verified.frames, verified.sha256],
+      )
+    ).rows[0];
+    if (status !== "next_call" && status !== "ready_to_finalize") return status;
+    await wake(pool, identity[0]);
+    return status === "next_call" ? "call_checkpointed" : status;
+  }
+
+  async function submit(
+    pool: Pool,
+    jobId: string,
+    raw: unknown,
+  ): Promise<string> {
+    const claim = submissionClaim.parse(raw);
+    const identity: [string, string, string, number] = [
+      jobId,
+      claim.attempt_id,
+      claim.token,
+      claim.ordinal,
+    ];
+    const record = async (
+      result: DialogueOutcome["kind"],
+      inputTokens: number | null = null,
+      outputTokens: number | null = null,
+    ) =>
+      (
+        await pool.query<{ status: string }>(
+          "SELECT record_dialogue_call($1,$2,$3,$4,$5,$6,$7,$8) AS status",
+          [
+            ...identity,
+            result,
+            inputTokens,
+            outputTokens,
+            settings.reconciliationMinutes,
+          ],
+        )
+      ).rows[0].status;
+
+    let prepared;
+    try {
+      const { input, call } = z
+        .object({ input: z.unknown(), call: plannedCall })
+        .parse(raw);
+      const { rows } = await pool.query<{
+        org_id: string;
+        model: string;
+        ready: string;
+      }>(
+        `SELECT org_id, billing_details->>'model' AS model,
+           (SELECT coalesce(sum(frames),0) FROM dialogue_calls
+             WHERE attempt_id=$2 AND state='READY')::text AS ready
+         FROM jobs WHERE id=$1`,
+        [jobId, claim.attempt_id],
+      );
+      // The job stores the normalized speakers and turns; the model is in its billing snapshot.
+      const request = dialogueRequest.parse({
+        schema_version: 2,
+        service: "tts",
+        model: rows[0].model,
+        input,
+      });
+      if (
+        call.end_turn <= call.start_turn ||
+        call.end_turn > request.input.turns.length
+      )
+        throw new Error("Invalid planned dialogue call");
+      const remaining = maxDialogueWavFrames - Number(rows[0].ready);
+      if (!Number.isSafeInteger(remaining) || remaining < 1)
+        throw new Error("No frame allowance remains");
+      prepared = {
+        orgId: z.uuid().parse(rows[0].org_id),
+        remaining,
+        payload: geminiDialoguePayload(
+          request,
+          call.start_turn,
+          call.end_turn,
+          call.max_output_tokens,
+        ),
+      };
+    } catch {
+      // The provider has not been contacted, so the call is provably not billable.
+      return record("non_billable");
+    }
+
+    let outcome: DialogueOutcome;
+    try {
+      outcome = await provider(prepared.payload, prepared.remaining);
+    } catch {
+      outcome = { kind: "unknown" };
+    }
+    const status =
+      outcome.kind === "usable" || outcome.kind === "unusable"
+        ? await record(outcome.kind, outcome.inputTokens, outcome.outputTokens)
+        : await record(outcome.kind);
+    if (status !== "metered") return status;
+    if (outcome.kind !== "usable")
+      throw new Error("Unusable dialogue output was metered");
+
+    // An exception from here on leaves a METERED call for checkpoint recovery.
+    const key = dialogueSegmentKey(
+      prepared.orgId,
+      jobId,
+      claim.attempt_id,
+      claim.ordinal,
+    );
+    const store = await openStore();
+    await store.put(key, outcome.wav, "audio/wav");
+    const stored = await store.read(key, pcmWavByteLimit(prepared.remaining));
+    if (!stored) throw new Error("Stored dialogue segment is missing");
+    const verified = inspectDialogueWav(stored, prepared.remaining);
+    if (
+      verified.frames !== outcome.pcm.frames ||
+      verified.sha256 !== outcome.pcm.sha256
+    )
+      throw new Error("Stored dialogue segment differs from provider output");
+    return checkpoint(pool, identity, verified);
+  }
+
+  async function finalize(
+    pool: Pool,
+    store: DialogueStore,
+    claim: FinalizeClaim,
+  ): Promise<string> {
+    const identity = [claim.job_id, claim.attempt_id, claim.token];
+    const fail = async () =>
+      (
+        await pool.query<{ status: string }>(
+          "SELECT fail_dialogue_output($1,$2,$3,$4) AS status",
+          [...identity, null],
+        )
+      ).rows[0].status;
+    const total = claim.total_frames;
+    if (
+      claim.calls.some((call, index) => call.ordinal !== index) ||
+      claim.calls.reduce((sum, call) => sum + call.frames, 0) !== total
+    )
+      throw new Error("Invalid dialogue finalization claim");
+
+    // Segments are read one at a time and copied into a single PCM16 WAV.
+    const output = Buffer.alloc(44 + 2 * total);
+    dialogueWavHeader(total).copy(output);
+    let cursor = 44;
+    const keys: string[] = [];
+    for (const call of claim.calls) {
+      const key = dialogueSegmentKey(
+        claim.org_id,
+        claim.job_id,
+        claim.attempt_id,
+        call.ordinal,
+      );
+      const segment = await store.read(key, pcmWavByteLimit(call.frames));
+      if (!segment) return fail();
+      const pcm = inspectDialogueWav(segment, call.frames);
+      if (pcm.frames !== call.frames || pcm.sha256 !== call.sha256)
+        throw new Error("Dialogue segment differs from its checkpoint");
+      cursor += segment.copy(
+        output,
+        cursor,
+        pcm.offset,
+        pcm.offset + 2 * pcm.frames,
+      );
+      keys.push(key);
+    }
+    if (cursor !== output.length)
+      throw new Error("Assembled dialogue WAV is incomplete");
+    const wav = {
+      bytes: output.length,
+      frames: total,
+      duration_ms: Math.ceil(total / 24),
+      sample_rate_hz: 24000 as const,
+      channels: 1 as const,
+      bits_per_sample: 16 as const,
+      sha256: createHash("sha256").update(output).digest("hex"),
+    };
+
+    const prefix = `org/${claim.org_id}/jobs/${claim.job_id}/attempts/${claim.attempt_id}/`;
+    await store.put(prefix + "original.wav", output, "audio/wav");
+    const savedWav = await store.read(prefix + "original.wav", output.length);
+    if (
+      !savedWav ||
+      savedWav.length !== wav.bytes ||
+      createHash("sha256").update(savedWav).digest("hex") !== wav.sha256
+    )
+      throw new Error("Stored dialogue WAV differs from assembly");
+
+    const manifest = dialogueManifest.parse({
+      schema_version: 2,
+      evidence: {
+        job_id: claim.job_id,
+        org_id: claim.org_id,
+        attempt_id: claim.attempt_id,
+        pricing_rule_id: claim.pricing_rule_id,
+        pricing_version: claim.pricing_version,
+        reserved_credits: claim.reserved_credits,
+        model: claim.model,
+        provider: "gemini",
+        calls: claim.calls,
+      },
+      wav,
+    });
+    const encoded = Buffer.from(JSON.stringify(manifest));
+    if (encoded.length > maxDialogueManifestBytes)
+      throw new Error("Dialogue manifest exceeds its bound");
+    await store.put(prefix + "manifest.json", encoded, "application/json");
+    const savedManifest = await store.read(
+      prefix + "manifest.json",
+      maxDialogueManifestBytes,
+    );
+    if (
+      !savedManifest ||
+      !isDeepStrictEqual(
+        dialogueManifest.parse(JSON.parse(savedManifest.toString("utf8"))),
+        manifest,
+      )
+    )
+      throw new Error("Stored dialogue manifest differs");
+
+    const { settled } = (
+      await pool.query<{ settled: boolean }>(
+        "SELECT settle_dialogue_output($1,$2,$3,$4,$5,$6) AS settled",
+        [...identity, wav.bytes, wav.sha256, total],
+      )
+    ).rows[0];
+    if (!settled) return "stale";
+    // The inventory sweep removes any segment left behind here.
+    if (store.remove)
+      for (const key of keys) await store.remove(key).catch(() => undefined);
+    return "completed";
+  }
+
+  async function recoverOutput(pool: Pool, jobId: string, raw: unknown) {
+    const claim = outputClaim.parse(raw);
+    if (claim.job_id !== jobId) throw new Error("Mismatched dialogue claim");
+    const store = await openStore();
+    if (claim.mode === "finalize") return finalize(pool, store, claim);
+
+    // A Worker stopped after metering. Recover the stored audio or refund at once.
+    const identity: [string, string, string, number] = [
+      jobId,
+      claim.attempt_id,
+      claim.token,
+      claim.ordinal,
+    ];
+    const segment = await store.read(
+      dialogueSegmentKey(claim.org_id, jobId, claim.attempt_id, claim.ordinal),
+      pcmWavByteLimit(claim.remaining_frames),
+    );
+    if (!segment)
+      return (
+        await pool.query<{ status: string }>(
+          "SELECT fail_dialogue_output($1,$2,$3,$4) AS status",
+          identity,
+        )
+      ).rows[0].status;
+    return checkpoint(
+      pool,
+      identity,
+      inspectDialogueWav(segment, claim.remaining_frames),
+    );
+  }
+
+  return async function run(pool: Pool, jobId: string): Promise<Status> {
+    const { claim } = (
+      await pool.query<{ claim: unknown }>(
+        "SELECT begin_dialogue_call($1,$2,$3) AS claim",
+        [jobId, settings.leaseSeconds, settings.ceilingMicroUsd.toString()],
+      )
+    ).rows[0];
+    if (claim) return { status: await submit(pool, jobId, claim) };
+
+    const { output } = (
+      await pool.query<{ output: unknown }>(
+        "SELECT claim_dialogue_output($1,$2) AS output",
+        [jobId, settings.leaseSeconds],
+      )
+    ).rows[0];
+    if (!output) return { status: "skipped" };
+    return { status: await recoverOutput(pool, jobId, output) };
+  };
+}
