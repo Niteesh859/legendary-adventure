@@ -1,0 +1,11 @@
+# Duration-based TTS dialogue with a durable call plan
+
+**Accepted** by the operator on 2026-12-11. Live provider capability and release are gated separately.
+
+The TTS backend records a single provider submission per attempt and prices its budget exposure using full model limits. Dialogue may require more than one native Gemini request. A single provider state cannot identify which call was submitted, which cost was confirmed, or which output can be recovered after a crash.
+
+Keep the current job, parent attempt and credit reservation. Add an immutable ordered call plan and fenced per-call state within the existing Worker and queue. Reuse the shared UTC budget and reserve the total of each call's 100% buffered forecast or modeled maximum, whichever is greater. Use the full 8,192-token input allowance in each forecast and modeled maximum. Bound payload bytes and metadata, and reserve customer credits from verified spoken-text counts. The counting endpoint does not establish exact Interactions metadata cost, so there is no separate 6,963-token admission guard. Resolve provider expense per call and the customer wallet once per job. Sequence submissions, stage recoverable private segments and publish one verified final WAV of at most 540 measured seconds. Never repeat a paid submission. Preserve confirmed expenses and uncertain exposure independently of a customer refund. Block new submissions when the rate card expires or the reserved UTC month rolls over.
+
+A single process-local loop could not safely distinguish completed and unknown calls across Lambda invocations. A new orchestrator or queue would expand deployment and operations. Durable call state lets the existing SQS wake-up, Worker fences and maintenance recover missing continuations while preserving the existing architecture.
+
+Use an additive schema migration with explicit v1 and v2 execution and replay compatibility. Roll back new admissions and paid submissions first, retaining recovery for started jobs. Verify transaction races, duplicate delivery, ambiguous cost, ordered PCM assembly and purge locally. Obtain independent read-only review after each implementation milestone and authorize any live canary separately. [Approved billing policy](../BILLING_PROTOCOL.md) · [Implementation plan](../plans/phase-4-duration-based-tts.md)

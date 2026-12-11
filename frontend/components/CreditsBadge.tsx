@@ -20,12 +20,13 @@ export default function CreditsBadge() {
   // Re-render the card when it opens, so the relative times are fresh.
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
-  const available = balance ? Number(balance.available) : null;
-  const held = balance ? Number(balance.reserved) : 0;
+  const available = balance?.available;
+  const held = balance?.reserved ?? 0;
+  const hasHeld = Number(held) > 0;
 
   return (
     <div
-      className={cx("credits", held > 0 && "holding")}
+      className={cx("credits", hasHeld && "holding")}
       id="credits"
       onMouseEnter={refresh}
     >
@@ -51,12 +52,12 @@ export default function CreditsBadge() {
         </div>
         <div className="cc-row">
           <span>Reserved</span>
-          <strong className={held ? "held" : ""}>{fmtCredits(held)}</strong>
+          <strong className={hasHeld ? "held" : ""}>{fmtCredits(held)}</strong>
         </div>
         <p className="cc-note">
-          {balance && !available && !held
+          {balance && !Number(available) && !hasHeld
             ? NO_CREDITS
-            : held
+            : hasHeld
               ? "Held while a generation runs. You are charged for the audio made, and the rest comes back."
               : "Credits are held here while a generation runs."}
         </p>

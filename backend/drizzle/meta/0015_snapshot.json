@@ -1,5 +1,5 @@
 {
-  "id": "dec5c220-49e7-4733-8d19-7869fbdefc5e",
+  "id": "b06e472d-112b-4e1e-9550-78b0fe27574b",
   "prevId": "ccd9b5cd-6a14-492a-8fa7-aa8082de901d",
   "version": "7",
   "dialect": "postgresql",
@@ -14,15 +14,15 @@
           "primaryKey": true,
           "notNull": true,
           "identity": {
+            "type": "always",
             "name": "admin_audit_id_seq",
+            "schema": "public",
             "increment": "1",
+            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
-            "startWith": "1",
             "cache": "1",
-            "cycle": false,
-            "schema": "public",
-            "type": "always"
+            "cycle": false
           }
         },
         "actor_user_id": {
@@ -100,9 +100,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "admin_audit_time_idx": {
           "name": "admin_audit_time_idx",
@@ -115,24 +115,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "admin_audit_actor_user_id_fkey": {
           "name": "admin_audit_actor_user_id_fkey",
           "tableFrom": "admin_audit",
+          "tableTo": "users",
           "columnsFrom": [
             "actor_user_id"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -277,10 +277,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "(deletion_status IN ('TRASHED','PURGE_PENDING'))",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "assets_library_idx": {
           "name": "assets_library_idx",
@@ -305,10 +305,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "(deletion_status = 'ACTIVE'::text)",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "assets_project_idx": {
           "name": "assets_project_idx",
@@ -339,26 +339,26 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "((project_id IS NOT NULL) AND (deletion_status = 'ACTIVE'::text))",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "assets_provider_voice_uq": {
           "name": "assets_provider_voice_uq",
           "columns": [
             {
               "expression": "((details ->> 'provider_voice_id'::text))",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "(media_type = 'voice'::text)",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "assets_voices_idx": {
           "name": "assets_voices_idx",
@@ -383,10 +383,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "((media_type = 'voice'::text) AND (deletion_status = 'ACTIVE'::text))",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "assets_purge_due_idx": {
           "name": "assets_purge_due_idx",
@@ -399,89 +399,89 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "deletion_status = 'TRASHED'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "assets_job_fk": {
           "name": "assets_job_fk",
           "tableFrom": "assets",
+          "tableTo": "jobs",
           "columnsFrom": [
             "job_id",
             "org_id"
           ],
-          "tableTo": "jobs",
           "columnsTo": [
             "id",
             "org_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "assets_project_fk": {
           "name": "assets_project_fk",
           "tableFrom": "assets",
+          "tableTo": "projects",
           "columnsFrom": [
             "project_id",
             "org_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id",
             "org_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "assets_attempt_fk": {
           "name": "assets_attempt_fk",
           "tableFrom": "assets",
+          "tableTo": "job_attempts",
           "columnsFrom": [
             "attempt_id",
             "job_id"
           ],
-          "tableTo": "job_attempts",
           "columnsTo": [
             "id",
             "job_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "assets_trashed_by_project_fk": {
           "name": "assets_trashed_by_project_fk",
           "tableFrom": "assets",
+          "tableTo": "projects",
           "columnsFrom": [
             "trashed_by_project",
             "org_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id",
             "org_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "assets_one_per_job_uq": {
           "name": "assets_one_per_job_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "job_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "assets_s3_key_uq": {
           "name": "assets_s3_key_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "s3_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -577,15 +577,15 @@
         "credit_accounts_org_id_fkey": {
           "name": "credit_accounts_org_id_fkey",
           "tableFrom": "credit_accounts",
+          "tableTo": "organizations",
           "columnsFrom": [
             "org_id"
           ],
-          "tableTo": "organizations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -613,15 +613,15 @@
           "primaryKey": true,
           "notNull": true,
           "identity": {
+            "type": "always",
             "name": "credit_ledger_id_seq",
+            "schema": "public",
             "increment": "1",
+            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
-            "startWith": "1",
             "cache": "1",
-            "cycle": false,
-            "schema": "public",
-            "type": "always"
+            "cycle": false
           }
         },
         "org_id": {
@@ -698,10 +698,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "(kind = 'RESERVE'::text)",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "credit_ledger_one_terminal_uq": {
           "name": "credit_ledger_one_terminal_uq",
@@ -714,10 +714,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "(kind = ANY (ARRAY['SETTLE'::text, 'RELEASE'::text]))",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "credit_ledger_org_history_idx": {
           "name": "credit_ledger_org_history_idx",
@@ -736,62 +736,62 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "credit_ledger_org_id_fkey": {
           "name": "credit_ledger_org_id_fkey",
           "tableFrom": "credit_ledger",
+          "tableTo": "credit_accounts",
           "columnsFrom": [
             "org_id"
           ],
-          "tableTo": "credit_accounts",
           "columnsTo": [
             "org_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "credit_ledger_actor_user_id_fkey": {
           "name": "credit_ledger_actor_user_id_fkey",
           "tableFrom": "credit_ledger",
+          "tableTo": "users",
           "columnsFrom": [
             "actor_user_id"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "credit_ledger_job_fk": {
           "name": "credit_ledger_job_fk",
           "tableFrom": "credit_ledger",
+          "tableTo": "jobs",
           "columnsFrom": [
             "job_id",
             "org_id"
           ],
-          "tableTo": "jobs",
           "columnsTo": [
             "id",
             "org_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "credit_ledger_operation_uq": {
           "name": "credit_ledger_operation_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "operation_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -864,17 +864,17 @@
         "credit_reservations_job_fk": {
           "name": "credit_reservations_job_fk",
           "tableFrom": "credit_reservations",
+          "tableTo": "jobs",
           "columnsFrom": [
             "job_id",
             "org_id"
           ],
-          "tableTo": "jobs",
           "columnsTo": [
             "id",
             "org_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1017,9 +1017,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "job_attempts_open_cost_idx": {
           "name": "job_attempts_open_cost_idx",
@@ -1032,49 +1032,49 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "(cost_status = ANY (ARRAY['EXPOSED'::text, 'UNKNOWN'::text]))",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "job_attempts_job_id_fkey": {
           "name": "job_attempts_job_id_fkey",
           "tableFrom": "job_attempts",
+          "tableTo": "jobs",
           "columnsFrom": [
             "job_id"
           ],
-          "tableTo": "jobs",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "job_attempts_budget_month_fkey": {
           "name": "job_attempts_budget_month_fkey",
           "tableFrom": "job_attempts",
+          "tableTo": "platform_budgets",
           "columnsFrom": [
             "budget_month"
           ],
-          "tableTo": "platform_budgets",
           "columnsTo": [
             "month"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "job_attempts_id_job_uq": {
           "name": "job_attempts_id_job_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "id",
             "job_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1147,6 +1147,12 @@
         },
         "normalized_input": {
           "name": "normalized_input",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "original_input": {
+          "name": "original_input",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -1306,10 +1312,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "(status = 'ACCEPTED'::text)",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "jobs_active_per_org_idx": {
           "name": "jobs_active_per_org_idx",
@@ -1322,10 +1328,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "(status = ANY (ARRAY['ACCEPTED'::text, 'PROCESSING'::text]))",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "jobs_org_history_idx": {
           "name": "jobs_org_history_idx",
@@ -1350,9 +1356,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "jobs_processing_scan_idx": {
           "name": "jobs_processing_scan_idx",
@@ -1365,10 +1371,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "(status = 'PROCESSING'::text)",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "jobs_project_idx": {
           "name": "jobs_project_idx",
@@ -1387,10 +1393,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "(project_id IS NOT NULL)",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "jobs_reconciling_scan_idx": {
           "name": "jobs_reconciling_scan_idx",
@@ -1403,105 +1409,105 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "(status = 'RECONCILING'::text)",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "jobs_org_id_fkey": {
           "name": "jobs_org_id_fkey",
           "tableFrom": "jobs",
+          "tableTo": "organizations",
           "columnsFrom": [
             "org_id"
           ],
-          "tableTo": "organizations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "jobs_requester_member_fk": {
           "name": "jobs_requester_member_fk",
           "tableFrom": "jobs",
+          "tableTo": "memberships",
           "columnsFrom": [
             "org_id",
             "requested_by"
           ],
-          "tableTo": "memberships",
           "columnsTo": [
             "org_id",
             "user_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "jobs_project_fk": {
           "name": "jobs_project_fk",
           "tableFrom": "jobs",
+          "tableTo": "projects",
           "columnsFrom": [
             "project_id",
             "org_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id",
             "org_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "jobs_pricing_rule_fk": {
           "name": "jobs_pricing_rule_fk",
           "tableFrom": "jobs",
+          "tableTo": "pricing_rules",
           "columnsFrom": [
             "pricing_rule_id",
             "service"
           ],
-          "tableTo": "pricing_rules",
           "columnsTo": [
             "id",
             "service"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "jobs_pricing_version_fk": {
           "name": "jobs_pricing_version_fk",
           "tableFrom": "jobs",
+          "tableTo": "pricing_rule_ledger",
           "columnsFrom": [
             "pricing_rule_id",
             "pricing_version"
           ],
-          "tableTo": "pricing_rule_ledger",
           "columnsTo": [
             "pricing_rule_id",
             "version"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "jobs_id_org_uq": {
           "name": "jobs_id_org_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "id",
             "org_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "jobs_idempotency_uq": {
           "name": "jobs_idempotency_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "org_id",
             "requested_by",
             "idempotency_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1525,6 +1531,10 @@
         "jobs_billing_details_check": {
           "name": "jobs_billing_details_check",
           "value": "jsonb_typeof(billing_details) = 'object'::text"
+        },
+        "jobs_original_input_check": {
+          "name": "jobs_original_input_check",
+          "value": "original_input IS NULL OR (normalized_input IS NOT NULL AND jsonb_typeof(original_input) = 'object')"
         },
         "jobs_status_check": {
           "name": "jobs_status_check",
@@ -1625,37 +1635,37 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "memberships_org_id_fkey": {
           "name": "memberships_org_id_fkey",
           "tableFrom": "memberships",
+          "tableTo": "organizations",
           "columnsFrom": [
             "org_id"
           ],
-          "tableTo": "organizations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "memberships_user_id_fkey": {
           "name": "memberships_user_id_fkey",
           "tableFrom": "memberships",
+          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1782,28 +1792,28 @@
         "platform_admins_user_id_fkey": {
           "name": "platform_admins_user_id_fkey",
           "tableFrom": "platform_admins",
+          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "platform_admins_granted_by_fkey": {
           "name": "platform_admins_granted_by_fkey",
           "tableFrom": "platform_admins",
+          "tableTo": "users",
           "columnsFrom": [
             "granted_by"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1947,28 +1957,28 @@
         "pricing_rule_ledger_pricing_rule_id_fkey": {
           "name": "pricing_rule_ledger_pricing_rule_id_fkey",
           "tableFrom": "pricing_rule_ledger",
+          "tableTo": "pricing_rules",
           "columnsFrom": [
             "pricing_rule_id"
           ],
-          "tableTo": "pricing_rules",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "pricing_rule_ledger_created_by_fkey": {
           "name": "pricing_rule_ledger_created_by_fkey",
           "tableFrom": "pricing_rule_ledger",
+          "tableTo": "users",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2077,43 +2087,43 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "pricing_rules_created_by_fkey": {
           "name": "pricing_rules_created_by_fkey",
           "tableFrom": "pricing_rules",
+          "tableTo": "users",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "pricing_rules_id_service_uq": {
           "name": "pricing_rules_id_service_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "id",
             "service"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "pricing_rules_model_uq": {
           "name": "pricing_rules_model_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "service",
             "model"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2224,22 +2234,22 @@
           "columns": [
             {
               "expression": "org_id",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
               "expression": "lower(name)",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "(status = 'ACTIVE')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "projects_org_idx": {
           "name": "projects_org_idx",
@@ -2264,9 +2274,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "projects_purge_due_idx": {
           "name": "projects_purge_due_idx",
@@ -2279,51 +2289,51 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "status = 'TRASHED'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "projects_org_id_fkey": {
           "name": "projects_org_id_fkey",
           "tableFrom": "projects",
+          "tableTo": "organizations",
           "columnsFrom": [
             "org_id"
           ],
-          "tableTo": "organizations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "projects_creator_member_fk": {
           "name": "projects_creator_member_fk",
           "tableFrom": "projects",
+          "tableTo": "memberships",
           "columnsFrom": [
             "org_id",
             "created_by"
           ],
-          "tableTo": "memberships",
           "columnsTo": [
             "org_id",
             "user_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "projects_id_org_uq": {
           "name": "projects_id_org_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "id",
             "org_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2384,15 +2394,15 @@
         "provider_controls_updated_by_users_id_fk": {
           "name": "provider_controls_updated_by_users_id_fk",
           "tableFrom": "provider_controls",
+          "tableTo": "users",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2501,33 +2511,33 @@
         "users_org_id_fkey": {
           "name": "users_org_id_fkey",
           "tableFrom": "users",
+          "tableTo": "organizations",
           "columnsFrom": [
             "org_id"
           ],
-          "tableTo": "organizations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "users_org_uq": {
           "name": "users_org_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "org_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "users_identity_uq": {
           "name": "users_identity_uq",
+          "nullsNotDistinct": false,
           "columns": [
             "issuer",
             "auth_sub"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2537,10 +2547,10 @@
   },
   "enums": {},
   "schemas": {},
-  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
+  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

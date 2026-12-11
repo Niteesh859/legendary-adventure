@@ -301,3 +301,79 @@ test("installed schema preserves migration-only guards and nullable tenant place
     await control.end();
   }
 });
+
+test("verified email fills new and existing profiles once under the runtime role", async () => {
+  const control = await disposablePool();
+  const pool = createPool(
+    "postgres://film_runtime:film_runtime@127.0.0.1:55433/film_local",
+  );
+  const subject = randomUUID();
+  const scopes = "openid email film-assets/access";
+  const email = "customer@example.test";
+  let resolvedEmail: string | null = email;
+  let resolutionCount = 0;
+  const profile = (scope = scopes, tokenUse = "access") =>
+    request(
+      createApp(() => {}, {
+        pool,
+        issuer,
+        clientId: "film-local",
+        scope: "film-assets/access",
+        currentClaims: () => ({
+          iss: issuer,
+          sub: subject,
+          client_id: "film-local",
+          scope,
+          token_use: tokenUse,
+        }),
+        resolveEmail: async (token, sub) => {
+          expect(token).toBe("fixture-token");
+          expect(sub).toBe(subject);
+          resolutionCount++;
+          return resolvedEmail;
+        },
+      }),
+    )
+      .get("/v1/me")
+      .set("Authorization", "Bearer fixture-token");
+  try {
+    await profile(scopes, "id").expect(401);
+    expect(resolutionCount).toBe(0);
+    const concurrent = await Promise.all(
+      Array.from({ length: 4 }, () => profile()),
+    );
+    expect(concurrent[0].body.email).toBe(email);
+    expect(concurrent[0].headers["cache-control"]).toBe("private, no-store");
+    for (const response of concurrent) {
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual(concurrent[0].body);
+    }
+    const id = concurrent[0].body.id;
+    const before = resolutionCount;
+    await profile().expect(200, concurrent[0].body);
+    expect(resolutionCount).toBe(before);
+    await control.query("UPDATE users SET email=NULL WHERE id=$1", [id]);
+    await profile("film-assets/access").expect(200, {
+      ...concurrent[0].body,
+      email: null,
+    });
+    expect(resolutionCount).toBe(before);
+    resolvedEmail = null;
+    await profile().expect(200, { ...concurrent[0].body, email: null });
+    resolvedEmail = email;
+    await profile().expect(200, concurrent[0].body);
+    const row = await control.query("SELECT email FROM users WHERE id=$1", [
+      id,
+    ]);
+    expect(row.rows).toEqual([{ email }]);
+    await expect(
+      pool.query("UPDATE users SET auth_sub=$2 WHERE id=$1", [
+        id,
+        randomUUID(),
+      ]),
+    ).rejects.toMatchObject({ code: "42501" });
+  } finally {
+    await pool.end();
+    await control.end();
+  }
+});

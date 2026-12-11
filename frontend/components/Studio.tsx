@@ -13,6 +13,7 @@ import { emit, on, useOn } from "@/lib/bus";
 import { errorText, onApiError } from "@/lib/api";
 import {
   initAuth,
+  isSignedIn,
   signIn,
   signOut,
   onChange,
@@ -140,21 +141,13 @@ export default function Studio() {
     }
     setGate({
       title: "Sign in to Adcuesta Audio",
-      text: "Use your Google account or your email and password.",
+      text: "Use your email and password.",
       actions: [
-        <button
-          key="g"
-          type="button"
-          className="btn btn-primary btn-lg"
-          onClick={() => signIn({ provider: "google" })}
-        >
-          Continue with Google
-        </button>,
         <button
           key="e"
           type="button"
-          className="btn btn-lg"
-          onClick={() => signIn({ provider: "email" })}
+          className="btn btn-primary btn-lg"
+          onClick={() => signIn().catch(errorToast)}
         >
           Sign in with email
         </button>,
@@ -233,6 +226,7 @@ export default function Studio() {
       });
       return;
     }
+    if (!isSignedIn()) return;
     setGate(null);
     if (!startedRef.current) {
       startedRef.current = true;
@@ -265,10 +259,16 @@ export default function Studio() {
       }
     });
     on("reload-projects", () => loadProjects().catch(() => {}));
+    let recoveringOrg = false;
     onApiError(async (err: any) => {
       if (err.code === "USER_SUSPENDED" || err.code === "ORG_SUSPENDED")
         showSuspended();
-      if (err.code === "FORBIDDEN" || err.code === "NOT_FOUND") {
+      if (
+        startedRef.current &&
+        !recoveringOrg &&
+        (err.code === "FORBIDDEN" || err.code === "NOT_FOUND")
+      ) {
+        recoveringOrg = true;
         try {
           if (await recoverOrg())
             toast(
@@ -276,7 +276,9 @@ export default function Studio() {
               { timeout: 6000 },
             );
         } catch {
-          /* ignore */
+          /* The original API error is already shown by the caller. */
+        } finally {
+          recoveringOrg = false;
         }
       }
     });

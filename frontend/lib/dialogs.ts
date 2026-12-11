@@ -7,6 +7,7 @@ export type ConfirmRequest = {
   title: string;
   text: string;
   ok: string;
+  tone: "primary" | "danger";
   resolve: (ok: boolean) => void;
 };
 export type PromptRequest = {
@@ -31,10 +32,12 @@ export function confirmDialog({
   title,
   text,
   ok = "Delete",
+  tone = "danger",
 }: {
   title: string;
   text: string;
   ok?: string;
+  tone?: ConfirmRequest["tone"];
 }): Promise<boolean> {
   return new Promise((resolve) =>
     set({
@@ -42,6 +45,7 @@ export function confirmDialog({
       title,
       text,
       ok,
+      tone,
       resolve: (v) => {
         set(null);
         resolve(v);

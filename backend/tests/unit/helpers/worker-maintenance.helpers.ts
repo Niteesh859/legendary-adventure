@@ -26,6 +26,9 @@ export const isClaim = (c: QueryCall) =>
 export const isRecord = (c: QueryCall) =>
   /record_mock_dispatch/i.test(c.text ?? "");
 export const isMarker = (c: QueryCall) => c.text === SEND_MARKER;
+/** The dialogue token-count prune that ends each maintenance run. */
+export const isTokenPrune = (c: QueryCall) =>
+  /delete from tts_token_counts/i.test(c.text ?? "");
 
 /** Short name of a logged entry, for order assertions. */
 export function kindOf(c: QueryCall) {
@@ -35,6 +38,7 @@ export function kindOf(c: QueryCall) {
   if (isRecord(c)) return "record";
   if (isRepairScan(c)) return "repair-scan";
   if (isExpiryScan(c)) return "expiry-scan";
+  if (isTokenPrune(c)) return "token-prune";
   return `other:${c.text}`;
 }
 

@@ -11,6 +11,7 @@ import {
   isExpiryScan,
   isRecord,
   isRepairScan,
+  isTokenPrune,
   sentJobId,
 } from "./worker-maintenance.helpers.js";
 
@@ -149,7 +150,11 @@ export const STEP_NAMES = [
 ] as const;
 
 /** Metric line of the maintenance run (Function 18), without the timestamp check. */
-export function maintenanceMetric(env: string, ledgerMismatch: number) {
+export function maintenanceMetric(
+  env: string,
+  ledgerMismatch: number,
+  unknownAttempts = 0,
+) {
   return {
     _aws: {
       Timestamp: expect.any(Number),
@@ -160,6 +165,7 @@ export function maintenanceMetric(env: string, ledgerMismatch: number) {
           Metrics: [
             { Name: "MaintenanceSucceeded", Unit: "Count" },
             { Name: "LedgerMismatch", Unit: "Count" },
+            { Name: "UnknownAttempts", Unit: "Count" },
           ],
         },
       ],
@@ -167,6 +173,7 @@ export function maintenanceMetric(env: string, ledgerMismatch: number) {
     Environment: env,
     MaintenanceSucceeded: 1,
     LedgerMismatch: ledgerMismatch,
+    UnknownAttempts: unknownAttempts,
   };
 }
 
@@ -565,6 +572,7 @@ export function kindOf(c: QueryCall): string {
   if (isRecord(c)) return "record";
   if (isRepairScan(c)) return "repair-scan";
   if (isExpiryScan(c)) return "expiry-scan";
+  if (isTokenPrune(c)) return "token-prune";
   if (isTxControl(c)) return "tx";
   return `other:${c.text}`;
 }

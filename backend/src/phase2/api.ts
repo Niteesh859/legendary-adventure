@@ -1,11 +1,17 @@
+import type { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import type { Pool, PoolClient } from "pg";
 import { transaction } from "../database/client.js";
 import { ApiError } from "../common/api-error.js";
 import {
+  admitDialogueJob,
   admitJob,
   estimateJob,
+  readDialoguePrice,
+  recheckDialoguePrice,
+  replayDialogue,
+  requireActiveProject,
   type AdmissionConfig,
 } from "../modules/jobs/admission.js";
 import {
@@ -15,7 +21,18 @@ import {
   idempotencyKey,
   normalizeContent,
   normalizeRequest,
+  positiveDecimal,
 } from "../modules/jobs/contracts.js";
+import { dialogueRequest } from "../modules/jobs/dialogue.js";
+import {
+  countableDialogue,
+  estimateDialogue,
+} from "../modules/pricing/dialogue-estimate.js";
+import {
+  countDialogueTurns,
+  type TokenCountSettings,
+} from "../modules/pricing/token-counts.js";
+import type { SpokenTokenCounter } from "../integrations/gemini/count-tokens.js";
 import { manualCreditGrant } from "../modules/credits/grants.js";
 import {
   adminAccount,
@@ -28,7 +45,12 @@ import {
 
 type Request = import("express").Request;
 type Query = Pick<Pool, "query">;
-type User = { id: string; org_id: string; is_active: boolean };
+type User = {
+  id: string;
+  org_id: string;
+  is_active: boolean;
+  email: string | null;
+};
 
 const missing = () => new ApiError(404, "NOT_FOUND", "Resource not found");
 const forbidden = () => new ApiError(403, "FORBIDDEN", "Access denied");
@@ -42,7 +64,7 @@ async function onboard(pool: Pool, issuer: string, sub: string): Promise<User> {
   const lookup = async (db: Query) =>
     (
       await db.query<User>(
-        "SELECT id, org_id, is_active FROM users WHERE issuer=$1 AND auth_sub=$2",
+        "SELECT id, org_id, is_active, email FROM users WHERE issuer=$1 AND auth_sub=$2",
         [issuer, sub],
       )
     ).rows[0];
@@ -50,7 +72,12 @@ async function onboard(pool: Pool, issuer: string, sub: string): Promise<User> {
   if (existing) return existing;
   try {
     return await transaction(pool, async (db) => {
-      const user = { id: randomUUID(), org_id: randomUUID(), is_active: true };
+      const user = {
+        id: randomUUID(),
+        org_id: randomUUID(),
+        is_active: true,
+        email: null,
+      };
       await db.query(
         "INSERT INTO organizations (id, kind, name) VALUES ($1,'PERSONAL','Personal workspace')",
         [user.org_id],
@@ -274,8 +301,14 @@ export type Phase2Dependencies = {
   database?: () => Promise<Pool | undefined>;
   dispatch?: (pool: Pool, org: string, job: string) => Promise<void>;
   admission?: () => Promise<AdmissionConfig | undefined>;
+  dialogue?: {
+    count: SpokenTokenCounter;
+    settings: TokenCountSettings;
+    executionReady?: boolean;
+  };
   signWav?: (key: string) => Promise<string>;
   currentClaims: () => unknown;
+  resolveEmail?: (token: string, subject: string) => Promise<string | null>;
   issuer: string;
   clientId: string;
   scope: string;
@@ -299,12 +332,46 @@ export function phase2(options: Phase2Dependencies) {
     const user = await onboard(pool, parsed.data.iss, parsed.data.sub);
     if (!user.is_active) throw forbidden();
     res.locals.user = user;
+    res.locals.identity = parsed.data;
     res.locals.pool = pool;
     next();
   });
-  router.get("/me", (_req, res) => {
-    const { id, org_id } = res.locals.user as User;
-    res.json({ id, org_id });
+  router.get("/me", async (req, res) => {
+    const { id, org_id, email } = res.locals.user as User;
+    const { iss, sub, scope } = res.locals.identity as z.infer<typeof claims>;
+    const scopes = scope.split(" ");
+    const token = /^Bearer ([A-Za-z0-9._~-]+)$/i.exec(
+      req.get("Authorization") ?? "",
+    )?.[1];
+    let storedEmail = email;
+    if (
+      email === null &&
+      options.resolveEmail &&
+      token &&
+      scopes.includes("openid") &&
+      scopes.includes("email")
+    ) {
+      const verified = await options.resolveEmail(token, sub);
+      if (verified) {
+        const db = res.locals.pool as Pool;
+        const updated = await db.query<{ email: string }>(
+          "UPDATE users SET email=$3 WHERE issuer=$1 AND auth_sub=$2 AND email IS NULL AND is_active RETURNING email",
+          [iss, sub, verified],
+        );
+        if (updated.rowCount) storedEmail = updated.rows[0].email;
+        else {
+          const current = await db.query<{ email: string | null }>(
+            "SELECT email FROM users WHERE issuer=$1 AND auth_sub=$2 AND is_active",
+            [iss, sub],
+          );
+          if (!current.rowCount) throw forbidden();
+          storedEmail = current.rows[0].email;
+        }
+      }
+    }
+    res
+      .set("Cache-Control", "private, no-store")
+      .json({ id, org_id, email: storedEmail });
   });
   router.get("/orgs", async (_req, res) => {
     const db = res.locals.pool as Pool;
@@ -362,6 +429,39 @@ export function phase2(options: Phase2Dependencies) {
     res.json(result.rows[0]);
   });
   router.post("/orgs/:orgId/estimates", async (req, res) => {
+    if (req.body?.schema_version === 2) {
+      const input = dialogueRequest.parse(req.body);
+      const config = await options.admission?.();
+      const dialogue = options.dialogue;
+      if (!config || !dialogue)
+        throw new ApiError(503, "UNAVAILABLE", "Estimation is unavailable");
+      const prepared = await mutation(res.locals, async (db, org) => {
+        await requireActiveProject(db, org, input.project_id?.toLowerCase());
+        const price = await readDialoguePrice(db, input);
+        return { price, request: countableDialogue(input, price.policy) };
+      });
+      const counts = await countDialogueTurns(
+        res.locals.pool,
+        res.locals.org,
+        prepared.request,
+        config.digests,
+        dialogue.count,
+        dialogue.settings,
+      );
+      res.json(
+        await mutation(res.locals, async (db, org) => {
+          await requireActiveProject(db, org, prepared.request.project_id);
+          const current = await recheckDialoguePrice(
+            db,
+            prepared.request,
+            prepared.price,
+          );
+          return estimateDialogue(prepared.request, current.policy, counts)
+            .quote;
+        }),
+      );
+      return;
+    }
     const input = normalizeRequest(estimateRequest.parse(req.body));
     if (!(await options.admission?.()))
       throw new ApiError(503, "UNAVAILABLE", "Estimation is unavailable");
@@ -370,18 +470,74 @@ export function phase2(options: Phase2Dependencies) {
     );
   });
   router.post("/orgs/:orgId/jobs", async (req, res) => {
-    const parsed = admissionRequest.parse(req.body);
-    const input = {
-      ...normalizeRequest(parsed),
-      max_authorized_credits: parsed.max_authorized_credits,
-    };
+    const request =
+      req.body?.schema_version === 2
+        ? {
+            kind: "dialogue" as const,
+            input: dialogueRequest
+              .extend({ max_authorized_credits: positiveDecimal })
+              .parse(req.body),
+          }
+        : { kind: "legacy" as const, input: admissionRequest.parse(req.body) };
     const key = idempotencyKey.parse(req.get("Idempotency-Key"));
     const config = await options.admission?.();
     if (!config)
       throw new ApiError(503, "UNAVAILABLE", "Admission is unavailable");
-    const result = await mutation(res.locals, (db, org) =>
-      admitJob(db, { org, user: res.locals.user.id, key }, input, config),
-    );
+
+    const identity = {
+      org: res.locals.org as string,
+      user: (res.locals.user as User).id,
+      key,
+    };
+    let result;
+    if (request.kind === "dialogue") {
+      const { input } = request;
+      const dialogue = options.dialogue;
+      const preflight = await mutation(res.locals, async (db, org) => {
+        const replay = await replayDialogue(
+          db,
+          identity,
+          input,
+          config.digests,
+        );
+        if (replay) return { kind: "replay" as const, result: replay };
+        if (!dialogue?.executionReady)
+          throw new ApiError(503, "UNAVAILABLE", "Admission is unavailable");
+        await requireActiveProject(db, org, input.project_id?.toLowerCase());
+        const price = await readDialoguePrice(db, input);
+        return {
+          kind: "new" as const,
+          price,
+          request: countableDialogue(input, price.policy),
+          dialogue,
+        };
+      });
+      if (preflight.kind === "replay") result = preflight.result;
+      else {
+        const counts = await countDialogueTurns(
+          res.locals.pool,
+          identity.org,
+          preflight.request,
+          config.digests,
+          preflight.dialogue.count,
+          preflight.dialogue.settings,
+        );
+        result = await mutation(res.locals, (db) =>
+          admitDialogueJob(
+            db,
+            identity,
+            input,
+            config,
+            preflight.price,
+            counts,
+          ),
+        );
+      }
+    } else {
+      result = await mutation(res.locals, (db) =>
+        admitJob(db, identity, request.input, config),
+      );
+    }
     if (result.newlyAccepted && options.dispatch) {
       try {
         await options.dispatch(

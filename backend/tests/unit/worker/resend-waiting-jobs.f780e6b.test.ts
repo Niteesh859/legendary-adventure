@@ -197,6 +197,7 @@ const sqlAfter = (index: number) =>
     .filter(
       (c) => !/^<<(recover|purge|inspect|check|runtime)/.test(c.text ?? ""),
     )
+    .filter((c) => !/delete from tts_token_counts/i.test(c.text ?? ""))
     .filter((c) => !/^\s*(begin|commit|rollback)\b/i.test(c.text ?? ""));
 
 describe("Resend waiting jobs (f780e6b)", () => {
@@ -404,6 +405,7 @@ describe("Resend waiting jobs (f780e6b)", () => {
       "claim",
       `deployed-send:${J1}`,
       "record",
+      "token-prune",
     ]);
     expectValues(calls(isClaim)[0], [ORG, J1, 60]);
     expect(deployedSends()).toEqual([J1]);

@@ -103,9 +103,13 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   fakes = resetWorkerFakes();
-  // createPool hands out a new plain object on each call: POOL1, then POOL2.
+  // createPool hands out a new object on each call: POOL1, then POOL2. Its
+  // query answers no rows, for the dialogue token-count prune in maintenance.
   let n = 0;
-  fakes.createPool.mockImplementation(() => ({ name: `POOL${++n}` }));
+  fakes.createPool.mockImplementation(() => ({
+    name: `POOL${++n}`,
+    query: vi.fn(async () => ({ rows: [], rowCount: 0 })),
+  }));
   // The repair fake sends JOB_L once and swallows a rejection, as the real repair counts it deferred.
   stepAnswer(
     "repairAcceptedJobs",

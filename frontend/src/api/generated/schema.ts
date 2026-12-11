@@ -411,6 +411,8 @@ export interface operations {
             id: string;
             /** Format: uuid */
             org_id: string;
+            /** Format: email */
+            email?: string | null;
           };
         };
       };
@@ -2991,19 +2993,42 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": {
-          /** Format: uuid */
-          project_id?: string;
-          /** @enum {string} */
-          service: "tts";
-          model: string;
-          input: {
-            text: string;
-            voice_id: string;
-            style?: string;
-          };
-          max_authorized_credits: string;
-        };
+        "application/json":
+          | {
+              /** Format: uuid */
+              project_id?: string;
+              /** @enum {string} */
+              service: "tts";
+              model: string;
+              input: {
+                text: string;
+                voice_id: string;
+                style?: string;
+              };
+              max_authorized_credits: string;
+            }
+          | {
+              /** @enum {number} */
+              schema_version: 2;
+              /** @enum {string} */
+              service: "tts";
+              /** @enum {string} */
+              model: "gemini-3.8-flash-tts";
+              /** Format: uuid */
+              project_id?: string;
+              input: {
+                speakers: {
+                  id: string;
+                  voice_id: string;
+                }[];
+                turns: {
+                  speaker: string;
+                  text: string;
+                  style?: string;
+                }[];
+              };
+              max_authorized_credits: string;
+            };
       };
     };
     responses: {
@@ -3110,6 +3135,22 @@ export interface operations {
                 max_credits: string;
                 pricing_version: number;
               };
+            };
+          };
+        };
+      };
+      /** @description Token counting rate limited */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: {
+              code: string;
+              message: string;
+              /** Format: uuid */
+              request_id: string;
             };
           };
         };
@@ -3638,18 +3679,40 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": {
-          /** Format: uuid */
-          project_id?: string;
-          /** @enum {string} */
-          service: "tts";
-          model: string;
-          input: {
-            text: string;
-            voice_id: string;
-            style?: string;
-          };
-        };
+        "application/json":
+          | {
+              /** Format: uuid */
+              project_id?: string;
+              /** @enum {string} */
+              service: "tts";
+              model: string;
+              input: {
+                text: string;
+                voice_id: string;
+                style?: string;
+              };
+            }
+          | {
+              /** @enum {number} */
+              schema_version: 2;
+              /** @enum {string} */
+              service: "tts";
+              /** @enum {string} */
+              model: "gemini-3.8-flash-tts";
+              /** Format: uuid */
+              project_id?: string;
+              input: {
+                speakers: {
+                  id: string;
+                  voice_id: string;
+                }[];
+                turns: {
+                  speaker: string;
+                  text: string;
+                  style?: string;
+                }[];
+              };
+            };
       };
     };
     responses: {
@@ -3732,6 +3795,22 @@ export interface operations {
       };
       /** @description Request rejected */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: {
+              code: string;
+              message: string;
+              /** Format: uuid */
+              request_id: string;
+            };
+          };
+        };
+      };
+      /** @description Token counting rate limited */
+      429: {
         headers: {
           [name: string]: unknown;
         };

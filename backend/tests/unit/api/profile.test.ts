@@ -60,7 +60,7 @@ test("PF-01 Me: happy path returns the caller's id and org_id", async () => {
   expect(res.body).toStrictEqual({ id: USER, org_id: ORG });
 });
 
-test("PF-03 Me: email, admin status and is_active are not in the answer", async () => {
+test("PF-03 Me: admin status and is_active are not in the answer; the stored email is", async () => {
   db.current = fakePool({
     ...USER_ROW,
     email: "ravi@example.com",
@@ -71,8 +71,9 @@ test("PF-03 Me: email, admin status and is_active are not in the answer", async 
   const res = await call({ method: "GET", path: "/v1/me" });
 
   expect(res.status).toBe(200);
-  expect(Object.keys(res.body).sort()).toEqual(["id", "org_id"]);
-  expect(String(res.raw.body)).not.toContain("ravi@example.com");
+  expect(Object.keys(res.body).sort()).toEqual(["email", "id", "org_id"]);
+  expect(res.body.email).toBe("ravi@example.com");
+  expect(String(res.raw.body)).not.toMatch(/is_platform_admin|is_active/);
 });
 
 test("PF-06 Orgs: happy path lists the personal org with its role and no next_cursor", async () => {

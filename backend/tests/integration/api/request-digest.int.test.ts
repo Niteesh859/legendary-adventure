@@ -180,15 +180,54 @@ describe("requestDigest through replay", () => {
   });
 
   it("RD-09 a replay works after the script was erased", async () => {
-    const { A, BODY, KEY, J } = await baseline();
-    await OWNER.query("update jobs set normalized_input = null where id = $1", [
+    // Since migration 0015 the input can only be erased once the job has
+    // finished and its storage cleanup is verified. Reach that state the way
+    // production does: the job expires, its project is trashed and purged,
+    // and the cleanup erases both copies of the input.
+    const { A, P, BODY, KEY, J } = await baseline();
+    await OWNER.query(
+      "update jobs set dispatch_deadline = clock_timestamp() - interval '1 second' where id = $1",
+      [J],
+    );
+    const expired = await OWNER.query(
+      "select expire_mock_admission($1, $2) as ok",
+      [A.org, J],
+    );
+    expect(expired.rows[0].ok).toBe(true);
+    await OWNER.query(
+      `update projects set status = 'TRASHED', prior_status = status,
+         trashed_at = clock_timestamp(),
+         purge_after = clock_timestamp() - interval '1 second'
+       where id = $1`,
+      [P],
+    );
+    const purging = await OWNER.query(
+      "select advance_project_purge($1, $2) as ok",
+      [A.org, P],
+    );
+    expect(purging.rows[0].ok).toBe(true);
+    const mode = await OWNER.query("select begin_storage_cleanup($1) as mode", [
       J,
     ]);
+    expect(mode.rows[0].mode).toBe("erase");
+    const finished = await OWNER.query(
+      "select finish_storage_cleanup($1, 'erase') as ok",
+      [J],
+    );
+    expect(finished.rows[0].ok).toBe(true);
+    const erased = await OWNER.query(
+      "select normalized_input, original_input from jobs where id = $1",
+      [J],
+    );
+    expect(erased.rows[0]).toEqual({
+      normalized_input: null,
+      original_input: null,
+    });
 
     const res = await submit(A, BODY, KEY, ring(1, [[1, KEY1]]));
 
     expect(res.status).toBe(202);
-    expect(res.body.job_id).toBe(J);
+    expect(res.body).toMatchObject({ job_id: J, status: "FAILED" });
   });
 
   it("RD-10 a replay skips every other check", async () => {

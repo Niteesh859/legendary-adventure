@@ -317,3 +317,225 @@ The signed download returned HTTP 200 and passed full decode and SHA-256 matchin
 | `git diff --check`, `bash -n`, documentation link checks | Passed. All 19 Bash examples in the API guide parsed. |
 
 Updated the API developer guide and Phase 4 plan with the verified flow. Deployed Worker settings, dev/cloud performance and account quotas, commercial pricing and phase-level independent review remain open. Automated tests used mock AI.
+
+### 2026-12-10 — Phase 4 dev preparation and independent re-review
+
+Prepared the dev-only opt-in on the existing two Lambda bundles, including Worker-only SSM selection of one approved paid job, real queue and S3 clients, and the paused-redispatch recovery path. Added the operator handoff for the designated Sydney dev account. No live AWS access, Neon change or additional paid provider request occurred. The operator confirmed the Google console cap and put the separate PostgreSQL monthly cap on hold.
+
+The independent reviewer reported no critical or high findings. Addressed the medium findings for no-call provider exposure, immediate throttling refund, global budget rollover serialization, missing adapter and native recovery tests, and maintenance metrics. Fixed the operator handoff for first deployment, account checks and admin bootstrap. Independent re-review found the repository blockers resolved. The [Phase 4 review record](docs/plans/phase-4-gemini-tts.md#independent-review-and-disposition) records the full disposition.
+
+`pnpm --dir backend test` passed 22 cases. `test:phase3` passed 39, `test:phase2` passed 2, `test:integration` passed 1, and `test:lambda` passed both bundle smoke tests. `scripts/local migrate` applied 0014 to marked PostgreSQL and `scripts/local test` passed. The 8 CDK assertions and default and dev-preview no-lookup synth passed with credentials disabled. Lint, typecheck, formatting, build, Drizzle, OpenAPI generation and diff checks passed. Live quota, hosted Cognito/SQS/S3 and Worker metrics and alerts remain open.
+
+The operator later approved USD 10 per UTC month as the default deployed dev PostgreSQL cap. Added the default and limit-only update steps to the operator handoff. Verified the SQL in a temporary PostgreSQL table. The initial USD 10 row was created, and an update to USD 12 preserved 499 committed and 151,552 reserved micro-USD. `git diff --check` passed. Activation and paid acceptance remain pending. No deployed database or AWS setting was changed.
+
+### 2026-12-10 — Immutable original generation inputs
+
+Added nullable `jobs.original_input` and its erase-together constraint in Drizzle and migration 0015. Admission saves the first validated script and style before normalization, the selected voice and model, and the effective generation options. For Gemini the token bound comes from the admitted rate card. For mock it is the generated duration. The Worker and HMAC continue to use canonical input. The admission guard rejects rewrites or restoration of original input. Verified purge clears both input columns, preserving financial and digest evidence and respecting retained assets.
+
+`scripts/local migrate` applied 0015 on the marked PostgreSQL 17.7 database. The pre-existing completed Gemini emulator job still has a null original snapshot. `pnpm --dir backend test` passed 22 tests and `test:phase3` passed 40. Phase 2, PostgreSQL baseline and Lambda smoke checks passed 2, 1 and 2 cases, respectively. The signed gateway and emulator harness, backend lint, typecheck, format, build, Drizzle check, OpenAPI drift and 19 Bash documentation syntax checks passed. No paid Gemini request or deployed service change occurred.
+
+### 2026-12-10 — Phase 4 repository closeout
+
+The independent reviewer inspected the approved original-input change and USD 10 cap handoff and found no new repository blocker. The final run passed 22 unit, 40 PostgreSQL/emulator, 2 Lambda bundle and 8 CDK tests. The signed emulator harness and strict no-lookup synthesis of the default and explicit Sydney preview templates passed. Added exact admission and readback steps to the operator handoff. All six handoff Bash blocks parsed. Rehearsed the read-only API, PostgreSQL and signed WAV checks on the existing emulator job. The checkout has no remaining local Phase 4 blocker. Live quotas, deployed smoke and monitoring evidence remain open. No AWS or hosted database access and no new Gemini call occurred.
+
+### 2026-12-10 — Phase 4 Sydney read-only preflight
+
+The operator authorized read-only Sydney inventory. STS verified account `371861911846`. Scoped CloudFormation, Lambda, SQS, Scheduler, SSM and tag checks established that the expected dev footprint and bootstrap are absent. Neon metadata mapped the repository endpoint to the sole branch, the default branch named `production`. No database SQL, cloud mutation, or provider request ran. Added the findings and the isolated dev branch prerequisite to the operator handoff. The first deployment step stays pending while the operator creates or designates the dev branch.
+
+The operator created `phase4-sydney-dev` (`br-dawn-moon-bkbq8opn`). Read-only Neon branch and compute metadata verified the non-default schema-only branch and its Sydney endpoint. A catalog SELECT on that branch's `neondb` confirmed PostgreSQL 18.7 with an empty public catalog, no Drizzle journal and no runtime role. Recorded the expiry and the pending pooled connection check. Inspected the pinned CDK bootstrap template offline with credentials disabled. No mutation ran. The next operator step is the Sydney toolkit bootstrap.
+
+The operator's first toolkit creation failed because an STS session ARN was supplied as the CloudFormation execution policy. Read-only checks in the Sydney dev account confirmed `ROLLBACK_COMPLETE` with termination protection, no bootstrap version or app stack, and an empty retained staging bucket. IAM confirmed that the operator role has the attachable AWS-managed AdministratorAccess policy and listed no customer-managed policies. Updated the bootstrap policy guard and documented recovery for the failed toolkit and its exact retained bucket. Verified the recovery script's read-only guards and Bash syntax. No agent-side AWS changes or Gemini calls occurred.
+
+The operator recovered the toolkit and bootstrapped with the explicit AWS-managed AdministratorAccess policy. Read-only AWS checks confirmed `CREATE_COMPLETE`, termination protection and bootstrap version 34. The application stack remained absent. Synthesized the baseline offline for the verified account and checked two Lambdas, two disabled mappings, the disabled schedule and the false SSM flag. Recorded the exact baseline deployment and verification steps, including one customer-managed KMS key and 18 alarms in the template. No agent-side deployment, database change or provider call occurred.
+
+The first baseline deployment failed in Sydney because Lambda rejected Worker memory above 512 MB. Readback confirmed the application stack rolled back, both Functions were removed, and an empty private asset bucket and policy were retained. The toolkit remains healthy. The account reported 400 concurrent executions, which does not alter the per-function memory error. Added a CDK memory override for an explicit 512 MB dev baseline only. It rejects preview, scheduled smoke and production. The 1,024 MB default stays in place. All 9 CDK tests, typecheck, lint and strict offline synthesis of the 512 MB Sydney baseline passed. Documented the guarded failed-stack cleanup and retry for the operator. No live changes or paid requests ran in this session.
+
+### 2026-12-10 — Phase 4 Sydney baseline deployed and verified
+
+The operator explicitly authorized Codex to deploy the Sydney baseline and separately approved removal of the exact failed application stack record. Verified account `371861911846`, region `ap-southeast-2`, toolkit `CREATE_COMPLETE` with termination protection and bootstrap version 34. Guarded deletion of the failed `ROLLBACK_COMPLETE` stack reached `DELETE_COMPLETE`. Readback confirmed the retained bucket `filmassets-dev-assets9a31d427-xycy9buomnvy` and its private policy survived.
+
+Strict offline `pnpm --dir infra synth --output /tmp/film-assets-dev-baseline.wIxlPQOh` and all 9 compiled CDK assertions passed. Verified the assembly's account, region and disabled controls. Reviewed the live CDK template diff, retained the broadening prompt, and deployed only `FilmAssets-dev` from that assembly. The CDK deployment exited 0 and the new stack reached `CREATE_COMPLETE`.
+
+Live readback exited 0. It confirmed the 256 MB API and 512 MB Worker are active, both generation flags are false, both SQS mappings are disabled, the maintenance schedule is disabled, and SSM contains only the false generation control for dev. The runtime KMS key is enabled and both the old and new bucket policies are private. All four public-access blocks are set on the new bucket. The [handoff](docs/phase-4-dev-handoff.md#verified-sydney-baseline) records the live API and active bucket. Health returned HTTP 200 with `{"status":"ok"}`, and a tokenless request to `/v1/me` returned HTTP 401. No paid Gemini request or Neon mutation occurred. Dev DB setup and preview eligibility remain open.
+
+### 2026-12-10 — Phase 4 Sydney database and runtime configuration verified
+
+The operator explicitly approved Neon migrations and Sydney dev parameter setup. Preflight confirmed the isolated schema-only branch `br-dawn-moon-bkbq8opn` and its Sydney read-write compute, empty public tables, PostgreSQL 18.7, the existing healthy AWS stack, and disabled generation, event mappings and schedule. Used the official Neon CLI to obtain the direct dev owner URL privately, then ran the repository's Drizzle migrator. The 16 journal hashes and timestamps matched the local files through 0015. The current UTC budget row shows 10,000,000 micro-USD limit, zero committed and zero reserved.
+
+An initial attempt to create the runtime login with a SCRAM verifier failed and rolled back. Created the role through a direct SQL session with only the repository grants, and set its active password through Neon's managed reset. Verified pooled login, scoped admission grants, and absence of admin membership, schema creation and cap update privileges. An initial CLI write of SecureString input through stdin failed before any parameter was created. The installed AWS SDK then wrote all three SecureStrings from memory and verified each decrypted value and key metadata. No secret values were printed.
+
+The application pool connected from the stored URL and returned the approved cap, zero jobs and a disabled Gemini provider. The digest keyring matched version 1 format. Hosted health returned HTTP 200. The two SQS mappings, Scheduler and AWS paid flag remained disabled. No paid provider request occurred. The [handoff](docs/phase-4-dev-handoff.md#verified-dev-database-and-runtime-configuration) records evidence and a safe metadata check. The 1,024 MB Worker deployment, Lambda principal access, Cognito, hosted smoke and final review remain open.
+
+### 2026-12-10 — Sydney preview memory probe blocked
+
+The operator approved the memory-only probe and preview deployment conditional on acceptance of 1,024 MB. Rechecked the Sydney account, active 512 MB Worker, disabled triggers and paid flag. The revision-guarded `aws lambda update-function-configuration --function-name film-assets-dev-worker --memory-size 1024` exited 254 with `ValidationException` and a maximum of 512 MB. The account reported 400 concurrent Lambda executions. Post-probe checks exited 0 and confirmed the original Worker revision remains active at 512 MB, the stack is `CREATE_COMPLETE`, both mappings and the schedule are disabled, the SSM paid flag is false, and `/health` returns HTTP 200.
+
+The preview was gated on the failed memory check. No hosted call, new deployment, or database mutation occurred. Inspected the background terminals, stopped the stalled offline mock AWS CLI skeleton test and verified its session exited. The local API log stream and existing API, loopback, AWS Emulator and PostgreSQL containers stayed running.
+
+### 2026-12-10 — 512 MB Sydney preview validated locally
+
+The operator approved validating a 512 MB Sydney dev preview. Allowed the explicit 512 MB override with the existing dev preview flag, preserving the 1,024 MB default and rejecting 512 MB for production or the maintenance-only wiring smoke. Strict offline synthesis confirmed the intended account and region, two Lambdas, preview mappings and schedule, and both paid controls disabled. A local template comparison confirmed no resource removals and identical S3, Cognito user pool, SQS and KMS definitions.
+
+The bundled Worker processed a mocked Gemini response under the 12-second preview policy at the native WAV byte limit of 6,022,144. Local PostgreSQL and the AWS Emulator verified the three-credit settlement and byte-identical original. The isolated Vitest run reported 241,140 KiB maximum RSS and 2.82 seconds elapsed with the test harness. The measured host RSS includes fixture generation and is separate from a hosted Lambda REPORT. All 10 CDK assertions, 22 backend unit tests, 41 Phase 3 integration tests, two bundle checks, type checks, and targeted lint passed. Updated the spec and the [preview handoff](docs/phase-4-dev-handoff.md#deploy-the-preview-with-the-paid-flag-off). The live baseline received no changes and no paid request was made.
+
+### 2026-12-10 — Sydney 512 MB preview deployed with paid generation off
+
+The operator approved the Sydney dev preview deployment. Verified the account, existing 512 MB baseline, empty queues, 16 Neon migrations, 10,000,000 micro-USD cap, disabled Gemini provider, and paid SSM flag false. Reviewed the live CDK diff, kept the broadening confirmation, and deployed only `FilmAssets-dev` from the previously validated preview assembly. CDK exited 0 and CloudFormation reached `UPDATE_COMPLETE`. The API and private bucket retained their existing names.
+
+Live readback confirmed exactly two active Lambdas, the Worker at 512 MB, both SQS mappings enabled at batch size one with max concurrency two, and the enabled 15-minute schedule. Both Lambda paid flags and the global SSM flag are false, the selected job is disabled, and the three SecureStrings remain at version 1. API health returned HTTP 200 and a tokenless `/v1/me` returned HTTP 401. Cognito issuer metadata and the app client authorization-code flow and scope passed. No SNS alert subscription exists yet.
+
+The scheduled Worker completed Neon PostgreSQL maintenance and the S3 inventory, with zero wallet and budget mismatches and zero jobs sent. CloudWatch REPORT recorded 515.38 ms and 129 MB used out of 512 MB. Neon confirmed inventory completion at 09:26:52 UTC, zero jobs and zero committed Gemini expense. No hosted Gemini request was made. Authenticated API, paid generation memory, alert delivery and final independent review remain open. See [hosted preview evidence](docs/phase-4-dev-handoff.md#verified-hosted-512-mb-preview).
+
+### 2026-12-10 — Sydney browser and alert checks and frontend handoff
+
+The operator authorized a single synthetic Cognito user and SNS confirmation and test alert. Signed in through the real managed login with code flow and PKCE. The scoped access token read the profile and workspace data successfully. The ID token and a foreign organization request returned HTTP 403. A preflight returned HTTP 401 on the JWT-protected ANY route. The first CloudWatch test action failed because the SNS topic denied the alarm publisher.
+
+Added a separate OPTIONS route returning an empty response and scoped the SNS CloudWatch grant to the account and exact stack alarm ARNs. All 10 CDK assertions, 3 bundle tests, strict Sydney synth, lint, formatting and backend typecheck passed. The operator approved the AWS-only deploy. The reviewed update completed successfully. Hosted preflight returned HTTP 204. A real browser used the existing synthetic account's scoped token to fetch the profile with HTTP 200. Unregistered origins received no allow-origin header, and tokenless GET and POST were rejected. CloudWatch logged successful publication to the topic with one confirmed email subscription. Mailbox receipt is pending. Paid generation remained disabled. The final local API regression run passed 22 unit and 2 PostgreSQL integration tests.
+
+Inspected GitHub `main` at `ff0f3c2` in a temporary checkout and preserved all current work. The existing frontend has Cognito mode, and needs the API scope, aligned OAuth callbacks and exact Vercel origin in Cognito and CORS. Read-only integration can start before hosted generation. The frontend model catalog gate keeps Generate off in Cognito mode. The operator will push to GitHub for Vercel deployment. No Git push or Vercel deployment occurred. The [handoff](docs/phase-4-dev-handoff.md#frontend-integration-handoff) records configuration. Gemini project quotas and the hosted paid request remain pending.
+
+### 2026-12-10 — Phase 5 email sign-in and read-only workspace
+
+The operator approved staged frontend integration and confirmed mailbox receipt of the Sydney SNS test alert. The checkout already contained the frontend from `ff0f3c2`. Reused its OIDC client and API adapter. The browser requests the API scope, returns through `/auth/callback`, restores or refreshes the tab session, handles bare API 401s and uses Cognito managed sign-out. Hosted controls disable project creation and mutation, clip deletion and Generate. The hosted API client rejects write methods before sending a request. Existing API and OpenAPI contracts stayed aligned.
+
+Node 26.14.0 and pnpm 11.25.0 ran `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm openapi` with a clean generated schema diff, and `pnpm build` in Cognito fixture and mock mode. Final commands exited 0. Next’s CLI type-checking mode had a local `--showConfig` parsing failure. Using the existing TypeScript 5 compiler API resolved it with build-time type checking enabled.
+
+`node scripts/auth-smoke.mjs` exited 0 using local Chromium, intercepted Cognito endpoints and a separate loopback API. It checked the signed-out gate, callback state rejection, PKCE code exchange, six scoped workspace reads, reload, refresh and failed refresh, a bare 401, logout, disabled writes, and accepted and denied browser CORS. A separate Chromium mock-build smoke exited 0 after checking the default session, logout, seeded-user picker and no workspace network traffic.
+
+The [operator handoff](docs/frontend-auth-handoff.md) records public Vercel variables, the generated URL classification, exact callback/logout/CORS values relative to the stable domain, rollback, and hosted acceptance. The assigned stable alias, real Vercel sign-in and API/S3 CORS still need live acceptance. No live AWS API access, AWS mutation, paid Gemini request, commit, push or Vercel deployment occurred in this milestone. Full Phase 5 work and review remain open.
+
+### 2026-12-10 — Frontend API coverage follow-up
+
+Audited all 28 OpenAPI operations against Express, the UI adapter and reachable call sites. Documented hosted reads, existing gated mappings, API routes without a UI caller and unsupported mock-only features. Made two narrow fixes. Project loading now follows the API until its last cursor. The balance badge and credit formatting preserve full integer precision. The hosted write guard and disabled Generate stay in place.
+
+`pnpm lint`, `pnpm format:check`, the smoke script format check, `pnpm typecheck`, and both Cognito fixture and mock `pnpm build` runs exited 0. The expanded `node scripts/auth-smoke.mjs` exited 0 and verified page eleven of projects, job and asset cursors, job detail, the unfiled asset filter, a byte-identical WAV download without an API bearer header on the file request, exact large credit display, and the earlier auth and CORS scenarios. Hosted AWS/Vercel and real S3 remained outside this audit.
+
+### 2026-12-10 — Sydney deployment closeout and paid Gemini handoff
+
+Consolidated the deployed AWS, Neon, Cognito and SNS evidence with the frontend auth and API audit. Recorded the existing independent repository re-review and the evidence needed for the final deployed review. The operator requested paid Gemini enablement. The supported next step is one selected Sydney dev job. Project-specific tier and quotas and the hosted call ceiling remain pending. The recorded December full-model exposure is 151,552 micro-USD at published Standard rates. USD 0.16 is proposed for the single hosted smoke, separate from the approved USD 10 UTC monthly cap.
+
+Corrected the operator runbook to enable an existing disabled Gemini provider row without clearing a pause reason. Documented account, API and disabled-flag preflight, one selected job, the activation order, required settlement and WAV evidence, and rollback of both SSM controls and the database provider control. Local verification passed `git diff --check`, Bash syntax on 20 fenced examples and a stubbed AWS activation exercise that rejects the wrong account and selects the job before enabling and dispatching. The revised SQL was reviewed against the existing local fixture and was not executed on a database. No live calls, mutations or deployments ran. Paid enablement and final deployed review remain open.
+
+### 2026-12-10 — Production paid request at USD 0.015
+
+The operator supplied a 15,000 micro-USD per-call ceiling, described the provider project as free tier with credits, and requested AWS production. CDK rejects the dev preview for production, the runtime permits paid selection only in dev, and the December Standard full-model bound of 151,552 micro-USD exceeds the requested ceiling. The handoff records the decision and supersedes the earlier proposed ceiling for the current request. No AWS, Neon or Gemini calls or runtime changes occurred.
+
+The combined local Vitest run passed 41 of 43 tests. CP-02 and CP-03 failed on the existing Gemini payload assertions for the `response_format` object and `speech_metadata` annotation. The focused rerun of three ceiling cases and the separate three-case dev-preview suite both exited 0. The payload assertions remain open for review before production acceptance. `git diff --check` passed.
+
+### 2026-12-10 — Accepted dev Gemini ceiling and production deployment guide
+
+Interpreted the operator's acceptance as the exact December Standard-rate bound of 151,552 micro-USD for one selected Sydney dev job. Updated the activation command with that ceiling and recorded the rate-card expiry. The operator reported a free-tier project with credits. The actual project tier and model quotas still need confirmation in AI Studio before live dispatch. The selected-job activation remains an operator AWS and Neon action. No live changes or paid calls ran.
+
+Compared the two failing Gemini assertions with Google's REST speech-generation contract. The adapter already sent a structured audio WAV response format and a typed style annotation on the text input. Corrected those assertions and verified all 43 cases in the targeted provider and preview suites. Targeted ESLint and Prettier checks and `pnpm --dir backend typecheck` exited 0.
+
+Added the production baseline guide in `infra/README.md`. It uses a separate explicit Sydney target, the `filmprod` qualifier, reviewed assembly deployment, production database and SSM setup, Vercel/Cognito acceptance, and rollback. Ten CDK assertions and strict offline production synth passed. Direct template inspection confirmed 256 MB API and 1,024 MB Worker, two disabled mappings, disabled Scheduler and paid flag, no preview selector, exact HTTPS callback and termination protection. Bash syntax passed for 23 fenced examples. Production paid activation still needs a reviewed production runtime path after deployed dev acceptance.
+
+### 2026-12-10 — Read-only production handoff
+
+Created [PRODUCTION_HANDOFF.md](PRODUCTION_HANDOFF.md) and updated the existing checklist and next action. Local source showed that onboarding omits the existing nullable email column and never enriches existing identities. Recorded server-side verified UserInfo, issuer/subject backfill and runtime grant considerations, production Neon isolation and rollback, and dev-only production blockers. Reconciled the two corrected Gemini assertions with the prior 43-test passing rerun. The working tree at `e2cfc41` is a local checkpoint candidate after diff review. No commit, cloud readback, deployment, live mutation, provider submission, test suite or subagent ran.
+
+### 2026-12-10 — Verified email and production baseline rehearsal
+
+Starting from clean `3a0b20c`, implemented best-effort server-side Cognito UserInfo on authenticated profile reads, with scope, subject and verified email checks, bounded network time, and a parameterized NULL-only write using the restricted role. Existing non-NULL values are retained. The grant, compatible OpenAPI response, generated type and Account display were updated. Documented operator grant order, production migration/rollback and staged activation in the production handoff and infra README.
+
+Backend lint, typecheck, build, six focused UserInfo tests, three Phase 2 PostgreSQL cases and three Lambda bundle tests exited 0. Frontend lint, typecheck, formatting, Cognito fixture build and browser smoke exited 0. Backend and frontend OpenAPI generation exited 0. Infra lint, typecheck, format, ten CDK assertions and strict no-lookup production synth exited 0. Fresh PostgreSQL 17.7 rehearsal applied and rechecked all 16 migration hashes, no synthetic customer data and the least-privilege column grant. No cloud access, deployment, paid calls or release activation occurred. The hosted email proof and paid dev acceptance remain pending.
+
+### 2026-12-10 — Profile contract recheck
+
+Regenerated OpenAPI and the frontend types. The manual commented email line disappeared and the optional nullable email field matched the source contract. Reviewed the Cognito resolver, guarded write, column grants, frontend fallback and API-only CDK wiring. Backend lint/typecheck, six UserInfo tests, three local PostgreSQL integration cases, ten CDK assertions, and frontend lint/typecheck/format/build passed. Hosted verification remains pending.
+
+### 2026-12-10 — Sydney dev email rollout prepared
+
+After operator approval of the email milestone, synthesized the 512 MB Sydney dev preview offline to `/tmp/film-assets-dev-profile-email`. Compared the template to the last recorded browser/alert deployment assembly. Only the API Lambda code asset, corresponding asset metadata and the managed Cognito domain environment variable changed. Both operator shell blocks passed Bash syntax checks. The milestone plan records the Neon grant, AWS target, live diff and drift check, browser/DB acceptance and rollback. Hosted grant, deploy and acceptance remain operator steps under R5. No remote changes ran.
+
+### 2026-12-10 — Sydney dev email rollout accepted
+
+Under the operator's explicit R5 exception, verified the non-default Neon dev branch and localhost AWS allowlists. Granted only `UPDATE(email)` on its users table, checked column privileges, and deployed the reviewed API-only CDK diff to `FilmAssets-dev`. CDK and health passed. With separate approval, reset only the existing synthetic Cognito account's password and ran managed email/password PKCE, browser CORS and authenticated workspace reads. Profile 200 returned the verified address, the repeat response kept stable identity IDs, and Neon readback confirmed NULL became populated for that same user. ID token and cross-tenant access returned 403. Paid flag false and job selector disabled. Vercel acceptance and paid smoke remain open.
+
+### 2026-12-10 — Localhost dev Gemini browser admission
+
+The operator reported bootstrapping their dev admin and granting 50 credits. Frontend inspection found Cognito mode blocked all writes and Speak had no real catalog model. Added a localhost-only, opt-in Gemini/Kore preset that uses server quotes, an explicit maximum credit reservation confirmation, idempotent admission, and the existing job watcher. The UI surfaces the job UUID for the approved Worker selector flow. Other mutations remain blocked. The selected-job gate and paid controls were left in place. No live settings changed or provider call ran.
+
+Frontend lint, typecheck, formatting and both Cognito preview-enabled and default builds passed. The preview Chromium fixture on localhost:4102 passed a server quote, confirmed admission with the expected request and idempotency key, and the existing workspace checks. The walkthrough is in the frontend handoff.
+
+### 2026-12-10 — Live diagnosis of dev model unavailability
+
+Verified the running localhost:3000 application serves the opt-in preview and displays Gemini/Kore in a fresh Chromium session. With operator approval, a read-only query on the isolated Sydney dev Neon branch found zero enabled Gemini TTS pricing rules, no active rate card, no Gemini provider-control row, and a December budget limit of 10,000,000 micro-USD. The frontend now reports unavailable pricing and disabled or paused provider separately. Frontend lint and typecheck passed. The local browser fixture exercised unavailable pricing and a subsequent quote. No live writes or provider calls ran.
+
+### 2026-12-10 — Sydney Gemini dev pricing and browser quote
+
+The operator approved the reviewed Gemini pricing policy and authorized installation on the isolated Sydney Neon dev branch. Installed one v1 rule and enabled Gemini admission with no pause reason in one transaction. December Standard rates and preview limits matched the handoff. Readback confirmed the USD 10 budget, zero committed and reserved provider expense, zero unknown attempts, zero wallet and budget mismatches, and the existing 50-credit grant with zero credits reserved. The operator saw “About 2 credits” on the signed-in localhost browser. The estimates preflight returned 204. AWS global paid flag and selected job remained false and disabled. The runbook separates already-completed setup from the operator's one-job activation, verified readback and rollback. No Gemini request, production change or commercial pricing decision occurred.
+
+### 2026-12-10 UTC — One hosted Sydney dev Gemini job
+
+The operator supplied job `73d8651c-3641-443f-ab6d-e1ba0c4374b9`, approved the one-job R5 exception at 151,552 micro-USD and confirmed quota for one request. Verified ACCEPTED with zero attempts, three reserved credits, budget headroom, and eligibility before deadline. The first AWS guard stopped at a stale selector with the global flag off. Confirmed the stale UUID was absent from Neon. Replaced only that selector and sent one SQS message under the approved activation. The job completed with one attempt and a single three-credit settlement. Wallet readback was 47 available, zero held. Provider usage metered 553 micro-USD, with expenditure headroom released and zero reserved.
+
+Downloaded the private WAV and manifest for the exact attempt. Size and SHA-256 matched PostgreSQL and the WAV decoded as 2.420 seconds of 24 kHz mono PCM16. The Worker REPORT correlated by completion time recorded 3,832.49 ms and 132 of 512 MB. The displayed queue counts were zero and the Scheduler remained enabled. Paid SSM readback was false/disabled. Dev admission was left enabled. Billing reconciliation, operator browser playback and independent deployed review remain pending. No production or Vercel change occurred.
+
+### 2026-12-11 — Hosted smoke documentation reconciliation
+
+Reconciled the production checkpoint, Sydney deployment runbook, frontend handoff, Phase 4 and Phase 5 plans and canonical checklist with the verified one-job execution. Preserved the authorization limit, job evidence, guard restoration and rollback workflow. Documented the confirmation styling and differentiated quote errors. The checklist distinguishes verified private WAV integrity from pending operator playback. The phase remains open for deployed review and hosted Vercel acceptance remains separate. No live access, application changes, commit or deployment occurred in this documentation pass.
+
+### 2026-12-11 — Signed-in WAV download confirmed
+
+The operator confirmed that the generated Sydney dev WAV downloaded successfully from the frontend. Recorded the result in the handoffs and marked the download check complete. In-browser playback and hosted Vercel acceptance remain separate. No live calls or application changes ran for this update.
+
+### 2026-12-11 — Signed-in WAV playback and local handoff baseline
+
+`git status --short` and `git log -1 --oneline` exited 0. Local HEAD was `bd074b9 phase 5 checkpoint-1 local frontend testing done tts generated` with existing edits in the production, project and session handoffs and four Sydney/frontend docs. Preserved those edits. The operator confirmed audible playback and successful download of asset `e0737a8f-df16-4f60-b5b1-1dfae83952d6` from signed-in localhost for completed job `73d8651c-3641-443f-ab6d-e1ba0c4374b9`.
+
+Checked frontend origin-derived callback and logout against the hosted allowlist instructions. The assigned stable Vercel origin and its served revision still need confirmation. Inspected the retained synthetic production CDK assembly and the local 16-entry Drizzle journal. The prior migration rehearsal stands. Live target, quota, grants, Cognito and release artifact verification remain open. The R7 review remains pending provider tier, quota and late-cost evidence. The operator deferred finalized Gemini pricing and billing. No live service calls, application changes, deployment, commit or push ran.
+
+### 2026-12-11 — Frontend asset lifecycle and MP3
+
+From local HEAD `bd074b9`, added archive/unarchive, project trash, clip rename and trash, and paginated project and clip recycle-bin listing/restoration using existing API contracts. Archived projects retain readable clips and stay out of the generation picker. The recycle bin shows the server's cleanup deadline. Local and mock modes expose the write actions and a lazy browser-worker MP3 download. No storage, credit, provider, contract, migration or deployment changes ran.
+
+Node 26 `next build`, `eslint`, `next typegen`, `tsc --noEmit` and `git diff --check` exited 0. Brave headless passed the mock lifecycle and WAV/MP3 downloads and exercised project actions against the real local API. FFprobe and FFmpeg verified decodable 128 kbps output at 16 and 24 kHz. `vitest run --no-file-parallelism tests/phase2/foundation.test.ts tests/integration/worker/verified-purge.int.test.ts` passed 10 tests. `vitest run tests/phase3/dispatch.test.ts -t 'automatic project purge'` passed the selected scheduled Worker and S3 emulator case. `vitest run tests/unit/api/recycle-bin.test.ts` exited 1 with 30 passing and five failures in the existing SQL mock (RB-01, RB-02, RB-17, RB-45, RB-60). Backend files were unchanged. Hosted acceptance, physical mobile and cross-browser MP3 checks, and encoder distribution review remain open. See [milestone evidence](docs/plans/frontend-asset-lifecycle.md#local-evidence).
+
+### 2026-12-11 — Second authorized Sydney dev job
+
+On 2026-12-11 the operator approved a separate one-time R5 exception and confirmed quota for one request. Sydney dev job `63053e01-9cbb-4cdc-b91b-0eadf06f7acc` completed after one SQS wake-up and one attempt, with a ceiling of 151,552 micro-USD. It settled 3 credits, leaving 44 available and zero held. The application metered 589 micro-USD. PostgreSQL recorded asset `9ccb3b8e-5dbe-4e85-9cb4-00e5ed9172bf` at 2.590 seconds and 132,080 bytes. SSM readback verified that the global paid flag was false and the selector disabled. Google billing and playback for this second clip remain unverified. The read-only Neon preflight confirmed the job, reservation, pricing, provider control and budget headroom. AWS STS, stack and SSM readback matched the dev target. No deployment or database configuration change ran.
+
+### 2026-12-11 — Second Sydney dev clip playback and download
+
+The operator confirmed successful playback and WAV download for asset `9ccb3b8e-5dbe-4e85-9cb4-00e5ed9172bf` from completed job `63053e01-9cbb-4cdc-b91b-0eadf06f7acc`. Recorded the result in the handoffs and project checklist. No live checks or changes ran for this update.
+
+### 2026-12-11 — Sydney localhost library and MP3 preview
+
+The operator approved separate local opt-ins for project and clip actions and browser MP3 export. Added exact-origin and Sydney dev API gates, a method/path allowlist for library writes, and matching controls in Audio clips and Speak. Removed the disabled New project placeholder from read-only views. Set both flags in the ignored frontend environment and started the app on localhost:3000.
+
+Frontend ESLint and TypeScript checks exited 0. Headless Chromium with Sydney requests intercepted passed project creation, clip rename and MP3 download. The existing Cognito fixture passed OAuth, reads, WAV download and read-only method assertions on a non-preview origin with both flags set. `git diff --check` passed. Live project and clip changes are pending operator browser acceptance. No live AWS calls or deployment ran.
+
+### 2026-12-11 — Speak MP3 and production library handoff
+
+The operator verified the Sydney localhost library in the frontend and database. Added MP3 beside WAV for completed takes in Speak and reused the same download button in Audio clips, including progress, one in-flight conversion per tab and a WAV fallback message. The localhost dev preview continues to use the existing two independent opt-ins.
+
+Frontend ESLint, Next production build, TypeScript and whitespace checks exited 0. The headless Chromium mock smoke passed MP3 downloads from both screens and reran the clip and project lifecycle checks. FFprobe reported MP3 at 128,000 bit/s for the Speak export. Updated the frontend and production handoffs and the lifecycle plan. The production rollout checklist covers stable-origin auth and CORS, owner and tenant checks, scheduled purge ahead of enabling trash, MP3 release checks, and rollback. This update ran locally with synthetic data. No production deployment, cloud mutation, commit or push occurred.
+
+### 2026-12-11 — Speak clip rename and recycle-bin actions
+
+Completed takes in Speak and active assets in Audio clips now share the same Clip actions menu and confirmation dialog. Rename refreshes the title and trash removes the take from the active list. The Audio clips recycle bin can restore it. The existing library preview and organization authorization apply. Frontend ESLint, Next production build, TypeScript and `git diff --check` passed. The headless mock smoke passed renaming and trashing from Speak, restoration through Audio clips, and display of the restored title in Speak. It also reran the existing MP3 and project lifecycle checks. No cloud access or deployment ran.
+
+### 2026-12-11 — Oldest Speak take menu
+
+The oldest take's downward-opening menu extended past the scrolling Takes list. The last card now opens its menu upward. The local Next build, `git diff --check` and headless Chromium smoke passed, including the newest and oldest take menus and rename, trash and restore of the oldest take. No deployment ran.
+
+### 2026-12-11 — Duration-based dialogue plan approval
+
+Recorded the operator's billing clarifications in BILLING_PROTOCOL.md, the duration-based implementation plan, PROJECT_CONTEXT.md and ADR 0004. Chose the Gemini model-specific countTokens path for spoken text, subject to exact-model support, credential isolation, quota and latency evidence. Proposed configurable defaults of 24 turns, 12 calls and a 60-minute continuation deadline. Kept a separate 540-second measured final WAV bound and no universal 120-second provider WAV limit. Recorded required independent read-only review and re-review after each milestone. Public provider and AWS docs reviewed. No code, migration, AWS configuration, provider call, or deployment ran. `git diff --check` passed.
+
+### 2026-12-11 — Gemini TTS non-inference token probe
+
+The operator approved configurable defaults of 24 turns, 12 provider calls and a 60-minute continuation deadline. Used the configured local credential for exact-model metadata and synthetic countTokens calls. Metadata advertised counting and the 8,192/16,384 model limits. Seventeen successful token-count requests took 144–332 ms. English repeat, punctuation, Hindi, Telugu, Japanese and French normalization results are recorded in the plan. Native Interactions envelopes returned 400, and supported GenerateContent speech metadata variants all returned the text-only total of 12. Full-payload token verification is incomplete. Documented cache reuse, rate limits and admission failure paths. No generation, AWS access, configuration mutation, deployment or implementation ran.
+
+### 2026-12-11 — Duration-based dialogue local implementation checkpoint
+
+Baseline `4ae577c` verified with `git status --short` and `git log -1 --oneline`. Preserved the worktree. Updated the billing protocol, ADR and plan with the approved 8,192-token input exposure model and removal of the 6,963-token full-payload guard. Independent reviews cleared the ordered planner, quote and admission, organization-scoped token counts, and fenced provider accounting.
+
+Migration `0019` and the Worker injection cover continuation wakes, DLQ and audited late provider costs. The focused dialogue file passed 19 PostgreSQL tests. The Phase 3 directory and selected dialogue and Gemini units passed 76 tests after Lambda bundling. Backend typecheck and targeted ESLint passed. Independent 2B review was requested. Worker execution, verified WAV assembly and local end-to-end acceptance remain open. No live configuration, paid audio, deployment, commit or push ran.
+
+The 2B reviewer flagged DLQ refunds and audit, recovery starvation, paused dispatch, runtime actor impersonation and gaps in the tests. Fixed these locally and requested independent re-review. The bundled regression rerun passed 79 tests including 22 dialogue PostgreSQL cases. Typecheck, targeted lint and whitespace checks passed. The runtime role cannot execute late-cost reconciliation.
+
+Independent re-review cleared 2B after one-row recovery fairness and owner-only audit receipt insertion fixes. The final local regression again passed 79 tests. Started the adapter and WAV slice with mocked Gemini transport, ordered capped calls, preserved metering for unusable output, and exact native PCM bounds. The 38 focused unit and loopback tests passed, plus typecheck, targeted lint and whitespace checks. Adapter review is pending. No deployed handler is wired to it.
+
+The adapter reviewer found loss of valid usage on malformed output and a missing per-call remaining-frame bound. Fixed both. All 39 targeted tests passed on rerun, alongside typecheck, lint and whitespace checks. Independent re-review cleared both findings. Resume with fenced Worker checkpoints, WAV assembly, and final credit settlement.

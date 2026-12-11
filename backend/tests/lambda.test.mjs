@@ -23,6 +23,29 @@ test("bundled Express handler serves API Gateway v2 health", async () => {
   assert.ok(result.headers["x-request-id"]);
 });
 
+test("bundled Express handles API preflight without JWT claims", async () => {
+  const result = await api(
+    {
+      version: "2.0",
+      routeKey: "OPTIONS /v1/{proxy+}",
+      rawPath: "/v1/me",
+      rawQueryString: "",
+      headers: {
+        origin: "http://localhost:3000",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "authorization",
+      },
+      requestContext: {
+        http: { method: "OPTIONS", path: "/v1/me", sourceIp: "127.0.0.1" },
+      },
+      isBase64Encoded: false,
+    },
+    {},
+  );
+  assert.equal(result.statusCode, 204);
+  assert.equal(result.body ?? "", "");
+});
+
 test("bundled worker recognizes only the configured queue identities and schedule envelope", async (t) => {
   t.mock.method(console, "log", () => {});
   process.env.APP_ENV = "dev";

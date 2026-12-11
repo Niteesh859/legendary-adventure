@@ -141,7 +141,8 @@ test("FU-08 lets a first login through with the ids sent in the users insert", a
   expect(typeof users.org_id === "string" && users.org_id.length > 0).toBe(
     true,
   );
-  expect(res.body).toEqual({ id: users.id, org_id: users.org_id });
+  // A first login has no stored email yet (backup-main added email to Me).
+  expect(res.body).toEqual({ id: users.id, org_id: users.org_id, email: null });
 });
 
 test("FU-09 creates the account in one transaction on one client", async () => {

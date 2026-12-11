@@ -518,6 +518,8 @@ details.advanced .field { margin-top: 12px; }
   background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-pop);
   display: flex; flex-direction: column;
 }
+/* Keep the final take's menu inside the scrollable list. */
+.takes-list > .take:last-child .menu-pop { top: auto; bottom: calc(100% + 4px); }
 .menu-pop button { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--ink); cursor: pointer; }
 .menu-pop button:hover:not(:disabled) { background: var(--surface-2); }
 .menu-pop button[aria-checked="true"] { cursor: default; color: var(--cue-strong); }
@@ -881,7 +883,8 @@ h2.section-title { font-weight: 500; font-size: 17px; }
 .btn-primary:hover { background: linear-gradient(180deg, #E86C3E 0%, #CF5226 100%); border-color: transparent; }
 .btn-quiet { background: transparent; border-color: transparent; box-shadow: none; }
 .btn-quiet:hover { background: rgba(255, 255, 255, .7); border-color: transparent; }
-.btn-danger-solid { border-radius: 999px; }
+.btn-danger-solid { border-radius: 999px; background: var(--rec); border-color: var(--rec); }
+.btn-danger-solid:hover { background: #A02E22; border-color: #A02E22; }
 .input, .select, .textarea { border-radius: 14px; background-color: rgba(255, 255, 255, .8); border: 1px solid rgba(70, 50, 80, .12); }
 .input:hover, .select:hover, .textarea:hover { border-color: rgba(70, 50, 80, .22); }
 .input:focus, .select:focus, .textarea:focus { background-color: #fff; border-color: var(--cue-glow); box-shadow: 0 0 0 4px rgba(232, 102, 58, .14); }
@@ -996,3 +999,27 @@ dialog::backdrop { background: rgba(60, 40, 70, .28); backdrop-filter: blur(6px)
 /* Features the backend cannot serve yet (config.js SUPPORTS): visible, greyed out, not usable. */
 .unavailable { opacity: .4; filter: grayscale(1); cursor: not-allowed; }
 .unavailable * { pointer-events: none; }
+
+.recycle-bin {
+  display: grid;
+  gap: 1rem;
+}
+.recycle-bin .panel {
+  padding: 1rem;
+}
+.trash-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.trash-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  overflow-wrap: anywhere;
+}
+.trash-list p {
+  margin: 0.25rem 0 0;
+}

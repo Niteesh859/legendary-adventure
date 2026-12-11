@@ -246,7 +246,7 @@ test("manual grant rolls back the balance, ledger and audit together", async () 
   await grant(target.org, "rollback", "2").expect(200);
 });
 
-test("reprice before admission and retain snapshot and digest across project state, erasure and key rotation", async () => {
+test("reprices before admission and retains the snapshot and digest across project state and key rotation", async () => {
   const f = await fixture();
   const project = (
     await f.app
@@ -342,9 +342,6 @@ test("reprice before admission and retain snapshot and digest across project sta
       [f.rule],
     ),
   ).rejects.toMatchObject({ code: "P0001" });
-  await control.query("UPDATE jobs SET normalized_input=NULL WHERE id=$1", [
-    admitted.job_id,
-  ]);
   await f.app.post(f.path + "/projects/" + project + "/archive").expect(204);
   const rotated = appFor(f.sub, {
     ...config,
@@ -385,6 +382,79 @@ test("reprice before admission and retain snapshot and digest across project sta
     jobs: 1,
     reservations: 1,
   });
+});
+
+test("captures exact validated input without changing canonical replay or exposing it through the API", async () => {
+  const f = await fixture();
+  await grant(f.org, "fund", "10").expect(200);
+  const input = {
+    ...f.input,
+    input: {
+      voice_id: "narrator",
+      text: "  Cafe\u0301\r\nGo.\r\n ",
+      style: "  Soft\r voice  ",
+    },
+  };
+  const quote = (
+    await f.app
+      .post(f.path + "/estimates")
+      .send(input)
+      .expect(200)
+  ).body;
+  const body = { ...input, max_authorized_credits: quote.max_credits };
+  const submit = (requestBody: typeof body) =>
+    f.app
+      .post(f.path + "/jobs")
+      .set("Idempotency-Key", "original")
+      .send(requestBody)
+      .expect(202);
+  const first = (await submit(body)).body;
+  const canonical = {
+    voice_id: "narrator",
+    text: "Café\nGo.",
+    style: "Soft\n voice",
+  };
+  expect((await submit({ ...body, input: canonical })).body).toEqual(first);
+  const snapshot = (
+    await control.query(
+      "SELECT normalized_input,original_input FROM jobs WHERE id=$1",
+      [first.job_id],
+    )
+  ).rows[0];
+  expect(snapshot).toEqual({
+    normalized_input: canonical,
+    original_input: {
+      schema_version: 1,
+      ...input.input,
+      model_id: f.input.model,
+      parameters: { response_mime_type: "audio/wav", duration_ms: 2_000 },
+    },
+  });
+  await expect(
+    control.query("UPDATE jobs SET original_input='{}' WHERE id=$1", [
+      first.job_id,
+    ]),
+  ).rejects.toThrow("original job input may only be erased");
+  await expect(
+    control.query(
+      "UPDATE jobs SET original_input=NULL, normalized_input=NULL WHERE id=$1",
+      [first.job_id],
+    ),
+  ).rejects.toThrow("original job input may only be erased");
+  await expect(
+    control.query("UPDATE jobs SET normalized_input=NULL WHERE id=$1", [
+      first.job_id,
+    ]),
+  ).rejects.toMatchObject({
+    code: "23514",
+    constraint: "jobs_original_input_check",
+  });
+
+  const status = (await f.app.get(f.path + "/jobs/" + first.job_id).expect(200))
+    .body;
+  expect(status).not.toHaveProperty("original_input");
+  expect(status).not.toHaveProperty("normalized_input");
+  expect(first).not.toHaveProperty("original_input");
 });
 
 test("tenant and project state checks share the admission lock with project trash", async () => {

@@ -28,7 +28,10 @@ import {
   creditGrantRequest,
   creditGrantResponse,
   makeIdempotencyKey,
+  positiveDecimal,
 } from "../src/modules/jobs/contracts.js";
+
+import { dialogueRequest } from "../src/modules/jobs/dialogue.js";
 
 extendZodWithOpenApi(z);
 const listQuery = makeListQuery();
@@ -68,6 +71,7 @@ const add = (
     idempotent?: boolean;
     description?: string;
     conflict?: z.ZodType;
+    rateLimited?: boolean;
   } = {},
 ) => {
   const identifiers = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
@@ -97,6 +101,14 @@ const add = (
     },
     responses: {
       ...errors,
+      ...(options.rateLimited
+        ? {
+            429: {
+              description: "Token counting rate limited",
+              content: json(errorResponse),
+            },
+          }
+        : {}),
       ...(options.conflict
         ? {
             409: {
@@ -178,12 +190,17 @@ add("patch", "/v1/admin/accounts/{kind}/{id}", "updateAccountState", 204, {
   body: adminAccount,
 });
 add("post", org + "/estimates", "estimateGeneration", 200, {
-  body: estimateRequest,
+  body: z.union([estimateRequest, dialogueRequest]),
+  rateLimited: true,
   out: estimateResponse,
 });
 add("post", org + "/jobs", "admitGeneration", 202, {
-  body: admissionRequest,
+  body: z.union([
+    admissionRequest,
+    dialogueRequest.extend({ max_authorized_credits: positiveDecimal }),
+  ]),
   out: admissionResponse,
+  rateLimited: true,
   idempotent: true,
   description: "Durable admission or authorized replay",
   conflict: errorResponse.extend({

@@ -6,6 +6,11 @@
 // answers NOT_SUPPORTED. The pages do not call those routes: lib/config.ts SUPPORTS fades the features instead.
 
 import { LOCAL } from "./config";
+import type { operations } from "../src/api/generated/schema";
+
+type ReadResult<
+  Operation extends "getProfile" | "listOrganizations" | "list_projects",
+> = operations[Operation]["responses"][200]["content"]["application/json"];
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -67,9 +72,6 @@ function translateError(status: number, error: any = {}) {
         "VALIDATION_FAILED",
         "This voice is not available for the selected model. Pick another voice.",
       );
-    case "PRICING_UNAVAILABLE":
-    case "PROVIDER_UNAVAILABLE":
-      return new Fail(status, "MODEL_DISABLED", message);
     default:
       return Object.assign(
         new Fail(status, code, message, Object.keys(rest).length ? rest : null),
@@ -121,7 +123,8 @@ async function call(
   if (status >= 200 && status < 300) return { status, data };
   throw translateError(status, data?.error);
 }
-const get = async (ctx: Ctx, path: string) => (await call(ctx, path)).data;
+const get = async <T = any>(ctx: Ctx, path: string): Promise<T> =>
+  (await call(ctx, path)).data;
 
 const query = (params: Record<string, any>) => {
   const qs = new URLSearchParams();
@@ -144,6 +147,8 @@ const projectView = (p: any) => ({
   name: p.name,
   description: "",
   is_archived: p.status === "ARCHIVED",
+  status: p.status,
+  purge_after: p.purge_after,
   asset_count: null, // not reported by the backend
 });
 
@@ -170,7 +175,9 @@ const assetView = (a: any) => ({
   job_id: a.job_id,
   project_id: a.project_id,
   service: "tts",
+  title: a.title ?? null,
   summary: a.title ?? null,
+  purge_after: a.purge_after,
   voices: null,
   duration_ms: Number(a.duration_ms) || 0,
   mime_type: "audio/wav",
@@ -201,9 +208,58 @@ function ttsInput(input: any) {
   return { text: turn.text, voice_id: voice, ...(style ? { style } : {}) };
 }
 
-function ttsRequest(body: any) {
+type GenerationEstimateBody =
+  operations["estimateGeneration"]["requestBody"]["content"]["application/json"];
+type DialogueEstimateBody = Extract<
+  GenerationEstimateBody,
+  { schema_version: 2 }
+>;
+
+function ttsRequest(body: any): GenerationEstimateBody {
   if (body?.service !== "tts")
     fail(409, "MODEL_DISABLED", "This service is unavailable.");
+  if (body.schema_version === 2) {
+    if (!LOCAL || body.model !== "gemini-3.8-flash-tts")
+      return notSupported("Dialogue generation");
+    const input = body.input as {
+      speakers?: { name: string; voice_id?: string }[];
+      turns?: { speaker: string; text: string; style?: string }[];
+    };
+    const speakers = new Map<
+      string,
+      DialogueEstimateBody["input"]["speakers"][number]
+    >();
+    const turns = (input?.turns ?? [])
+      .filter((turn) => turn.text.trim())
+      .map((turn) => {
+        const voiceId = input.speakers?.find(
+          ({ name }) => name === turn.speaker,
+        )?.voice_id;
+        if (!voiceId)
+          return fail(
+            400,
+            "VALIDATION_FAILED",
+            "Choose a voice for each speaker.",
+          );
+        if (!speakers.has(turn.speaker))
+          speakers.set(turn.speaker, {
+            id: `speaker-${speakers.size + 1}`,
+            voice_id: voiceId,
+          });
+        return {
+          speaker: speakers.get(turn.speaker)!.id,
+          text: turn.text,
+          ...(turn.style?.trim() ? { style: turn.style } : {}),
+        };
+      });
+    return {
+      schema_version: 2,
+      service: "tts",
+      model: "gemini-3.8-flash-tts",
+      input: { speakers: [...speakers.values()], turns },
+      ...(body.project_id ? { project_id: body.project_id } : {}),
+    };
+  }
   return {
     service: "tts",
     model: body.model,
@@ -213,17 +269,16 @@ function ttsRequest(body: any) {
 }
 
 async function allProjects(ctx: Ctx, org: string) {
-  const items: any[] = [];
+  const items: ReadResult<"list_projects">["items"] = [];
   let cursor: string | null = null;
-  for (let pageNo = 0; pageNo < 10; pageNo++) {
-    const data: any = await get(
+  do {
+    const data: ReadResult<"list_projects"> = await get(
       ctx,
       `/v1/orgs/${org}/projects${query({ limit: 100, cursor })}`,
     );
     items.push(...data.items);
     cursor = data.next_cursor;
-    if (!cursor) break;
-  }
+  } while (cursor);
   return items;
 }
 
@@ -249,15 +304,15 @@ async function route(
 
   if (method === "GET" && url.pathname === "/v1/me") {
     const [me, orgs] = await Promise.all([
-      get(ctx, "/v1/me"),
-      get(ctx, "/v1/orgs"),
+      get<ReadResult<"getProfile">>(ctx, "/v1/me"),
+      get<ReadResult<"listOrganizations">>(ctx, "/v1/orgs"),
     ]);
     return {
-      user: { id: me.id, email: null, is_admin: null }, // the profile has no email or admin flag yet
-      organizations: orgs.items.map((o: any) => ({
+      user: { id: me.id, email: me.email ?? null, is_admin: null },
+      organizations: orgs.items.map((o) => ({
         id: o.id,
         name: o.name,
-        kind: "personal",
+        kind: o.id === me.org_id ? "personal" : null,
         role: String(o.role).toLowerCase(),
       })),
     };
@@ -316,6 +371,30 @@ async function route(
   if (res === "jobs" && id && method === "GET")
     return jobView(await get(ctx, `${base}/jobs/${id}`), true);
 
+  if (
+    res === "recycle-bin" &&
+    (id === "projects" || id === "assets") &&
+    method === "GET"
+  ) {
+    const data = await get(
+      ctx,
+      `${base}/recycle-bin/${id}${query({ cursor: qs.get("cursor"), limit: limitOf(qs) })}`,
+    );
+    return {
+      items: data.items.map(id === "projects" ? projectView : assetView),
+      next_cursor: data.next_cursor,
+    };
+  }
+  if (
+    (res === "projects" || res === "assets") &&
+    id &&
+    sub === "restore" &&
+    method === "POST"
+  ) {
+    await call(ctx, `${base}/${res}/${id}/restore`, { method });
+    return {};
+  }
+
   if (res === "assets") {
     if (!id && method === "GET") {
       if (qs.get("q")) notSupported("Searching clips");
@@ -334,8 +413,15 @@ async function route(
     }
     if (id && !sub && method === "GET")
       return assetView(await get(ctx, `${base}/assets/${id}`));
-    if (id && !sub && method === "PATCH")
-      notSupported("Moving clips between projects");
+    if (id && !sub && method === "PATCH") {
+      if (body?.project_id !== undefined)
+        notSupported("Moving clips between projects");
+      const { data } = await call(ctx, `${base}/assets/${id}`, {
+        method,
+        body: { title: body?.title },
+      });
+      return assetView(data);
+    }
     if (id && !sub && method === "DELETE") {
       await call(ctx, `${base}/assets/${id}`, { method: "DELETE" }); // the backend moves it to its recycle bin
       return { __status: 202, deletion_status: "TRASHED" };
@@ -343,6 +429,10 @@ async function route(
   }
 
   if (res === "projects") {
+    if (id && !sub && method === "DELETE") {
+      await call(ctx, `${base}/projects/${id}`, { method });
+      return {};
+    }
     if (!id && method === "GET") {
       return {
         items: (await allProjects(ctx, org)).map(projectView),

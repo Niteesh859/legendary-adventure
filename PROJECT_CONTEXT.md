@@ -4,7 +4,7 @@
 **Revision:** 2026-12-09 — optional projects, WAV-only storage and 15-day recycle bin
 **Audience:** Codex / coding agents and project developers  
 **Repository starting point:** Empty repository (per team confirmation)  
-**Current assignment:** Phase 4 Gemini TTS initialization approved. See the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).
+**Current assignment:** Sydney dev email persistence, the one-job Gemini smoke and signed-in WAV playback and download are verified. Deployed Phase 4 review and hosted Vercel read-only acceptance remain open. See the [production handoff](PRODUCTION_HANDOFF.md).
 **AWS region:** `ap-southeast-2` — Asia Pacific (Sydney), Australia.
 
 ## 0. Instructions for Codex
@@ -192,9 +192,14 @@ Projects support ACTIVE, ARCHIVED, TRASHED, PURGE_PENDING and DELETED. Assets su
 
 Recycle-bin retention defaults to **15 days**, after which existing Worker maintenance requests irreversible purge. The owner may request earlier purge. Phase 3 implements physical cleanup and automatic expiration. PURGE_PENDING closes restoration. Delete physical objects and confirm cleanup before erasing creative data and tombstoning. Keep financial and versioned HMAC replay evidence. Preserve creative input needed by a retained asset moved elsewhere. No stale publication or restoration after purge.
 
+At job admission, store the original script and style alongside the selected voice, model, and effective generation parameters in a private, immutable job snapshot. Keep the normalized input for execution and canonical replay. Verified purge erases both input fields together.
+
 Use organization-scoped jobs, estimates, history and assets with optional project IDs or filters. Use cursor pagination, consistent authorization and error contracts. The URL endpoint signs the original WAV. The browser plays and downloads WAV directly. Phase 5 evaluates lazy browser-side 128 kbps MP3 conversion, using a Web Worker where appropriate. Verify browser support, licensing, size, quality, memory, mobile performance and time before choosing an encoder. Conversion failure leaves WAV, job state and credits intact.
 
 See [ADR 0003](docs/adr/0003-optional-projects-wav-retention.md) and the [revised task map](docs/phase-2-task-map.md).
+
+For duration-based dialogue, the operator approved text-only limits of 120 estimated seconds per speaker and 540 estimated seconds per job at 550 ms per token, a 540-second measured final WAV limit, and dynamic provider output bounds using 26 estimated audio tokens per second. The customer hold uses ₹5/min and zero buffer. Reserve the greater of the doubled forecast or modeled maximum for each planned call. The same job, queue, Worker and ledger coordinate ordered calls. Refund unusable jobs in full while retaining incurred provider expense, and stop new calls at rate-card expiry or UTC budget rollover. This supersedes the v1 dev pricing and single-provider-call assumptions for the new version only. [Billing protocol](docs/BILLING_PROTOCOL.md) · [ADR 0004](docs/adr/0004-duration-based-tts-dialogue.md)
+
 
 ## 4. Technology stack
 
@@ -328,7 +333,7 @@ Use UUIDs, UTC `timestamptz`, explicit units, migrations and constraints. Bytes 
 | `credit_reservations` | job_id PK with same-org FK, org_id, authorized_amount, settled_amount, RESERVED/SETTLED/RELEASED |
 | `credit_ledger` | id, org_id, job_id nullable (shared reservation identity), kind GRANT/RESERVE/SETTLE/RELEASE/ADJUST, available_delta, reserved_delta, unique operation_key, actor, reason, timestamp; append-only |
 | `projects` | id, org_id, name, lifecycle state and lifecycle timestamps, timestamps; tenant-scoped UUID, tombstone |
-| `jobs` | id, org_id, project_id, requested_by, service, media_type, model, normalized_input (erasable), request_digest (HMAC), digest_key_version, idempotency_key, pricing_version/snapshot, estimate, max_authorized_credits, status, current_attempt_id, execution_token, lease_expires_at, last_dispatch_at, dispatch_retry_after, dispatch_deadline, resolution_deadline (nullable until reconciliation), safe_error_code, timestamps |
+| `jobs` | id, org_id, project_id, requested_by, service, media_type, model, original_input (immutable and erasable), normalized_input (erasable), request_digest (HMAC), digest_key_version, idempotency_key, pricing_version/snapshot, estimate, max_authorized_credits, status, current_attempt_id, execution_token, lease_expires_at, last_dispatch_at, dispatch_retry_after, dispatch_deadline, resolution_deadline (nullable until reconciliation), safe_error_code, timestamps |
 | `job_attempts` | id, org_id, project_id, job_id, provider, model, phase, provider_request_id nullable, result/manifest key, usage JSON, estimated/actual micro-USD, cost status, exposure amount, budget period, failure reason, timestamps |
 | `assets` | id, org_id, project_id, job_id unique, attempt_id, media_type AUDIO, editable title, duration_ms, s3_key, MIME type, bytes, checksum, format metadata, lifecycle state and lifecycle timestamps, timestamps; minimal tombstone |
 | `pricing_rules` | immutable version, service/model, meter/unit, unit_price_micro_usd, fees, credit conversion policy, effective date |
@@ -605,7 +610,7 @@ Initial values are proposals to validate against actual provider durations/quota
 | Resource | Starting configuration |
 |---|---|
 | Lambda API | Node.js 26 ARM64 (`nodejs26.x`), 256–512 MB, timeout below HTTP integration limit (e.g. 20 sec); no AI generation inline |
-| Generation worker | Node.js 26 ARM64 (`nodejs26.x`), 1 GB, 150 sec timeout, 180 sec lease; bounded /tmp, provider timeout leaves WAV verification, upload and settlement margin; benchmark before live enablement |
+| Generation worker | Node.js 26 ARM64 (`nodejs26.x`), 1,024 MB default, 150 sec timeout, 180 sec lease. The Sydney dev baseline and preview may explicitly use 512 MB. Bounded /tmp and provider timeout leave WAV verification, upload and settlement margin. Verify deployed memory before completing live acceptance. |
 | Worker event routing | Same 1 GB worker for main queue, DLQ and schedule; bounded maintenance batches; no other Lambda |
 | SQS Standard | batch size 1, window 0, visibility 900 sec, retention 4 days, maxReceiveCount 5 |
 | DLQ | retention 14 days, visibility 900 sec (same worker timeout), batch size 1/window 0; same worker consumes; no redrive |
@@ -797,12 +802,18 @@ Use the approved local-first architecture in ADR 0002 and LOCAL_DEVELOPMENT.md. 
 
 The initialization baseline and candidate contract are recorded in the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md) and [provider spike record](docs/provider-spikes.md).
 
-- [ ] Authorized provider spike: exact model/endpoint, SDK, paid pricing, rate quotas, output format, usage, timeout, idempotency and recovery; record in `docs/provider-spikes.md`.
-- [ ] Approve credit denomination, multiplier, estimate buffer, refund/unknown cost policy, provider spending cap.
+- [x] Run the authorized provider spike and record the model, endpoint, direct HTTPS transport, published rate card, native WAV, usage, timeout, idempotency, and recovery evidence.
+- [ ] Record the deployed Google project tier and active rate quotas. Verify quota and spending controls for the hosted preview.
+- [x] Record the approved dev credit defaults, refund and unknown-cost behavior, and USD 10 monthly PostgreSQL cap.
+- [ ] Approve commercial credit denomination and multiplier.
 - [x] Implement Gemini TTS adapter and configurable prebuilt voice catalog; validate payload/output, native WAV handling and bounded output.
 - [x] Enable only explicitly validated models; test adapter failure/unknown behavior with mocks.
-- [ ] Persist real usage and cost reconciliation; verify provider costs with authorized controlled calls.
-- [ ] Verify end-to-end API, queue, S3, playback URL and settlement in approved dev environment.
+- [x] Preserve the original generation inputs on each new job and erase them through verified purge.
+- [x] Persist real provider usage and verify rate-card expense accounting in the authorized emulator run.
+- [ ] Verify recording late provider cost evidence after a customer refund. Invoice matching remains deferred at the operator's direction.
+- [x] Verify approved hosted dev API admission, queue execution, private S3 WAV/manifest integrity and credit settlement. [Sydney evidence](docs/phase-4-dev-handoff.md#verified-sydney-one-job-execution)
+- [x] Verify original WAV download from the operator’s signed-in frontend for the completed Sydney job. [Operator evidence](docs/phase-4-dev-handoff.md#verified-sydney-one-job-execution)
+- [x] Verify playback in the browser player for that WAV. [Operator evidence](docs/phase-4-dev-handoff.md#verified-sydney-one-job-execution)
 
 The [local emulator run](docs/plans/phase-4-gemini-tts.md#signed-api-and-emulator-evidence) covers signed admission and replay, queue acknowledgment, PostgreSQL accounting, private WAV and manifest storage, and playback. Operator-approved local credit defaults and published-rate metering were used. Invoice reconciliation is deferred at the operator's direction. Cloud setup, account limits and commercial pricing remain open.
 
@@ -810,10 +821,14 @@ The [local emulator run](docs/plans/phase-4-gemini-tts.md#signed-api-and-emulato
 
 ### Phase 5 — Frontend, admin dashboard and internal beta
 
+The staged Cognito email/password and read-only workspace milestone passed local browser fixtures. Hosted Vercel sign-in and CORS acceptance are pending. The following items cover the full phase.
+
 - [ ] Implement Next.js shell, Cognito Google/email signup/login/logout, password reset and verified sessions.
+- [x] Implement and verify locally the verified Cognito email write by issuer and subject, including existing users with NULL email. See the [production handoff](PRODUCTION_HANDOFF.md#1-persist-verified-cognito-email).
 - [ ] Integrate typed API client, TanStack Query, personal organization context (no switching/invitations UI).
 - [ ] Build TTS form, live estimate, authorization confirmation, generation status polling/history.
 - [ ] Build project creation/selection, flat artifact library, title edits, WAV playback/download, browser MP3 feasibility, recycle bin and credit views.
+- [x] Verify local project archive/unarchive and trash/restore, clip rename and trash/restore, and browser MP3 export in Chromium. [Local evidence](docs/plans/frontend-asset-lifecycle.md#local-evidence)
 - [ ] Build admin user/org management, manual grants, audit, pricing/model controls, jobs/failures and provider cost dashboards.
 - [ ] Deploy Vercel commercial plan with root `frontend/`, correct environment/CORS/callbacks.
 - [ ] Minimal Playwright smoke tests, accessibility basics, error/empty/loading states, mobile/desktop layout.
@@ -924,7 +939,7 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 ### Security, storage and operations
 
-- [ ] Verify Cognito access tokens through deployed API Gateway and confirm Lambda claim propagation during approved cloud acceptance.
+- [x] Verify Cognito access tokens through deployed API Gateway and confirm Lambda claim propagation during approved cloud acceptance.
 - [ ] S3 public access blocked, unauthorized signer requests rejected, direct signed downloads work.
 - [ ] Asset deletion persists across crash and retries; successful asset is not accidentally expired.
 - [ ] Orphan cleanup cannot delete recoverable or finalized output; stale workers cannot resurrect deleted assets.
@@ -942,7 +957,7 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 - [ ] Concurrent project delete vs admission/claim/finalization cannot publish after pending; project delete with any active/reconciling job returns 409 without hiding project.
 - [ ] Oversized output fails and publishes nothing. Terminal failures and duplicate DLQ release credits once.
 - [x] Successful local mock TTS creates one logical asset and one original WAV whose metadata matches the bytes.
-- [ ] Verify this with the approved real TTS provider.
+- [x] Verify this with the approved real TTS provider. The signed emulator run stored one original Gemini WAV and verified the manifest, checksum and download.
 - [x] Recover the verified mock WAV after injected finalization rollback under a fresh fence without inference or a deadline extension.
 - [ ] Stale worker cannot overwrite immutable WAV, finalize partial assets or resurrect deleted objects; late uploads swept as orphans.
 - [x] A presigned local GET returns all original generated WAV bytes.
@@ -993,6 +1008,49 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 | 2026-12-09 | Phase 4 authorized Gemini sample | One HTTP 200 response, 1.900-second native PCM WAV and reported token totals. Digest and audio decode verified. 14 unit tests passed | Native format confirmed for one sample. Actual charge, account quotas, SDK and recovery remain open | Reconcile billing and document the pricing policy |
 | 2026-12-09 | Phase 4 billing observation | Operator reported 7 input, 31 output and USD 0.08 spent. Probe response recorded 7 input and 48 output | Recorded both sources. Neither token count reconciles to USD 0.08 at the published Standard rates | Match the project, Gemini SKU and reporting window before setting the pricing policy |
 | 2026-12-09 | Phase 4 Gemini emulator integration | 17 unit, 35 Phase 3, 2 Phase 2, 1 PostgreSQL baseline and 2 bundle tests passed. Signed API and emulator checks verified one live Gemini job and capped settlement | Local Gemini flow verified and switched off after the paid call. Published-rate metering uses local credit defaults. Invoice matching is deferred | Prepare approved dev infrastructure and acceptance |
+| 2026-12-10 | Phase 4 deployed-dev preparation and independent review | 22 unit, 39 local Phase 3, 2 Phase 2, 1 PostgreSQL baseline, 2 Lambda bundle and 8 CDK checks passed. Independent re-review cleared repository findings | Operator placed the PostgreSQL monthly cap on hold. Deployed acceptance, quotas and metrics remain unverified | Resume the Sydney handoff when the operator lifts the hold |
+| 2026-12-10 | Phase 4 dev budget default | Verified the USD 10 setup and limit-only update in a temporary PostgreSQL table | USD 10 per UTC month approved for deployed dev. Live setup and acceptance remain pending | Apply the cap during the operator's dev setup |
+| 2026-12-10 | Immutable original generation inputs | Migration 0015 applied on PostgreSQL 17.7. 22 unit and 40 Phase 3 tests passed, along with prior backend and emulator checks | New jobs retain exact input and effective parameters. Verified purge clears both input fields and preserves replay | Resume deployed acceptance when separately authorized |
+| 2026-12-10 | Phase 4 repository closeout | Final independent re-review of 0015 and the dev cap found no new blocker. 22 unit, 40 PostgreSQL/emulator, 2 bundle and 8 CDK tests passed. Both templates synthesized offline and the readback commands passed on the existing emulator job | Repository verification complete for current scope. The hosted acceptance gate remains open | Operator deploys Sydney dev and supplies quota, hosted smoke and monitoring evidence |
+| 2026-12-10 | Phase 4 Sydney baseline | 9 CDK assertions, strict synth and live readback passed. `FilmAssets-dev` reached `CREATE_COMPLETE` with a 512 MB Worker. API health returned 200 and tokenless `/v1/me` returned 401 | Queue mappings, maintenance and paid generation disabled. Private bucket verified. Hosted acceptance remains open | Configure the isolated Neon dev branch and runtime settings. Verify 1,024 MB preview eligibility |
+| 2026-12-10 | Phase 4 Sydney database and runtime configuration | Drizzle verified all 16 migration hashes, the USD 10 UTC monthly cap, the restricted pooled login and three KMS-encrypted parameters | No jobs or provider spend. Paid controls and triggers disabled. Lambda-role access and preview eligibility remain open | Verify the approved 1,024 MB Worker preview and hosted configuration |
+| 2026-12-10 | Phase 4 Sydney Worker memory probe | Lambda rejected the authorized 1,024 MB update with a 512 MB ceiling. Readback matched the original Worker revision and returned HTTP 200 from health | Preview deployment remains blocked. Queue mappings, schedule and paid generation disabled | Resume the approved preview when the account accepts 1,024 MB, or review a separately approved memory change |
+| 2026-12-10 | Phase 4 512 MB Sydney preview validation | 10 CDK assertions, strict synth, 22 backend unit, 41 PostgreSQL/emulator integration and 2 bundle tests passed. The largest native WAV fixture settled at 241,140 KiB peak test-process RSS | 512 MB dev preview validated locally. Hosted deployment, Lambda memory and runtime access remain open | Obtain live preview approval and verify the Sydney runtime with paid generation off |
+| 2026-12-10 | Phase 4 hosted 512 MB Sydney preview | CloudFormation `UPDATE_COMPLETE`, health 200, tokenless route 401. Scheduled Worker completed Neon maintenance and S3 inventory at 129 MB and 515.38 ms | Paid controls off, zero jobs and provider expense. Authenticated API and alert delivery remain open | Verify Cognito test users, alerts and quotas before one separately authorized hosted job |
+| 2026-12-10 | Phase 4 hosted browser auth and alert fixes | 10 CDK and 3 bundle checks, strict synth and live AWS update passed. Browser profile 200, preflight 204, ID token and foreign organization 403. CloudWatch published one test alert successfully | Paid controls off. Mailbox receipt and project-specific Gemini quotas pending. Inspected Vercel frontend source from GitHub | Begin staged frontend read-only integration after review. Verify quotas before requesting the hosted paid smoke |
+| 2026-12-10 | Phase 5 staged workspace auth | Frontend lint, formatting, typecheck, OpenAPI drift, production builds and local Cognito/browser CORS fixture passed. Operator confirmed Sydney SNS alert receipt | Stable Vercel alias and hosted OAuth/API/S3 CORS acceptance pending. Paid Gemini disabled | Review the milestone and confirm the stable Vercel origin before applying the operator handoff |
+| 2026-12-10 | Frontend API coverage follow-up | Compared all 28 OpenAPI operations. Fixed project pagination and exact credit display. Chromium covered detail reads, cursors, WAV download and auth/CORS | Hosted acceptance pending. Existing write and admin gaps documented | Review the audit and use the hosted smoke checklist after the approved operator changes |
+| 2026-12-10 | Sydney closeout and paid Gemini handoff | Consolidated AWS and frontend evidence. Checked 20 shell examples and stubbed one-job activation ordering | Active Gemini project quotas, hosted ceiling, paid smoke and final deployed review remain open | Confirm the project limits and one-call ceiling, then execute the selected-job operator runbook |
+| 2026-12-10 | Production Gemini request at USD 0.015 | Six focused ceiling/preview tests passed. Broader provider file exposed two payload assertion failures | Production preview is disabled. The priced 151,552 micro-USD exposure exceeds the requested 15,000 ceiling | Review request assertions and validate a production path and enforceable exposure bound before activation |
+| 2026-12-10 | Accepted dev Gemini ceiling and production baseline guide | Corrected Gemini payload assertions. 43 targeted tests, 10 CDK assertions, strict offline production synth and 23 shell syntax checks passed | One dev job authorized at 151,552 micro-USD. Project quota and operator dispatch pending. Production paid activation requires a reviewed runtime path | Execute the one-job dev runbook and record evidence for deployed review |
+| 2026-12-10 | Read-only production handoff | Traced Cognito email omission and production rollout gates. Reconciled prior test and cloud evidence | Email fix, production migration rehearsal, and hosted acceptance are pending | Start with the verified email path in [PRODUCTION_HANDOFF.md](PRODUCTION_HANDOFF.md) |
+| 2026-12-10 | Profile email and offline production rehearsal | Six UserInfo tests, three PostgreSQL integration cases, browser smoke, 16 migration hashes and strict production synth passed | Hosted grant, email proof, dev paid smoke and production activation remain open | Apply the grant in the verified dev environment and perform operator browser acceptance |
+| 2026-12-10 | Sydney dev email rollout | Scoped grant, API-only CDK deploy, hosted browser profile and Neon NULL-to-email readback passed. ID token and other org returned 403 | Paid controls off. Vercel-origin acceptance remains pending | Continue hosted frontend acceptance and the separately approved paid smoke |
+| 2026-12-10 | Localhost dev Gemini browser admission | Opt-in estimate and confirmed job staging passed a browser fixture, with a returned UUID and idempotency key | Live pricing, selected-job execution and paid settlement remain pending. Hosted read-only rollout stays gated | Follow the [localhost smoke](docs/frontend-auth-handoff.md#stage-one-gemini-tts-smoke-from-localhost) |
+| 2026-12-10 | Sydney dev Gemini pricing enabled | Installed v1 on isolated Neon. Localhost operator quote displayed 2 credits, preflight 204, wallet/budget mismatches zero | Paid controls off. Hosted execution and settlement remain open | Use the guarded one-job runbook |
+| 2026-12-10 | Sydney dev Gemini selected-job smoke | One completed attempt, 3 credits settled, private WAV and manifest checksum verified, 553 micro-USD metered | Paid flags reset. Operator playback, Vercel acceptance and independent deployed review pending | Verify playback and close Phase 4 review |
+
+| 2026-12-11 | Sydney signed-in WAV playback | At local HEAD `bd074b9`, the operator confirmed audible playback and successful download of the existing clip from localhost. Retained offline production template and 16-entry migration journal inspected | Provider tier and quotas, late-cost verification, deployed R7 review, stable Vercel domain and production targets remain open. Commercial Gemini pricing and billing deferred by the operator | Continue local frontend work when edits are specified |
+
+| 2026-12-11 | Frontend asset lifecycle and MP3 | Chromium mock and local API smoke, frontend build/lint/typecheck, 10 PostgreSQL lifecycle and purge checks, and one scheduled Worker/emulator check passed | Five SQL-mock assertions failed against the unchanged backend. Hosted writes and MP3 rollout remain gated | Review browser compatibility and encoder distribution before hosted rollout |
+
+| 2026-12-11 | Second authorized Sydney dev job | One SQS wake-up and one completed attempt. Three credits settled, 44 available and zero held, and 589 micro-USD metered. Both AWS paid controls reset and verified | Operator confirmed playback and WAV download of the second clip. Google billing remains unverified | Continue the open deployed review and hosted acceptance gates |
+
+| 2026-12-11 | Sydney localhost library and MP3 preview | Signed-in browser fixture passed project creation, clip rename and MP3 export with intercepted API calls | Preview requires the registered localhost origin and Sydney dev API. Live browser acceptance and hosted rollout remain open | Verify under the authorized Sydney dev session |
+
+| 2026-12-11 | Speak MP3 download and production library handoff | Operator verified the Sydney localhost library in the frontend and database. Build, lint, typecheck and browser downloads from Speak and Audio clips passed. ffprobe confirmed 128 kbps | Hosted library release needs production route controls and verified scheduled purge with paid generation off. Hosted MP3 needs browser and encoder distribution checks | Review the [production release checks](docs/plans/frontend-asset-lifecycle.md#production-handoff) |
+
+| 2026-12-11 | Speak clip lifecycle | Browser smoke passed rename and trash in Speak, restoration in Audio clips and readback in Speak. Build, lint and typecheck passed | Same Sydney localhost opt-in and production lifecycle release gates apply | Verify during hosted library acceptance |
+
+| 2026-12-11 | Duration-based dialogue planning approval | Recorded the approved billing and measured-output rules, chosen tokenizer path, operational defaults and per-milestone review gate | Exact-model count support, full-payload counting and cap enforcement still need separately scoped evidence | Complete tokenizer feasibility before implementation. Paid canaries require separate approval |
+
+| 2026-12-11 | Non-inference TTS token verification | Approved the 24-turn, 12-call and 60-minute defaults. Exact-model spoken-text counts passed. Native Interactions envelopes were rejected and translated style annotations did not affect the count | Full-payload counting and the 6,963-token admission guard remain unresolved. No inference or AWS access ran | Resolve the input-accounting gate before implementation |
+
+| 2026-12-11 | Duration-based dialogue local checkpoint | Approved full 8,192-input-token exposure model. Independent reviews cleared planning, quote/admission and fenced accounting. Queue recovery and late-cost tests ran in a 76-test local regression | Queue and late-cost review open. Gemini execution and verified final WAV delivery still pending | Clear review, implement Worker media path and verify locally before Sydney dev-preview |
+
+| 2026-12-11 | Dialogue continuation and media adapter | Independent re-review cleared continuation, DLQ and late-cost reconciliation after 79 local tests. Adapter and native WAV primitives passed 38 focused tests | Adapter review pending. Worker storage, assembly, settlement and live gates open | Complete and verify the Worker media path before Sydney dev-preview |
+
+| 2026-12-11 | Dialogue adapter re-review | 39 targeted tests passed after independent metering validation and remaining-frame transport and PCM limits. Re-review cleared both findings | No deployed Worker binding. Storage and final settlement open | Implement fenced checkpoint recovery and verified WAV assembly before local end-to-end acceptance |
 
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
@@ -1021,4 +1079,4 @@ Authoritative references for implementers (selected checks performed 2026-12-07;
 - [AWS Pricing Calculator](https://calculator.aws/) — choose Sydney; no old Mumbai quote substitution.
 - [Serverless Express](https://github.com/CodeGenieApp/serverless-express), [Drizzle docs](https://orm.drizzle.team/docs/overview), [AWS CDK](https://docs.aws.amazon.com/cdk/v2/guide/home.html)
 
-**Immediate next action:** Prepare the approved dev Worker configuration and handoff, then verify cloud behavior after separate authorization. See the [Phase 4 plan](docs/plans/phase-4-gemini-tts.md).
+**Immediate next action:** Complete the local dialogue Worker storage, recovery and final settlement path. Use the [dialogue plan](docs/plans/phase-4-duration-based-tts.md) for dev-preview gates, the frontend handoff for stable Vercel acceptance, and the [production handoff](PRODUCTION_HANDOFF.md) for the separate read-only baseline and paid activation.

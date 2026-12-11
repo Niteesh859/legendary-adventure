@@ -1,9 +1,22 @@
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { ApiError } from "../../common/api-error.js";
+import {
+  dialoguePricing,
+  estimateDialogue,
+  type DialoguePricing,
+} from "../pricing/dialogue-estimate.js";
+import type { DialogueRequest } from "./dialogue.js";
 import { checkedPrice, estimateCredits } from "../pricing/estimate.js";
-import { type AdmissionRequest, type EstimateRequest } from "./contracts.js";
+import {
+  normalizeRequest,
+  type DialogueAdmissionRequest,
+  type AdmissionRequest,
+  type EstimateRequest,
+  type OriginalGenerationInput,
+} from "./contracts.js";
 import {
   equalDigest,
+  dialogueRequestDigest,
   requestDigest,
   type AdmissionSettings,
   type DigestKeys,
@@ -15,7 +28,7 @@ export type AdmissionConfig = {
   digests: DigestKeys;
 };
 
-async function requireActiveProject(
+export async function requireActiveProject(
   db: PoolClient,
   org: string,
   project?: string,
@@ -38,6 +51,7 @@ async function priceRequest(db: PoolClient, request: EstimateRequest) {
      FROM pricing_rules r JOIN pricing_rule_ledger p ON p.pricing_rule_id=r.id
      WHERE r.service=$1 AND r.model=$2 AND r.provider IN ('mock','gemini') AND r.enabled
        AND r.billing_unit='PER_OUTPUT_MINUTE' AND p.created_at <= statement_timestamp()
+       AND (p.estimation_policy->>'schema_version') IS DISTINCT FROM '2'
      ORDER BY p.version DESC LIMIT 1`,
     [request.service, request.model],
   );
@@ -57,11 +71,68 @@ export async function estimateJob(
 export async function admitJob(
   db: PoolClient,
   identity: JobIdentity,
-  request: AdmissionRequest,
+  submitted: AdmissionRequest,
   { digests, settings }: AdmissionConfig,
 ) {
-  const { org, user, key } = identity;
-  // All job transitions affecting admission counts must also take the org lock.
+  const { org } = identity;
+  const request = {
+    ...normalizeRequest(submitted),
+    max_authorized_credits: submitted.max_authorized_credits,
+  };
+  const existing = await replayJob(db, identity, (version) =>
+    requestDigest(digests, version, identity, request),
+  );
+  if (existing) return existing;
+
+  await requireActiveProject(db, org, request.project_id);
+  await requireAdmissionRoom(db, org, settings);
+
+  const { price, quote, snapshot, generationParameters } = await priceRequest(
+    db,
+    request,
+  );
+  await authorizeAdmission(
+    db,
+    price.provider,
+    quote,
+    request.max_authorized_credits,
+  );
+
+  const digest = requestDigest(digests, digests.current, identity, request);
+  const original: OriginalGenerationInput = {
+    schema_version: 1,
+    text: submitted.input.text,
+    style: submitted.input.style ?? null,
+    voice_id: submitted.input.voice_id,
+    model_id: price.model,
+    parameters: generationParameters,
+  };
+  return reserveAdmission(db, identity, {
+    project_id: request.project_id,
+    service: request.service,
+    input: request.input,
+    original,
+    digest,
+    digestVersion: digests.current,
+    price,
+    quote,
+    authorization: request.max_authorized_credits,
+    snapshot,
+    settings,
+  });
+}
+
+type Quote = {
+  estimated_credits: string;
+  max_credits: string;
+  pricing_version: number;
+};
+
+export async function replayJob(
+  db: Pick<Pool, "query">,
+  { org, user, key }: JobIdentity,
+  digestForVersion: (version: number) => string,
+) {
   const existing = (
     await db.query<{
       job_id: string;
@@ -80,12 +151,7 @@ export async function admitJob(
   ).rows[0];
   if (existing) {
     const { request_digest, digest_key_version, ...response } = existing;
-    const digest = requestDigest(
-      digests,
-      digest_key_version,
-      identity,
-      request,
-    );
+    const digest = digestForVersion(digest_key_version);
     if (!equalDigest(request_digest, digest))
       throw new ApiError(
         409,
@@ -101,7 +167,15 @@ export async function admitJob(
     return { response, newlyAccepted: false };
   }
 
-  await requireActiveProject(db, org, request.project_id);
+  return undefined;
+}
+
+// All job transitions affecting admission counts must also take the org lock.
+async function requireAdmissionRoom(
+  db: PoolClient,
+  org: string,
+  settings: AdmissionSettings,
+) {
   const { active, reconciling } = (
     await db.query<{ active: boolean; reconciling: number }>(
       `SELECT EXISTS (SELECT 1 FROM jobs WHERE org_id=$1 AND status IN ('ACCEPTED','PROCESSING')) AS active,
@@ -121,10 +195,24 @@ export async function admitJob(
       "RECONCILING_JOB_LIMIT",
       "Too many jobs are reconciling",
     );
+}
 
-  const { price, quote, snapshot } = await priceRequest(db, request);
+async function authorizeAdmission(
+  db: PoolClient,
+  providerName: "mock" | "gemini",
+  quote: Quote,
+  authorization: string,
+) {
+  await requireProvider(db, providerName);
+  requireCreditAuthorization(quote, authorization);
+}
+
+async function requireProvider(
+  db: PoolClient,
+  providerName: "mock" | "gemini",
+) {
   const provider = await db.query<{ enabled: boolean }>(
-    price.provider === "mock"
+    providerName === "mock"
       ? "SELECT lock_mock_provider() AS enabled"
       : "SELECT lock_generation_provider('gemini') AS enabled",
   );
@@ -134,37 +222,69 @@ export async function admitJob(
       "PROVIDER_UNAVAILABLE",
       "Generation is unavailable",
     );
+}
 
-  if (BigInt(quote.max_credits) > BigInt(request.max_authorized_credits))
+function requireCreditAuthorization(quote: Quote, authorization: string) {
+  if (BigInt(quote.max_credits) > BigInt(authorization))
     throw new ApiError(
       409,
       "ESTIMATE_CHANGED",
       "Current estimate exceeds credit authorization",
       { estimate: quote },
     );
+}
 
-  const digest = requestDigest(digests, digests.current, identity, request);
+async function reserveAdmission(
+  db: PoolClient,
+  { org, user, key }: JobIdentity,
+  {
+    project_id,
+    service,
+    input,
+    original,
+    digest,
+    digestVersion,
+    price,
+    quote,
+    authorization,
+    snapshot,
+    settings,
+  }: {
+    project_id?: string;
+    service: string;
+    input: object;
+    original: object;
+    digest: string;
+    digestVersion: number;
+    price: { id: string; version: number };
+    quote: Quote;
+    authorization: string;
+    snapshot: object;
+    settings: AdmissionSettings;
+  },
+) {
   const { job_id } = (
     await db.query<{ job_id: string }>(
       `INSERT INTO jobs
-       (org_id,project_id,requested_by,service,normalized_input,request_digest,digest_key_version,
+       (org_id,project_id,requested_by,service,normalized_input,original_input,request_digest,digest_key_version,
         idempotency_key,pricing_rule_id,pricing_version,reserved_credits,max_authorized_credits,
         billing_details,dispatch_deadline)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,clock_timestamp()+make_interval(mins => $14))
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,clock_timestamp()+make_interval(mins => $15))
      RETURNING id AS job_id`,
       [
         org,
-        request.project_id ?? null,
+        project_id ?? null,
         user,
-        request.service,
-        request.input,
+        service,
+        input,
+        original,
         digest,
-        digests.current,
+        digestVersion,
         key,
         price.id,
         price.version,
         quote.max_credits,
-        request.max_authorized_credits,
+        authorization,
         snapshot,
         settings.JOB_DISPATCH_DEADLINE_MINUTES,
       ],
@@ -190,4 +310,137 @@ export async function admitJob(
       reserved_credits: quote.max_credits,
     },
   };
+}
+
+export async function readDialoguePrice(
+  db: PoolClient,
+  request: DialogueRequest,
+) {
+  const result = await db.query<{
+    id: string;
+    version: number;
+    estimation_policy: Record<string, unknown>;
+    credits_per_unit: string;
+    output_ms_per_input_token: number;
+  }>(
+    `SELECT r.id, p.version, p.estimation_policy, p.credits_per_unit::text, p.output_ms_per_input_token
+     FROM pricing_rules r JOIN pricing_rule_ledger p ON p.pricing_rule_id=r.id
+     WHERE r.service=$1 AND r.model=$2 AND r.provider='gemini' AND r.enabled
+        AND r.billing_unit='PER_OUTPUT_MINUTE' AND p.created_at <= statement_timestamp()
+        AND p.estimation_policy->>'schema_version'='2'
+     ORDER BY p.version DESC LIMIT 1`,
+    [request.service, request.model],
+  );
+  const row = result.rows[0];
+  const price = dialoguePricing.safeParse(
+    row && {
+      version: row.version,
+      voices: row.estimation_policy.voices,
+      gemini: row.estimation_policy.gemini,
+      limits: row.estimation_policy.limits,
+    },
+  );
+  if (
+    !price.success ||
+    !row ||
+    row.credits_per_unit !== "500" ||
+    row.output_ms_per_input_token !== 550
+  )
+    throw new ApiError(503, "PRICING_UNAVAILABLE", "Pricing is unavailable");
+  return { id: row.id, policy: price.data };
+}
+
+export async function recheckDialoguePrice(
+  db: PoolClient,
+  request: DialogueRequest,
+  previous: { id: string; policy: DialoguePricing },
+) {
+  const current = await readDialoguePrice(db, request);
+  if (
+    current.id !== previous.id ||
+    current.policy.version !== previous.policy.version
+  )
+    throw new ApiError(
+      409,
+      "ESTIMATE_CHANGED",
+      "Pricing changed. Request a fresh quote.",
+    );
+  return current;
+}
+
+export function replayDialogue(
+  db: Pick<Pool, "query">,
+  identity: JobIdentity,
+  request: DialogueAdmissionRequest,
+  digests: DigestKeys,
+) {
+  return replayJob(db, identity, (version) =>
+    dialogueRequestDigest(
+      digests,
+      version,
+      identity,
+      request,
+      request.max_authorized_credits,
+    ),
+  );
+}
+
+export async function admitDialogueJob(
+  db: PoolClient,
+  identity: JobIdentity,
+  submitted: DialogueAdmissionRequest,
+  config: AdmissionConfig,
+  previous: { id: string; policy: DialoguePricing },
+  counts: readonly number[],
+) {
+  const existing = await replayDialogue(
+    db,
+    identity,
+    submitted,
+    config.digests,
+  );
+  if (existing) return existing;
+  await requireActiveProject(
+    db,
+    identity.org,
+    submitted.project_id?.toLowerCase(),
+  );
+  await requireAdmissionRoom(db, identity.org, config.settings);
+  const locked = await db.query<{ enabled: boolean }>(
+    "SELECT lock_dialogue_pricing_rule($1) AS enabled",
+    [previous.id],
+  );
+  if (!locked.rows[0]?.enabled)
+    throw new ApiError(503, "PRICING_UNAVAILABLE", "Pricing is unavailable");
+  await requireProvider(db, "gemini");
+  const { id, policy } = await recheckDialoguePrice(db, submitted, previous);
+  const { quote, snapshot, request } = estimateDialogue(
+    submitted,
+    policy,
+    counts,
+  );
+  requireCreditAuthorization(quote, submitted.max_authorized_credits);
+  return reserveAdmission(db, identity, {
+    project_id: request.project_id,
+    service: request.service,
+    input: request.input,
+    original: {
+      schema_version: 2,
+      input: submitted.input,
+      model_id: submitted.model,
+    },
+    digest: dialogueRequestDigest(
+      config.digests,
+      config.digests.current,
+      identity,
+      request,
+      submitted.max_authorized_credits,
+    ),
+    digestVersion: config.digests.current,
+    price: { id, version: policy.version },
+    quote,
+    authorization: submitted.max_authorized_credits,
+    snapshot,
+    settings: config.settings,
+  });
 }

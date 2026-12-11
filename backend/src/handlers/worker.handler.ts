@@ -36,6 +36,10 @@ import {
   recoverMockExecutions,
   type MockProvider,
 } from "../modules/jobs/mock-execution.js";
+import { repairDialogueJobs } from "../modules/jobs/dialogue-dispatch.js";
+import type { SendGeneration } from "../modules/jobs/dispatch.js";
+import type { Pool } from "pg";
+import { pruneExpiredDialogueCounts } from "../modules/pricing/token-counts.js";
 import { geminiTts } from "../integrations/gemini/tts.js";
 
 const localSend = localGenerationSender("host");
@@ -119,12 +123,26 @@ export function createWorkerHandler(
       ? geminiTts(key, undefined, BigInt(ceiling))
       : undefined;
   },
+  dialogue?: {
+    run: (pool: Pool, jobId: string) => Promise<{ status: string }>;
+    send?: SendGeneration;
+  },
 ) {
   const requireDatabase = async () => {
     const pool = await database();
     if (!pool) throw new Error("Worker database unavailable");
     return pool;
   };
+  async function isDialogueJob(pool: Pool, jobId: string) {
+    return Boolean(
+      (
+        await pool.query(
+          "SELECT 1 FROM jobs WHERE id=$1 AND billing_details->>'schema_version'='2' AND billing_details->>'provider'='gemini'",
+          [jobId],
+        )
+      ).rowCount,
+    );
+  }
   return async (event: unknown) => {
     const environment = process.env.APP_ENV;
     const localMock =
@@ -167,15 +185,17 @@ export function createWorkerHandler(
               deadline,
             ));
           // A pause still allows expiry, reconciliation and cleanup.
-          const repairSend = deployed
+          const dispatchEnabled = deployed
             ? await runtimeParameter("config/live-generation-enabled").then(
-                (flag) =>
-                  flag === "true" ? sendDeployedGeneration : undefined,
-                () => undefined,
+                (flag) => flag === "true",
+                () => false,
               )
-            : config.LOCAL_DISPATCH_ENABLED === "true"
-              ? localSend
-              : undefined;
+            : config.LOCAL_DISPATCH_ENABLED === "true";
+          const repairSend = dispatchEnabled
+            ? deployed
+              ? sendDeployedGeneration
+              : localSend
+            : undefined;
           const result =
             Date.now() < deadline
               ? await repairAcceptedJobs(
@@ -186,6 +206,19 @@ export function createWorkerHandler(
                   deadline,
                 )
               : {};
+          const dialogueRecovery =
+            dialogue && Date.now() < deadline
+              ? await repairDialogueJobs(
+                  pool,
+                  dispatchEnabled ? dialogue.send : undefined,
+                  {
+                    batch: config.DISPATCH_MAINTENANCE_BATCH,
+                    cooldown: config.DISPATCH_COOLDOWN_SECONDS,
+                    reconciliationMinutes: execution.TTS_RECONCILIATION_MINUTES,
+                  },
+                  deadline,
+                )
+              : undefined;
           const purge =
             purgeStore &&
             Date.now() < deadline &&
@@ -208,6 +241,8 @@ export function createWorkerHandler(
             purgeStore &&
             Date.now() < deadline &&
             (await checkWorkspaceInvariants(pool));
+          if (Date.now() < deadline)
+            await pruneExpiredDialogueCounts(pool, deadline);
           const summary = {
             ...result,
             recovery,
@@ -215,6 +250,7 @@ export function createWorkerHandler(
             purge,
             inventory,
             invariants,
+            ...(dialogueRecovery ? { dialogue: dialogueRecovery } : {}),
           };
           console.log(
             JSON.stringify({ event: "dispatch_maintenance", ...summary }),
@@ -227,6 +263,7 @@ export function createWorkerHandler(
                     LedgerMismatch:
                       invariants.wallet_mismatches +
                       invariants.budget_mismatches,
+                    UnknownAttempts: invariants.unknown_attempts,
                   }
                 : {}),
             });
@@ -257,13 +294,19 @@ export function createWorkerHandler(
           }
           let failed = true;
           try {
+            const pool = await requireDatabase();
+            const isDialogue =
+              dialogue && id && (await isDialogueJob(pool, id));
             const { disposition } = (
-              await (
-                await requireDatabase()
-              ).query<{ disposition: string }>(
-                "SELECT resolve_mock_dead_letter($1) AS disposition",
-                [id],
-              )
+              isDialogue
+                ? await pool.query<{ disposition: string }>(
+                    "SELECT resolve_dialogue_dead_letter($1) AS disposition",
+                    [id],
+                  )
+                : await pool.query<{ disposition: string }>(
+                    "SELECT resolve_mock_dead_letter($1) AS disposition",
+                    [id],
+                  )
             ).rows[0];
             failed = false;
             return { status: disposition };
@@ -287,6 +330,8 @@ export function createWorkerHandler(
           const id = jobId(body());
           try {
             const pool = await requireDatabase();
+            if (dialogue && (await isDialogueJob(pool, id)))
+              return await dialogue.run(pool, id);
             const config = mockExecutionSettings(process.env);
             const { rows } = await pool.query<{ provider: string }>(
               "SELECT billing_details->>'provider' AS provider FROM jobs WHERE id=$1 AND status='ACCEPTED'",

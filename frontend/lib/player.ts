@@ -44,18 +44,22 @@ export async function fetchAsset(assetId: string) {
   throw new ApiError("Could not load audio.");
 }
 
+export function downloadBlob(blob: Blob, filename: string) {
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.setAttribute("href", href);
+  a.setAttribute("download", filename);
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10000);
+}
+
 /** Download an asset under a file name, using a URL fetched at click time. */
 export async function downloadAsset(assetId: string, filename: string) {
   try {
     const blob = await (await fetchAsset(assetId)).blob();
-    const href = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.setAttribute("href", href);
-    a.setAttribute("download", filename);
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(href), 10000);
+    downloadBlob(blob, filename);
   } catch (err) {
     errorToast(err, "Could not download this clip.");
   }
