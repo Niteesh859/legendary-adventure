@@ -569,3 +569,27 @@ Release gates before Sydney dev-preview:
 - Inventory SQL on real PostgreSQL
 
 These are recorded in the plan. No AWS access, paid provider call, deployment or push ran.
+
+### 2026-12-11 — Local dialogue completion for frontend testing
+
+Operator decisions:
+- Real Gemini TTS runs only for jobs started with Generate in the local frontend. Tests use the mock provider.
+- Token counting uses countTokens with a conservative fallback.
+- The final WAV is streamed on the server.
+- The local database was reset.
+
+Implemented, using parallel sub-agents with tests written alongside each function:
+- Streamed, checksummed final WAV upload with streamed readback.
+- Migration `0022`, which defers DLQ refunds while stored output can still be checked.
+- Local API dialogue wiring with fallback counting and a first wake from admission.
+- `seed-dialogue` and `worker [--gemini]` commands.
+- Frontend local dialogue support.
+
+Voice names and descriptions were checked against Google's speech-generation page. An independent review found no blockers. Its three minor fixes were applied with new tests.
+
+Final checks passed:
+- Backend unit 922, PostgreSQL 77, integration 191 of 192 (the port-55432 prerequisite).
+- Frontend 43 tests, lint, typecheck and both builds. Infra 10 of 10 and offline synth. No OpenAPI drift.
+- End-to-end local jobs settled 101 and 120 credits from measured frames with zero invariant mismatches.
+
+The local database was reset afterwards, and the local user has 20,000 granted credits. No AWS access, paid Gemini call, deployment or push ran.

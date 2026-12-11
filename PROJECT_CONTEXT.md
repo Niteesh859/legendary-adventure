@@ -1054,6 +1054,8 @@ Keep separate from implementation checklist. Use real PostgreSQL for concurrency
 
 | 2026-12-11 | Dialogue Worker storage, recovery and settlement | Migration 0021, local-only executor and segment purge. 780 unit and 73 PostgreSQL tests passed (29 dialogue), plus typecheck, lint, format and Drizzle checks. Independent review and re-review findings fixed | Deployed Worker unwired. Gates: DLQ refund without storage check, S3 timeout and assembly memory, IAM 403 on missing segments, inventory SQL on real PostgreSQL | Clear release gates, then prepare Sydney dev-preview under separate approval |
 
+| 2026-12-11 | Local dialogue completion | Streamed final WAV, DLQ storage deferral (0022), local API, Worker and frontend dialogue. Backend unit 922, PostgreSQL 77, integration 191/192, frontend 43, infra 10. Two local end-to-end jobs settled from measured frames. Review found no blockers | Paid Gemini runs only via `scripts/local worker --gemini` for frontend-started jobs. Migration rehearsal on a v1 clone, deployed metrics and the paid canary remain | Operator tests dialogue in the local frontend |
+
 After each session, add a row with commit/files, actual command outputs or test counts, incomplete items and next step. Do not claim deployment or test success without evidence. Keep this document aligned with actual repository as decisions evolve; use ADRs for major changes.
 
 ## 21. Reference material and verification

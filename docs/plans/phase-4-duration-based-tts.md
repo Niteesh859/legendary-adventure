@@ -165,5 +165,60 @@ Release gates before Sydney dev-preview:
 
 - The DLQ terminal path refunds without checking storage.
 - Measure the 4-second S3 client timeout against a 26 MB final put, and the memory used by in-memory assembly.
-- Confirm deployed IAM returns 404 for a missing segment. Without `s3:ListBucket` S3 returns 403, which currently throws and retries instead of refunding.
+- The Worker role already has `s3:ListBucket` (`infra/src/platform-stack.ts`), so a missing segment returns 404 and is refunded. Outside the dev preview that grant has an `s3:prefix` condition. The S3 documentation does not say whether that condition still yields 404 on GetObject, so confirm it at deploy time. A 403 retries, so the result is safe either way.
 - The inventory classification SQL is not yet exercised on real PostgreSQL.
+
+## Milestone 3C local completion
+
+Operator decisions:
+- Real Gemini TTS runs only for jobs started with Generate in the local frontend, through `scripts/local worker --gemini`. Every automated test uses the mock provider.
+- Token counting uses Gemini countTokens, which is free and runs no inference. It falls back to a conservative local upper bound, and approximate counts are never cached as real counts.
+- The final WAV is streamed on the server, holding at most one segment at a time.
+- The local database was reset to clear integration-test residue.
+
+Release-gate changes:
+- The final WAV is now streamed with a known length, `IfNoneMatch: "*"` and an S3 SHA-256 checksum. It is verified by a streamed readback. A failed or aborted upload publishes nothing, and the next run restarts from the stored segments.
+- The final upload and readback time out at 4 s plus 1 s per MiB, capped at 60 s.
+- Migration `0022` makes `resolve_dialogue_dead_letter` return `DEFERRED` when stored output can be claimed. The job keeps its hold, and the existing output recovery then checks storage before any refund.
+
+Local enablement:
+- The API turns on dialogue only for `LOCAL_PHASE2` outside Lambda.
+- A new job gets its first wake straight from admission.
+- `scripts/local seed-dialogue` adds the schema 2 price with Gemini's 30 prebuilt voices. Voice names and descriptions were checked against Google's speech-generation page.
+- `scripts/local worker [--gemini]` runs every call and the finalization.
+- The frontend local mode serves a static `gemini-3.8-flash-tts` catalog, sends schema 2 requests, enforces 24 turns and the 16 KiB request limit, and exports MP3 up to 540 s.
+
+Local checks passed:
+- Backend unit tests: 904. Phase 2 and Phase 3 PostgreSQL: 77, including 33 dialogue cases.
+- Integration, run one file at a time: 191 of 192. The one failure needs the separate PostgreSQL on port 55432.
+- Frontend: 43 tests, plus lint, typecheck, Prettier and builds in both Cognito and local mode.
+- Backend typecheck, lint, Prettier, Drizzle and Lambda bundling.
+
+An end-to-end run through the local gateway and mock Worker settled a three-speaker, two-call job:
+- Measured length 290,400 frames (12.1 s), charged 101 credits against a 688-credit approximate-count hold.
+- The downloaded WAV matched the expected 580,844 bytes and format.
+- Maintenance reported zero wallet, budget or attempt mismatches.
+
+An independent review found no blockers. Fixes from that review:
+- A limit error from approximate counts now returns a retryable `TOKEN_COUNT_UNAVAILABLE`, not `MODEL_INPUT_LIMIT`.
+- Segment put and read timeouts scale with object size.
+- The counter key is exported only to the commands that create the API container.
+
+Accepted residual notes:
+- A wrong `original.wav` already in storage blocks settlement until the bounded deadline refund.
+- With `--gemini`, every dialogue job in the local queue uses real Gemini. Only API-created jobs reach the shared local database, because tests use throwaway databases.
+- Store tests use a fake S3 client. Emulator behavior was probed manually: checksum mismatch returns 400, an existing key returns 412, an aborted body creates no object.
+
+After the fixes:
+- Backend unit tests: 922.
+- PostgreSQL: 77. Integration: 191 of 192.
+- A four-speaker local job settled 120 credits with zero invariant mismatches.
+
+Integration tests write into the local database, so reset it before manual frontend testing.
+
+Backend OpenAPI and frontend schema regeneration showed no drift. Infra tests passed 10 of 10, and offline `cdk synth --no-lookups --strict` succeeded.
+
+Remaining before Sydney dev-preview:
+- Migration rehearsal on a v1-populated clone.
+- Deployed metrics.
+- The separately authorized paid canary.
