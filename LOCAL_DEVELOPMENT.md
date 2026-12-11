@@ -186,6 +186,29 @@ The opt-in Worker records deterministic usage and expense, writes a private mono
 
 The Worker uses a 180-second execution lease and a 15-minute reconciliation window by default. The marked local seed creates a synthetic UTC-month budget with a limit of 5,000,000 micro-USD if the row is absent. Repeat `scripts/local seed-pricing` after a UTC month rollover to provision the new local fixture row. Existing limits and unresolved expense carry forward. Provider calls remain local mocks.
 
+## Local dialogue
+
+Multi-speaker (schema 2) dialogue runs on the local stack only. Optionally create `backend/.env` (ignored by git, never commit it):
+
+```bash
+GEMINI_API_KEY=<your key>
+# Optional: a separate key used only for countTokens.
+# GEMINI_COUNT_API_KEY=<counter key>
+```
+
+```bash
+LOCAL_DISPATCH_ENABLED=true scripts/local restart-api   # rebuild bundles, recreate the API with the counter key
+scripts/local seed-dialogue                              # idempotent schema 2 Gemini pricing, voices, Gemini switch on
+scripts/local worker                                     # mock provider; Ctrl-C stops it
+scripts/local worker --gemini                            # real Gemini TTS from backend/.env, for jobs you start
+```
+
+- The API counts spoken tokens with Gemini `countTokens`, which is free and runs no inference. It uses `GEMINI_COUNT_API_KEY`, falling back to `GEMINI_API_KEY` locally. Deployed environments must use a separate counter credential. Without a key, or when Google is unreachable or the call fails or times out, the API uses an approximation: the turn's UTF-8 byte length plus 8. This over-counts, so quotes and reservations run high and long dialogues hit the 981-token limit sooner. Approximate counts are cached under their own revision or not at all. They are never stored as real counts.
+- `scripts/local worker` polls the generation queue and DLQ and runs maintenance every 30 seconds until stopped. A dialogue needs one queue message per provider call plus one for its output. It defaults to the network-free mock provider. With `--gemini` (or `LOCAL_DIALOGUE_PROVIDER=gemini`), it calls Gemini TTS for each dialogue job that reaches the queue. Each job is capped at `LOCAL_DIALOGUE_MAX_MICRO_USD`, which defaults to 5,000,000. The key is never logged.
+- The voices are Gemini's prebuilt voice names with their official casing, for example `Kore`, `Puck` and `Zephyr`.
+- `pnpm --dir backend test:integration` writes test users and jobs into this local database. Run `scripts/local reset` before manual frontend testing afterwards. Then run `seed-dialogue` again, make your local user an admin with `bootstrap-admin <user id>`, and grant credits with `POST /v1/admin/orgs/{orgId}/credits/grants`.
+- Start the frontend against the local stack without editing `frontend/.env`: `NEXT_PUBLIC_AUTH_MODE=local NEXT_PUBLIC_API_URL=http://127.0.0.1:5001 NEXT_PUBLIC_DEV_TTS_PREVIEW=false pnpm --dir frontend dev`, then open `http://localhost:3000`.
+
 ## What the tests establish
 
 - Native local verification passed with PostgreSQL 17.7, the pinned AWS Emulator, actual API and Worker bundles, signed JWTs, FFmpeg and the full start, seed, reset and shutdown lifecycle.

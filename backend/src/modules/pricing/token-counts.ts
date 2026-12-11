@@ -25,6 +25,11 @@ export async function countDialogueTurns(
   keys: DigestKeys,
   count: SpokenTokenCounter,
   settings: TokenCountSettings,
+  // Local use only: an upper-bound estimate used when the counter fails.
+  // Its results are never written to the cache.
+  fallback?: (text: string) => number,
+  // Called when any turn's count came from the fallback.
+  onApproximate?: () => void,
 ) {
   const key = keys.keys.get(keys.current);
   if (!key || key.length < 32) throw unavailable();
@@ -87,6 +92,7 @@ export async function countDialogueTurns(
     AbortSignal.timeout(settings.timeoutMs),
   ]);
   let next = 0;
+  const counted = new Set<string>();
   let onAbort: () => void = () => {};
   const deadline = new Promise<never>((_resolve, reject) => {
     onAbort = () => reject(unavailable());
@@ -105,6 +111,7 @@ export async function countDialogueTurns(
             if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > 8192)
               throw unavailable();
             counts.set(digest, tokens);
+            counted.add(digest);
           }
         },
       ),
@@ -112,23 +119,34 @@ export async function countDialogueTurns(
     await Promise.race([workers, deadline]);
   } catch {
     abort.abort();
-    throw unavailable();
+    if (!fallback) throw unavailable();
+    for (const [digest, text] of missing)
+      if (!counted.has(digest)) counts.set(digest, fallback(text));
+    onApproximate?.();
+    console.log(
+      JSON.stringify({
+        event: "token_count_approximated",
+        turns: missing.length - counted.size,
+      }),
+    );
   } finally {
     signal.removeEventListener("abort", onAbort);
   }
-  await pool.query(
-    `INSERT INTO tts_token_counts (org_id, digest, tokens, expires_at)
+  const fresh = missing.filter(([digest]) => counted.has(digest));
+  if (fresh.length)
+    await pool.query(
+      `INSERT INTO tts_token_counts (org_id, digest, tokens, expires_at)
      SELECT $1, m.digest, m.tokens, statement_timestamp() + make_interval(secs => $4)
      FROM unnest($2::text[], $3::integer[]) AS m(digest, tokens) ORDER BY m.digest
      ON CONFLICT (org_id, digest) DO UPDATE SET tokens=EXCLUDED.tokens, expires_at=EXCLUDED.expires_at
      WHERE tts_token_counts.expires_at <= statement_timestamp()`,
-    [
-      org,
-      missing.map(([digest]) => digest),
-      missing.map(([digest]) => counts.get(digest)),
-      settings.ttlSeconds,
-    ],
-  );
+      [
+        org,
+        fresh.map(([digest]) => digest),
+        fresh.map(([digest]) => counts.get(digest)),
+        settings.ttlSeconds,
+      ],
+    );
   // Keep active tenants' expired rows from piling up between maintenance runs.
   await pruneExpiredDialogueCounts(pool, Date.now() + 1_000, org);
   return digests.map((digest) => counts.get(digest)!);

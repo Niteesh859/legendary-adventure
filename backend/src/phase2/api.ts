@@ -299,11 +299,21 @@ async function assetAction(
 export type Phase2Dependencies = {
   pool?: Pool;
   database?: () => Promise<Pool | undefined>;
-  dispatch?: (pool: Pool, org: string, job: string) => Promise<void>;
+  /** `kind` is passed only for dialogue (schema 2) admissions. */
+  dispatch?: (
+    pool: Pool,
+    org: string,
+    job: string,
+    kind?: "dialogue",
+  ) => Promise<void>;
   admission?: () => Promise<AdmissionConfig | undefined>;
   dialogue?: {
     count: SpokenTokenCounter;
     settings: TokenCountSettings;
+    /** Local only: an uncached upper-bound count used when `count` fails. */
+    fallback?: (text: string) => number;
+    /** Every count is an upper-bound approximation (no counter key). */
+    approximate?: boolean;
     executionReady?: boolean;
   };
   signWav?: (key: string) => Promise<string>;
@@ -313,6 +323,32 @@ export type Phase2Dependencies = {
   clientId: string;
   scope: string;
 };
+
+/**
+ * An approximate (upper-bound) count can exceed the model limits for a script
+ * whose real count fits. Report that as a temporary counting failure, not as a
+ * script that is too long.
+ */
+export async function approximateLimit<T>(
+  approximate: boolean,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (
+      approximate &&
+      error instanceof ApiError &&
+      error.code === "MODEL_INPUT_LIMIT"
+    )
+      throw new ApiError(
+        503,
+        "TOKEN_COUNT_UNAVAILABLE",
+        "Could not measure this script's speech length exactly. Try again, or shorten the script.",
+      );
+    throw error;
+  }
+}
 
 export function phase2(options: Phase2Dependencies) {
   const router = Router();
@@ -440,6 +476,7 @@ export function phase2(options: Phase2Dependencies) {
         const price = await readDialoguePrice(db, input);
         return { price, request: countableDialogue(input, price.policy) };
       });
+      let approximate = dialogue.approximate === true;
       const counts = await countDialogueTurns(
         res.locals.pool,
         res.locals.org,
@@ -447,18 +484,22 @@ export function phase2(options: Phase2Dependencies) {
         config.digests,
         dialogue.count,
         dialogue.settings,
+        dialogue.fallback,
+        () => (approximate = true),
       );
       res.json(
-        await mutation(res.locals, async (db, org) => {
-          await requireActiveProject(db, org, prepared.request.project_id);
-          const current = await recheckDialoguePrice(
-            db,
-            prepared.request,
-            prepared.price,
-          );
-          return estimateDialogue(prepared.request, current.policy, counts)
-            .quote;
-        }),
+        await approximateLimit(approximate, () =>
+          mutation(res.locals, async (db, org) => {
+            await requireActiveProject(db, org, prepared.request.project_id);
+            const current = await recheckDialoguePrice(
+              db,
+              prepared.request,
+              prepared.price,
+            );
+            return estimateDialogue(prepared.request, current.policy, counts)
+              .quote;
+          }),
+        ),
       );
       return;
     }
@@ -514,6 +555,7 @@ export function phase2(options: Phase2Dependencies) {
       });
       if (preflight.kind === "replay") result = preflight.result;
       else {
+        let approximate = preflight.dialogue.approximate === true;
         const counts = await countDialogueTurns(
           res.locals.pool,
           identity.org,
@@ -521,15 +563,19 @@ export function phase2(options: Phase2Dependencies) {
           config.digests,
           preflight.dialogue.count,
           preflight.dialogue.settings,
+          preflight.dialogue.fallback,
+          () => (approximate = true),
         );
-        result = await mutation(res.locals, (db) =>
-          admitDialogueJob(
-            db,
-            identity,
-            input,
-            config,
-            preflight.price,
-            counts,
+        result = await approximateLimit(approximate, () =>
+          mutation(res.locals, (db) =>
+            admitDialogueJob(
+              db,
+              identity,
+              input,
+              config,
+              preflight.price,
+              counts,
+            ),
           ),
         );
       }
@@ -540,11 +586,14 @@ export function phase2(options: Phase2Dependencies) {
     }
     if (result.newlyAccepted && options.dispatch) {
       try {
-        await options.dispatch(
+        const target = [
           res.locals.pool as Pool,
-          res.locals.org,
+          res.locals.org as string,
           result.response.job_id,
-        );
+        ] as const;
+        await (request.kind === "dialogue"
+          ? options.dispatch(...target, "dialogue")
+          : options.dispatch(...target));
       } catch {
         // The durable admission succeeded. Maintenance owns delivery repair.
         console.log(

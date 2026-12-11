@@ -40,8 +40,11 @@ import { repairDialogueJobs } from "../modules/jobs/dialogue-dispatch.js";
 import type { SendGeneration } from "../modules/jobs/dispatch.js";
 import type { Pool } from "pg";
 import { pruneExpiredDialogueCounts } from "../modules/pricing/token-counts.js";
-import { geminiTts } from "../integrations/gemini/tts.js";
-import { dialogueExecutor } from "../modules/jobs/dialogue-execution.js";
+import { geminiDialogueTts, geminiTts } from "../integrations/gemini/tts.js";
+import {
+  dialogueExecutor,
+  type DialogueProvider,
+} from "../modules/jobs/dialogue-execution.js";
 import { mockDialogueProvider } from "../modules/jobs/dialogue-mock-provider.js";
 
 const localSend = localGenerationSender("host");
@@ -395,8 +398,25 @@ export function createWorkerHandler(
   };
 }
 
-// Local mock dialogue execution only. The deployed Worker has no dialogue executor.
-export function localMockDialogue(env: NodeJS.ProcessEnv = process.env) {
+/**
+ * The local dialogue provider: the network-free mock unless the developer
+ * opted in with LOCAL_DIALOGUE_PROVIDER=gemini and supplied GEMINI_API_KEY.
+ */
+export function localDialogueProvider(
+  env: NodeJS.ProcessEnv,
+  gemini: (key: string) => DialogueProvider = geminiDialogueTts,
+): DialogueProvider {
+  const key = env.GEMINI_API_KEY;
+  return env.LOCAL_DIALOGUE_PROVIDER === "gemini" && key
+    ? gemini(key)
+    : mockDialogueProvider;
+}
+
+// Local dialogue execution only. The deployed Worker has no dialogue executor.
+export function localMockDialogue(
+  env: NodeJS.ProcessEnv = process.env,
+  gemini?: (key: string) => DialogueProvider,
+) {
   const ceiling = env.LOCAL_DIALOGUE_MAX_MICRO_USD ?? "5000000";
   if (
     deployedDevPreview(env) ||
@@ -408,11 +428,12 @@ export function localMockDialogue(env: NodeJS.ProcessEnv = process.env) {
     !/^[1-9][0-9]{0,18}$/.test(ceiling)
   )
     return undefined;
+  const provider = localDialogueProvider(env, gemini);
   return {
     run: (pool: Pool, id: string) => {
       const execution = mockExecutionSettings(env);
       return dialogueExecutor({
-        provider: mockDialogueProvider,
+        provider,
         openStore: localOutputStore,
         send: localSend,
         settings: {

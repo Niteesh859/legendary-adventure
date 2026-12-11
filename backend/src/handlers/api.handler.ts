@@ -9,7 +9,7 @@ import { createPool } from "../database/client.js";
 
 import type { AdmissionConfig } from "../modules/jobs/admission.js";
 import { admissionSettings } from "../modules/jobs/replay.js";
-import { dispatchAcceptedJob } from "../modules/jobs/dispatch.js";
+import { dispatchAdmittedJob } from "../modules/jobs/admitted-dispatch.js";
 import { dispatchSettings } from "../modules/jobs/dispatch-settings.js";
 import {
   localGenerationSender,
@@ -20,6 +20,7 @@ import {
   deployedPool,
   runtimeParameter,
 } from "../integrations/aws/runtime-settings.js";
+import { localDialogue } from "../integrations/gemini/local-count.js";
 
 const localKeys = z.object({
   current: z.number().int().positive().max(2_147_483_647),
@@ -88,19 +89,23 @@ const proxy = serverlessExpress({
     signWav,
     resolveEmail: cognitoEmail(process.env.COGNITO_DOMAIN),
     admission: openAdmission,
-    dispatch: async (pool, org_id, job_id) => {
+    dialogue: localDialogue(process.env),
+    dispatch: async (pool, org_id, job_id, kind) => {
       const deployed = deployedDevPreview();
+      // Only the local Worker runs dialogue jobs.
+      if (kind === "dialogue" && deployed) return;
       const local =
         process.env.LOCAL_PHASE2 === "true" &&
         !process.env.AWS_LAMBDA_FUNCTION_NAME;
       if (!deployed && !local) return;
       const config = dispatchSettings(process.env);
       if (!deployed && config.LOCAL_DISPATCH_ENABLED !== "true") return;
-      const outcome = await dispatchAcceptedJob(
+      const outcome = await dispatchAdmittedJob(
         pool,
         { org_id, job_id },
         deployed ? sendDeployedGeneration : sendGeneration,
         config.DISPATCH_COOLDOWN_SECONDS,
+        kind,
       );
       if (outcome === "deferred") throw new Error("Generation send deferred");
     },
