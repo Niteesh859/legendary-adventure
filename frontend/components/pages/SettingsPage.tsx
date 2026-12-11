@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorText, fmtCredits } from "@/lib/api";
 import { emit, useOn } from "@/lib/bus";
 import { signOut } from "@/lib/auth";
-import { SUPPORTS } from "@/lib/config";
+import { SUPPORTS, devTtsPreview } from "@/lib/config";
 import {
   LEDGER_LABELS,
   NO_CREDITS,
@@ -537,6 +537,7 @@ function JobDetails({ j, onReuse }: { j: any; onReuse: (id: string) => void }) {
   return (
     <>
       <dl className="usage job-facts">
+        {devTtsPreview() && row("Job ID", j.id)}
         {row("Status", STATUS_LABELS[j.status] || j.status)}
         {row("Service", SERVICE_LABELS[j.service] || j.service)}
         {j.voices ? (

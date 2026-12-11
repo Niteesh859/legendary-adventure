@@ -51,6 +51,7 @@ const configSchema = z
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
+    workerMemoryMb: z.enum(["512", "1024"]).default("1024").transform(Number),
     workerReservedConcurrency: z.coerce.number().int().min(6).optional(),
   })
   .superRefine((config, ctx) => {
@@ -76,6 +77,17 @@ const configSchema = z
         code: "custom",
         path: ["phase4DevPreview"],
         message: "Phase 4 preview requires an explicit dev account",
+      });
+    }
+    if (
+      config.workerMemoryMb === 512 &&
+      (config.stage !== "dev" || !config.account || config.maintenanceSmoke)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["workerMemoryMb"],
+        message:
+          "512 MB is only supported for an explicit dev account without the maintenance wiring smoke",
       });
     }
     if (config.stage === "prod") {
@@ -132,6 +144,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
     githubRepo: env.FILM_ASSETS_GITHUB_REPO,
     maintenanceSmoke: env.FILM_ASSETS_MAINTENANCE_SMOKE,
     phase4DevPreview: env.FILM_ASSETS_PHASE4_DEV_PREVIEW,
+    workerMemoryMb: env.FILM_ASSETS_WORKER_MEMORY_MB,
     workerReservedConcurrency: env.FILM_ASSETS_WORKER_RESERVED_CONCURRENCY,
   });
   const frontendOrigin = config.frontendOrigin ?? "http://localhost:3000";

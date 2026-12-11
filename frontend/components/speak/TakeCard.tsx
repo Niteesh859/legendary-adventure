@@ -7,6 +7,8 @@ import { fmtSeconds, fullTime, relTime } from "@/lib/format";
 import { downloadAsset } from "@/lib/player";
 import { describeVoices } from "@/lib/voices";
 import Player from "@/components/Player";
+import ClipActionsMenu from "@/components/ClipActionsMenu";
+import Mp3DownloadButton from "@/components/Mp3DownloadButton";
 import TokenText from "@/components/TokenText";
 import { FadedText, Icon, cx, fade } from "@/components/ui";
 
@@ -21,6 +23,7 @@ export default function TakeCard({
 }) {
   const isDialogue = (t.voices || []).length > 1;
   const active = t.deletion_status === "ACTIVE";
+  const file = `adcuesta-take-${t.id.slice(0, 8)}`;
   const noDetails = !SUPPORTS.jobDetails;
   return (
     <article className={`take ${fresh ? "fresh" : ""}`}>
@@ -47,15 +50,16 @@ export default function TakeCard({
       ) : (
         <span className="pill">Deleted</span>
       )}
-      {t.summary ? (
+      {t.title && <strong className="take-text">{t.title}</strong>}
+      {t.summary && t.summary !== t.title ? (
         <TokenText text={t.summary} className="take-text" title={t.summary} />
-      ) : (
+      ) : !t.title ? (
         <FadedText
           text="Script not available yet"
           as="p"
           className="take-text"
         />
-      )}
+      ) : null}
       <div className="take-actions">
         <span className="facts">{fmtSeconds(t.duration_ms / 1000)}</span>
         <button
@@ -74,14 +78,16 @@ export default function TakeCard({
             type="button"
             className="btn btn-sm btn-quiet"
             title="Download WAV"
-            onClick={() =>
-              downloadAsset(t.id, `adcuesta-take-${t.id.slice(0, 8)}.wav`)
-            }
+            onClick={() => downloadAsset(t.id, `${file}.wav`)}
           >
             <Icon name="download" />
             WAV
           </button>
         ) : null}
+        {active && (
+          <Mp3DownloadButton assetId={t.id} filename={`${file}.mp3`} />
+        )}
+        {active && <ClipActionsMenu clip={t} />}
       </div>
     </article>
   );

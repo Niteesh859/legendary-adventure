@@ -2,6 +2,7 @@ import { Duration, type Stack } from "aws-cdk-lib";
 import * as cw from "aws-cdk-lib/aws-cloudwatch";
 import { SnsAction } from "aws-cdk-lib/aws-cloudwatch-actions";
 import type { HttpApi } from "aws-cdk-lib/aws-apigatewayv2";
+import * as iam from "aws-cdk-lib/aws-iam";
 import type { Function } from "aws-cdk-lib/aws-lambda";
 import type { Topic } from "aws-cdk-lib/aws-sns";
 import type { Queue } from "aws-cdk-lib/aws-sqs";
@@ -31,6 +32,7 @@ export function configureMonitoring(
   },
 ) {
   const minute = Duration.minutes(1);
+  const alarmArns: string[] = [];
   const alarm = (
     id: string,
     metric: cw.IMetric,
@@ -50,6 +52,7 @@ export function configureMonitoring(
       actionsEnabled: !heartbeat || maintenanceActive,
     });
     rule.addAlarmAction(new SnsAction(topic));
+    alarmArns.push(rule.alarmArn);
   };
   for (const [id, fn] of [
     ["Api", api],
@@ -132,5 +135,16 @@ export function configureMonitoring(
     }),
     1,
     true,
+  );
+  topic.addToResourcePolicy(
+    new iam.PolicyStatement({
+      principals: [new iam.ServicePrincipal("cloudwatch.amazonaws.com")],
+      actions: ["sns:Publish"],
+      resources: [topic.topicArn],
+      conditions: {
+        StringEquals: { "aws:SourceAccount": stack.account },
+        ArnEquals: { "aws:SourceArn": alarmArns },
+      },
+    }),
   );
 }

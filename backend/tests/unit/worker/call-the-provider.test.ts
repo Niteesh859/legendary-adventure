@@ -40,7 +40,6 @@ import {
   track,
   transport,
   useQueueClock,
-  valuesOfKey,
 } from "../helpers/worker-queue.helpers.js";
 import type { QueueWorld, Settled } from "../helpers/worker-queue.helpers.js";
 
@@ -182,11 +181,9 @@ describe("Call the provider: the Gemini adapter", () => {
       .toBe(true);
     expect.soft(hasString(body, TEXT), "text").toBe(true);
     expect.soft(hasString(body, "Kore"), "voice").toBe(true);
-    // Settled against Google's speech-generation guide (Interactions API):
-    // response_format is an object, and "audio/wav" is its mime_type.
-    expect
-      .soft(valuesOfKey(body, "response_format"), "response_format")
-      .toEqual([{ type: "audio", mime_type: "audio/wav" }]);
+    expect.soft(body).toMatchObject({
+      response_format: { type: "audio", mime_type: "audio/wav" },
+    });
     expect
       .soft(hasKeyValue(body, "max_output_tokens", 250), "max_output_tokens")
       .toBe(true);
@@ -203,19 +200,22 @@ describe("Call the provider: the Gemini adapter", () => {
 
     expect(requestCount()).toBe(1);
     const body = JSON.parse(view().body) as unknown;
-    // Settled against Google's speech-generation guide (Interactions API):
-    // the style is a speech_metadata annotation on the text part, not a
-    // top-level speech_metadata key.
-    const parts = valuesOfKey(body, "content").flat() as {
-      text?: unknown;
-      annotations?: unknown;
-    }[];
-    const textPart = parts.find((part) => part.text === TEXT);
-    expect(textPart, `no text part in ${JSON.stringify(body)}`).toBeDefined();
-    expect(textPart?.annotations).toEqual([
-      { type: "speech_metadata", style: "Warm and slow." },
-    ]);
-    expect(valuesOfKey(body, "speech_metadata")).toEqual([]);
+    expect(body).toMatchObject({
+      input: [
+        {
+          type: "user_input",
+          content: [
+            {
+              type: "text",
+              text: TEXT,
+              annotations: [
+                { type: "speech_metadata", style: "Warm and slow." },
+              ],
+            },
+          ],
+        },
+      ],
+    });
   });
 
   it("CP-05 maps a rejected key (401) to credential_error", async () => {

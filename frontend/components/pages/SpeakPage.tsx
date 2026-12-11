@@ -12,7 +12,13 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { SUPPORTS } from "@/lib/config";
+import {
+  DEV_TTS_MODEL,
+  DEV_TTS_VOICE,
+  canEditLibrary,
+  SUPPORTS,
+  devTtsPreview,
+} from "@/lib/config";
 import { emit, useOn } from "@/lib/bus";
 import { api, errorText, fmtCredits, newKey } from "@/lib/api";
 import { orgPath } from "@/lib/org";
@@ -102,15 +108,19 @@ export default function SpeakPage({ active }: { active: boolean }) {
   const busyRef = useRef(false);
   const [tracked, setTracked] = useState<Map<string, any>>(() => new Map()); // job id -> job, this org's unfinished jobs
   const [takes, setTakes] = useState<Takes>(null);
+  const takesRequest = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
 
   // ---------------------------------------------------------------------------
   // Model and limits
 
+  const preview = devTtsPreview();
   const models = getModels("tts");
-  const model: string | null = models.some((m) => m.id === s.model)
-    ? s.model
-    : models[0]?.id || null;
+  const model: string | null = preview
+    ? DEV_TTS_MODEL
+    : models.some((m) => m.id === s.model)
+      ? s.model
+      : models[0]?.id || null;
   const limits = limitsFor(model);
 
   // Saved speakers and model for this user and org.
@@ -392,7 +402,19 @@ export default function SpeakPage({ active }: { active: boolean }) {
 
   const chars = scriptChars(s);
   const tooLong = chars > limits.max_chars;
-  const req = estimateInput(s, model);
+  const request = estimateInput(
+    preview
+      ? {
+          ...s,
+          speakers: s.speakers.map((speaker) => ({
+            ...speaker,
+            voice: DEV_TTS_VOICE,
+          })),
+        }
+      : s,
+    model,
+  );
+  const req = request && { ...request, project_id: getCurrentProject() };
   const key = req ? JSON.stringify(req) : null;
   const est = estimate && estimate.key === key ? estimate.data : null;
   const estimateFailed = Boolean(estimateError && estimateError.key === key);
@@ -417,13 +439,13 @@ export default function SpeakPage({ active }: { active: boolean }) {
         setEstimateError(null);
       } catch (err: any) {
         // Show why there is no price. A dropped connection or an expired session is retried on the next edit.
-        if (!["NETWORK_ERROR", "UNAUTHENTICATED"].includes(err.code))
+        if (preview || !["NETWORK_ERROR", "UNAUTHENTICATED"].includes(err.code))
           setEstimateError({ key, message: errorText(err) });
       }
       setEstimateRound((n) => n + 1);
     }, 600);
     return () => clearTimeout(timer);
-  }, [key, wantEstimate, estimateRound]);
+  }, [key, wantEstimate, estimateRound, preview]);
 
   async function fetchEstimate() {
     if (!key) return null;
@@ -457,7 +479,6 @@ export default function SpeakPage({ active }: { active: boolean }) {
       );
     return {
       ...req,
-      project_id: getCurrentProject(),
       max_authorized_credits: maxCredits,
     };
   }
@@ -481,7 +502,13 @@ export default function SpeakPage({ active }: { active: boolean }) {
   }
 
   async function generate() {
-    if (busyRef.current || activeJob || noCredits) return;
+    if (
+      busyRef.current ||
+      activeJob ||
+      noCredits ||
+      (!preview && !SUPPORTS.catalog)
+    )
+      return;
     setError(null);
     try {
       buildPayload("0");
@@ -492,6 +519,16 @@ export default function SpeakPage({ active }: { active: boolean }) {
     setBusy(true);
     try {
       const est = await fetchEstimate();
+      if (
+        preview &&
+        !(await confirmDialog({
+          title: "Queue a dev TTS job?",
+          text: `Reserve up to ${fmtCredits(est.maximum_credits)} credits. The operator must approve this job for Gemini execution.`,
+          ok: "Queue job",
+          tone: "primary",
+        }))
+      )
+        return;
       let res;
       try {
         res = await submit(est.maximum_credits, newKey());
@@ -502,6 +539,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
           title: "The price changed",
           text: `This now needs up to ${fmtCredits(fresh.maximum_credits)} credits. Generate anyway?`,
           ok: "Generate",
+          tone: "primary",
         });
         if (!ok) return;
         res = await submit(fresh.maximum_credits, newKey());
@@ -590,13 +628,15 @@ export default function SpeakPage({ active }: { active: boolean }) {
       activeJob.status === "ACCEPTED"
         ? "Queued…"
         : `Generating… ${secondsSince(activeJob.created_at)} s`;
-  const noCatalog = !SUPPORTS.catalog; // no model to generate with
+  const noCatalog = !SUPPORTS.catalog && !preview;
   const submitDisabled =
     busy || Boolean(activeJob) || noCredits || !model || noCatalog;
 
   // The line above the Generate button follows the org's jobs.
   const notes: string[] = [];
-  if (activeJob && !busy)
+  if (preview && activeJob?.status === "ACCEPTED") {
+    notes.push(`Dev job ID: ${activeJob.id}`);
+  } else if (activeJob && !busy)
     notes.push(
       "A generation is running in this workspace. You can start another when it finishes.",
     );
@@ -615,14 +655,16 @@ export default function SpeakPage({ active }: { active: boolean }) {
   async function loadTakes({
     autoplay = null,
   }: { autoplay?: string | null } = {}) {
+    const request = ++takesRequest.current;
     const project = getCurrentProject();
     try {
       const qs = new URLSearchParams({ service: "tts", limit: "30" });
       if (project) qs.set("project_id", project);
       const { items } = await api(orgPath(`/assets?${qs}`));
-      setTakes({ items, autoplay });
+      if (request === takesRequest.current) setTakes({ items, autoplay });
     } catch (err) {
-      setTakes({ error: `Could not load takes: ${errorText(err)}` });
+      if (request === takesRequest.current)
+        setTakes({ error: `Could not load takes: ${errorText(err)}` });
     }
   }
 
@@ -688,6 +730,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
     loadTakes();
   });
   useOn("clips-moved", () => loadTakes());
+  useOn("clips-changed", () => loadTakes());
   useOn("voices", () => commit((prev) => prev)); // voice names and avatars follow the voice lists
   useOn("use-voice", (v) => {
     // Give the voice to the first speaker; with one speaker that is the whole script.
@@ -765,7 +808,7 @@ export default function SpeakPage({ active }: { active: boolean }) {
                 {p.name}
               </option>
             ))}
-            <option value="new">New project…</option>
+            {canEditLibrary() && <option value="new">New project…</option>}
           </select>
         </div>
       </header>
@@ -913,10 +956,16 @@ export default function SpeakPage({ active }: { active: boolean }) {
           </div>
 
           <div className="composer-foot">
-            <label className="sr-only" htmlFor="speak-model">
-              Model
-            </label>
-            {SUPPORTS.catalog ? (
+            {!preview && (
+              <label className="sr-only" htmlFor="speak-model">
+                Model
+              </label>
+            )}
+            {preview ? (
+              <p id="speak-model" className="hint">
+                Gemini 3.8 Flash TTS · Kore
+              </p>
+            ) : SUPPORTS.catalog ? (
               <select
                 className="select"
                 id="speak-model"

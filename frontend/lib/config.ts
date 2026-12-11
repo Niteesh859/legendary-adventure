@@ -12,6 +12,20 @@ export const AUTH_MODE: AuthMode =
   mode === "local" || mode === "cognito" ? mode : "mock";
 export const MOCK = AUTH_MODE === "mock";
 export const LOCAL = AUTH_MODE === "local";
+export const READ_ONLY = AUTH_MODE === "cognito";
+
+export const DEV_TTS_MODEL = "gemini-3.8-flash-tts";
+export const DEV_TTS_VOICE = "Kore";
+
+export function devTtsPreview() {
+  return (
+    READ_ONLY &&
+    process.env.NEXT_PUBLIC_DEV_TTS_PREVIEW === "true" &&
+    typeof location !== "undefined" &&
+    location.protocol === "http:" &&
+    location.hostname === "localhost"
+  );
+}
 
 // Base URL of the API, without a trailing slash. Empty in local mode: the Next.js server forwards /v1, /local
 // and /health to the local gateway (next.config.ts), so the browser makes same-origin calls.
@@ -29,6 +43,31 @@ export const COGNITO = {
     .replace(/\/+$/, ""),
 };
 
+// The authenticated preview is restricted to the registered localhost origin and Sydney dev API.
+function sydneyDevPreview() {
+  return (
+    READ_ONLY &&
+    typeof location !== "undefined" &&
+    location.origin === "http://localhost:3000" &&
+    API_URL === "https://80n3ucnmg9.execute-api.ap-southeast-2.amazonaws.com"
+  );
+}
+
+export function canEditLibrary() {
+  return (
+    !READ_ONLY ||
+    (process.env.NEXT_PUBLIC_DEV_LIBRARY_PREVIEW === "true" &&
+      sydneyDevPreview())
+  );
+}
+
+export function canExportMp3() {
+  return (
+    !READ_ONLY ||
+    (process.env.NEXT_PUBLIC_DEV_MP3_PREVIEW === "true" && sydneyDevPreview())
+  );
+}
+
 // What the real backend supports today (docs/openapi.yaml). The mock supports everything, so the UI can still be
 // designed against the full feature set. A feature whose flag is false is shown faded and cannot be used; nothing
 // is filled in by the frontend. When the backend adds the route, set its flag to true.
@@ -43,5 +82,4 @@ export const SUPPORTS = {
   clipSearch: MOCK, // ?q= on the assets list
   moveClips: MOCK, // PATCH .../assets/:id with project_id
   clipCounts: MOCK, // asset_count per project and unfiled_count
-  profile: MOCK, // email on GET /v1/me
 };

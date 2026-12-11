@@ -239,6 +239,14 @@ test("Cognito and HTTP API require a custom OAuth scope on the v1 routes", () =>
     CallbackURLs: ["http://localhost:3000/auth/callback"],
     LogoutURLs: ["http://localhost:3000"],
   });
+  template.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "film-assets-dev-api",
+    Environment: { Variables: { COGNITO_DOMAIN: Match.anyValue() } },
+  });
+  template.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "film-assets-dev-worker",
+    Environment: { Variables: { COGNITO_DOMAIN: Match.absent() } },
+  });
   template.resourceCountIs("AWS::Cognito::ManagedLoginBranding", 1);
   template.hasResourceProperties("AWS::ApiGatewayV2::Authorizer", {
     AuthorizerType: "JWT",
@@ -251,6 +259,12 @@ test("Cognito and HTTP API require a custom OAuth scope on the v1 routes", () =>
     RouteKey: "ANY /v1/{proxy+}",
     AuthorizationType: "JWT",
     AuthorizationScopes: ["film-assets/access"],
+  });
+  template.hasResourceProperties("AWS::ApiGatewayV2::Route", {
+    RouteKey: "OPTIONS /v1/{proxy+}",
+    AuthorizationType: "NONE",
+    AuthorizerId: Match.absent(),
+    AuthorizationScopes: Match.absent(),
   });
   template.hasResourceProperties("AWS::ApiGatewayV2::Route", {
     RouteKey: "GET /health",
@@ -299,6 +313,31 @@ test("scheduler targets worker only with bounded retries and alarms reach SNS", 
     ActionsEnabled: false,
     TreatMissingData: "breaching",
     EvaluationPeriods: 2,
+  });
+  const alerts = template.getResourceId("AWS::SNS::Topic", {
+    Properties: { TopicName: "film-assets-dev-alerts" },
+  });
+  const alarms = Object.keys(template.findResources("AWS::CloudWatch::Alarm"));
+  template.hasResourceProperties("AWS::SNS::TopicPolicy", {
+    Topics: [{ Ref: alerts }],
+    PolicyDocument: {
+      Statement: Match.arrayWith([
+        Match.objectLike({
+          Action: "sns:Publish",
+          Effect: "Allow",
+          Principal: { Service: "cloudwatch.amazonaws.com" },
+          Resource: { Ref: alerts },
+          Condition: {
+            StringEquals: { "aws:SourceAccount": { Ref: "AWS::AccountId" } },
+            ArnEquals: {
+              "aws:SourceArn": Match.arrayWith(
+                alarms.map((id) => ({ "Fn::GetAtt": [id, "Arn"] })),
+              ),
+            },
+          },
+        }),
+      ]),
+    },
   });
 });
 
@@ -354,63 +393,110 @@ test("production has retained data and an explicit account and optional environm
   });
 });
 
-test("Phase 4 preview enables only the explicit dev stack and defaults provider spending off", () => {
-  assert.throws(() => readConfig({ FILM_ASSETS_PHASE4_DEV_PREVIEW: "true" }));
-  assert.throws(
-    () =>
+for (const memory of [512, 1024]) {
+  test(`Phase 4 preview at ${memory} MB enables only the explicit dev stack and defaults provider spending off`, () => {
+    assert.throws(() => readConfig({ FILM_ASSETS_PHASE4_DEV_PREVIEW: "true" }));
+    assert.throws(
+      () =>
+        readConfig({
+          FILM_ASSETS_STAGE: "prod",
+          FILM_ASSETS_ACCOUNT: "111111111111",
+          FILM_ASSETS_PHASE4_DEV_PREVIEW: "true",
+        }),
+      /Phase 4 preview/,
+    );
+    const { stack } = createApp(
       readConfig({
-        FILM_ASSETS_STAGE: "prod",
         FILM_ASSETS_ACCOUNT: "111111111111",
         FILM_ASSETS_PHASE4_DEV_PREVIEW: "true",
+        ...(memory === 512 ? { FILM_ASSETS_WORKER_MEMORY_MB: "512" } : {}),
       }),
-    /Phase 4 preview/,
-  );
-  const { stack } = createApp(
-    readConfig({
-      FILM_ASSETS_ACCOUNT: "111111111111",
-      FILM_ASSETS_PHASE4_DEV_PREVIEW: "true",
-    }),
-  );
-  const preview = Template.fromStack(stack);
-  preview.resourceCountIs("AWS::Lambda::Function", 2);
-  preview.resourcePropertiesCountIs(
-    "AWS::Lambda::EventSourceMapping",
-    {
-      Enabled: true,
-      BatchSize: 1,
-      ScalingConfig: { MaximumConcurrency: 2 },
-    },
-    2,
-  );
-  preview.hasResourceProperties("AWS::SSM::Parameter", {
-    Name: "/film-assets/dev/config/gemini-preview-job",
-    Value: "disabled",
+    );
+    const preview = Template.fromStack(stack);
+    preview.resourceCountIs("AWS::Lambda::Function", 2);
+    preview.resourcePropertiesCountIs(
+      "AWS::Lambda::EventSourceMapping",
+      {
+        Enabled: true,
+        BatchSize: 1,
+        ScalingConfig: { MaximumConcurrency: 2 },
+      },
+      2,
+    );
+    preview.hasResourceProperties("AWS::SSM::Parameter", {
+      Name: "/film-assets/dev/config/gemini-preview-job",
+      Value: "disabled",
+    });
+    preview.hasResourceProperties("AWS::SSM::Parameter", {
+      Name: "/film-assets/dev/config/live-generation-enabled",
+      Value: "false",
+    });
+    preview.hasResourceProperties("AWS::Lambda::Function", {
+      FunctionName: "film-assets-dev-worker",
+      MemorySize: memory,
+      Environment: {
+        Variables: {
+          PHASE4_DEV_PREVIEW: "true",
+          LIVE_GENERATION_ENABLED: "false",
+          GEMINI_API_KEY: Match.absent(),
+        },
+      },
+    });
+    preview.hasResourceProperties("AWS::Scheduler::Schedule", {
+      State: "ENABLED",
+    });
+    preview.hasResourceProperties("AWS::CloudWatch::Alarm", {
+      MetricName: "MaintenanceSucceeded",
+      ActionsEnabled: true,
+    });
+    preview.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: "s3:GetBucketVersioning",
+            Resource: Match.anyValue(),
+          }),
+        ]),
+      },
+    });
   });
-  preview.hasResourceProperties("AWS::SSM::Parameter", {
-    Name: "/film-assets/dev/config/live-generation-enabled",
-    Value: "false",
-  });
-  preview.hasResourceProperties("AWS::Lambda::Function", {
+}
+
+test("512 MB requires an explicit dev account and baseline triggers stay disabled", () => {
+  const reduced = {
+    FILM_ASSETS_WORKER_MEMORY_MB: "512",
+    FILM_ASSETS_ACCOUNT: "111111111111",
+  };
+  for (const options of [
+    { FILM_ASSETS_ACCOUNT: undefined },
+    { FILM_ASSETS_STAGE: "prod" },
+    { FILM_ASSETS_MAINTENANCE_SMOKE: "true" },
+  ]) {
+    assert.throws(
+      () => readConfig({ ...reduced, ...options }),
+      /512 MB is only supported/,
+    );
+  }
+
+  const { stack } = createApp(readConfig(reduced));
+  const baseline = Template.fromStack(stack);
+  baseline.resourceCountIs("AWS::Lambda::Function", 2);
+  baseline.hasResourceProperties("AWS::Lambda::Function", {
     FunctionName: "film-assets-dev-worker",
+    MemorySize: 512,
     Environment: {
       Variables: {
-        PHASE4_DEV_PREVIEW: "true",
+        PHASE4_DEV_PREVIEW: "false",
         LIVE_GENERATION_ENABLED: "false",
-        GEMINI_API_KEY: Match.absent(),
       },
     },
   });
-  preview.hasResourceProperties("AWS::Scheduler::Schedule", {
-    State: "ENABLED",
-  });
-  preview.hasResourceProperties("AWS::IAM::Policy", {
-    PolicyDocument: {
-      Statement: Match.arrayWith([
-        Match.objectLike({
-          Action: "s3:GetBucketVersioning",
-          Resource: Match.anyValue(),
-        }),
-      ]),
-    },
+  baseline.resourcePropertiesCountIs(
+    "AWS::Lambda::EventSourceMapping",
+    { Enabled: false },
+    2,
+  );
+  baseline.hasResourceProperties("AWS::Scheduler::Schedule", {
+    State: "DISABLED",
   });
 });

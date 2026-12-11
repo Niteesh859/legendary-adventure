@@ -10,27 +10,29 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, errorText } from "@/lib/api";
 import { useOn } from "@/lib/bus";
 import { isEnabled } from "@/lib/catalog";
-import { SUPPORTS } from "@/lib/config";
-import { confirmDialog } from "@/lib/dialogs";
+import { canEditLibrary, SUPPORTS } from "@/lib/config";
 import { debounce, fmtSeconds, fullTime, relTime } from "@/lib/format";
 import { orgPath } from "@/lib/org";
 import { downloadAsset } from "@/lib/player";
 import {
   getProjects,
+  getArchivedProjects,
   getUnfiled,
   getTotalClips,
   projectName,
   loadProjects,
   newProject,
   renameProject,
-  archiveProject,
+  changeProject,
   moveClips,
   setCurrentProject,
 } from "@/lib/projects";
 import { store } from "@/lib/store";
-import { errorToast, toast } from "@/lib/toast";
 import { describeVoices } from "@/lib/voices";
 import Player from "../Player";
+import ClipActionsMenu from "../ClipActionsMenu";
+import Mp3DownloadButton from "../Mp3DownloadButton";
+import RecycleBin from "./RecycleBin";
 import TokenText from "../TokenText";
 import { FadedText, Icon, Menu, NOT_YET, type MenuItem } from "../ui";
 
@@ -71,6 +73,8 @@ export default function ClipsPage({
   const query = params.toString();
   const project = new URLSearchParams(query).get("project") || "";
 
+  const recycle = new URLSearchParams(query).get("view") === "recycle-bin";
+
   const showSamples = () => isEnabled("voice_design") && samplesRef.current;
 
   async function loadPage(append: boolean) {
@@ -98,7 +102,7 @@ export default function ClipsPage({
       setList({ kind: "error", text: errorText(err) });
       setMoreHidden(true);
     } finally {
-      setMoreDisabled(false);
+      if (mine === request.current) setMoreDisabled(false);
     }
   }
 
@@ -128,16 +132,17 @@ export default function ClipsPage({
   // showClips(params): on every visit and whenever the query changes.
   useEffect(() => {
     visible.current = active;
-    if (active) showClips(project);
+    if (active && !recycle) showClips(project);
+    else request.current++;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, query]);
 
   useOn("projects", rerender);
   useOn("clips-moved", () => {
-    if (visible.current) refresh();
+    if (visible.current && !recycle) refresh();
   });
   useOn("clips-changed", () => {
-    if (visible.current) refresh();
+    if (visible.current && !recycle) refresh();
   });
   useOn("org-changed", () => {
     projectRef.current = "";
@@ -154,7 +159,7 @@ export default function ClipsPage({
     iconName: string,
     extra: ReactNode = null,
   ) {
-    const current = value === project;
+    const current = !recycle && value === project;
     return (
       <li
         key={value || "all"}
@@ -222,36 +227,6 @@ export default function ClipsPage({
     );
   }
 
-  async function deleteClip(c: any) {
-    const ok = await confirmDialog({
-      title: "Delete this clip?",
-      text: "The audio file is removed for everyone in this workspace.",
-      ok: "Delete clip",
-    });
-    if (!ok) return;
-    try {
-      const res = await api(orgPath(`/assets/${c.id}`), { method: "DELETE" });
-      const deletion_status = res?.deletion_status || "DELETION_PENDING";
-      setList((prev) =>
-        prev.kind === "clips"
-          ? {
-              ...prev,
-              items: prev.items.map((x) =>
-                x.id === c.id ? { ...x, deletion_status } : x,
-              ),
-            }
-          : prev,
-      );
-      toast("Deleting the clip…", { timeout: 2500 });
-      setTimeout(() => {
-        loadProjects().catch(() => {});
-        if (visible.current) refresh();
-      }, 4000);
-    } catch (err) {
-      errorToast(err);
-    }
-  }
-
   function clipCard(c: any, listProject: string) {
     const isDesign = c.service === "voice_design";
     const isDialogue = (c.voices || []).length > 1;
@@ -261,7 +236,7 @@ export default function ClipsPage({
       : isDialogue
         ? ["kind-tts", "Dialogue"]
         : ["kind-tts", "Speech"];
-    const file = `adcuesta-${isDesign ? "sample" : "take"}-${c.id.slice(0, 8)}.wav`;
+    const file = `adcuesta-${isDesign ? "sample" : "take"}-${c.id.slice(0, 8)}`;
     const inProject = c.project_id && projectName(c.project_id);
     return (
       <article key={c.id} className={`clip ${live ? "" : "is-deleting"}`}>
@@ -289,15 +264,16 @@ export default function ClipsPage({
             </span>
           </p>
         )}
-        {c.summary ? (
+        {c.title && <strong className="take-text">{c.title}</strong>}
+        {c.summary && c.summary !== c.title ? (
           <TokenText text={c.summary} className="take-text" title={c.summary} />
-        ) : (
+        ) : !c.title ? (
           <FadedText
             text="Script not available yet"
             as="p"
             className="take-text"
           />
-        )}
+        ) : null}
         <div className="take-actions">
           <span className="facts">
             {fmtSeconds(c.duration_ms / 1000)}
@@ -315,24 +291,17 @@ export default function ClipsPage({
               type="button"
               className="btn btn-sm btn-quiet"
               title="Download WAV"
-              onClick={() => downloadAsset(c.id, file)}
+              onClick={() => downloadAsset(c.id, `${file}.wav`)}
             >
               <Icon name="download" />
               WAV
             </button>
           ) : null}
-          {live ? moveMenu(c) : null}
-          {live ? (
-            <button
-              type="button"
-              className="btn btn-sm btn-quiet btn-icon btn-danger"
-              aria-label="Delete clip"
-              title="Delete clip"
-              onClick={() => deleteClip(c)}
-            >
-              <Icon name="trash" />
-            </button>
-          ) : null}
+          {live && (
+            <Mp3DownloadButton assetId={c.id} filename={`${file}.mp3`} />
+          )}
+          {live && SUPPORTS.moveClips ? moveMenu(c) : null}
+          {live && <ClipActionsMenu clip={c} />}
         </div>
       </article>
     );
@@ -369,6 +338,7 @@ export default function ClipsPage({
     );
   }
 
+  const libraryEditable = canEditLibrary();
   const searchOff = !SUPPORTS.clipSearch; // the API has no text search yet
 
   return (
@@ -390,48 +360,65 @@ export default function ClipsPage({
         <nav className="projects-nav" aria-label="Projects">
           <div className="projects-nav-head">
             <h2 className="nav-heading">Projects</h2>
-            <button
-              type="button"
-              className="btn btn-sm btn-quiet btn-icon"
-              id="new-project"
-              aria-label="New project"
-              title="New project"
-              onClick={addProject}
-            >
-              <svg aria-hidden="true">
-                <use href="#i-plus" />
-              </svg>
-            </button>
+            {libraryEditable && (
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet btn-icon"
+                id="new-project"
+                aria-label="New project"
+                title="New project"
+                onClick={addProject}
+              >
+                <svg aria-hidden="true">
+                  <use href="#i-plus" />
+                </svg>
+              </button>
+            )}
           </div>
           <ul className="projects-list" id="projects-list">
             {projectLink("", "All clips", getTotalClips() || null, "clips")}
             {projectLink("none", "No project", getUnfiled() || null, "inbox")}
-            {projects.map((p: any) =>
+            {[...projects, ...getArchivedProjects()].map((p) =>
               projectLink(
                 p.id,
-                p.name,
+                p.is_archived ? `${p.name} (Archived)` : p.name,
                 p.asset_count || null,
                 "folder",
-                <Menu
-                  items={[
-                    ["Rename", () => renameProject(p)],
-                    [
-                      "Archive project",
-                      async () => {
-                        if (
-                          (await archiveProject(p)) &&
-                          projectRef.current === p.id
-                        )
-                          router.push("/clips");
-                      },
-                      "danger",
-                    ],
-                  ]}
-                  label={`Actions for ${p.name}`}
-                />,
+                libraryEditable && (
+                  <Menu
+                    label={`Actions for ${p.name}`}
+                    items={[
+                      ["Rename", () => renameProject(p)],
+                      [
+                        p.is_archived ? "Unarchive project" : "Archive project",
+                        () => changeProject(p, "archive"),
+                      ],
+                      [
+                        "Move to recycle bin",
+                        async () => {
+                          if (
+                            (await changeProject(p, "trash")) &&
+                            projectRef.current === p.id
+                          )
+                            router.push("/clips");
+                        },
+                        "danger",
+                      ],
+                    ]}
+                  />
+                ),
               ),
             )}
-            {projects.length ? (
+            <li className={`project-item ${recycle ? "is-current" : ""}`}>
+              <Link
+                href="/clips?view=recycle-bin"
+                aria-current={recycle ? "page" : undefined}
+              >
+                <Icon name="trash" />
+                <span className="project-name">Recycle bin</span>
+              </Link>
+            </li>
+            {projects.length || !libraryEditable ? (
               ""
             ) : (
               <li className="projects-empty">
@@ -448,83 +435,89 @@ export default function ClipsPage({
           </ul>
         </nav>
         <div className="clips-main">
-          <div className="clips-head">
-            <h2 className="clips-title" id="clips-title">
-              {project === "none"
-                ? "No project"
-                : named || (project ? "Project" : "All clips")}
-            </h2>
-            <div className="clips-head-actions" id="clips-head-actions">
-              {named ? (
-                <Link
-                  className="btn btn-sm"
-                  href="/speak"
-                  onClick={() => setCurrentProject(project)}
-                >
-                  <Icon name="speak" />
-                  Make speech in this project
-                </Link>
-              ) : null}
-            </div>
-          </div>
-          <div className="toolbar">
-            <label className="sr-only" htmlFor="clips-q">
-              Search clips
-            </label>
-            <input
-              ref={qRef}
-              className={`input search${searchOff ? " unavailable" : ""}`}
-              id="clips-q"
-              type="search"
-              placeholder="Search by script or voice"
-              onChange={onSearch}
-              disabled={searchOff}
-              aria-disabled={searchOff || undefined}
-              title={searchOff ? NOT_YET : undefined}
-            />
-            <label className="switch" hidden={!isEnabled("voice_design")}>
-              <input
-                type="checkbox"
-                role="switch"
-                id="clips-samples"
-                checked={samples}
-                onChange={(e) => {
-                  samplesRef.current = e.target.checked;
-                  setSamples(e.target.checked);
-                  store.set(SAMPLES_KEY, e.target.checked);
-                  refresh();
-                }}
-              />
-              <span className="switch-track" aria-hidden="true"></span>
-              Show voice samples
-            </label>
-          </div>
-          <div className="clips-grid" id="clips-list">
-            {list.kind === "error" ? (
-              <div className="panel empty-state">
-                <strong>Could not load clips</strong>
-                {list.text}
+          {recycle ? (
+            active && <RecycleBin />
+          ) : (
+            <>
+              <div className="clips-head">
+                <h2 className="clips-title" id="clips-title">
+                  {project === "none"
+                    ? "No project"
+                    : named || (project ? "Project" : "All clips")}
+                </h2>
+                <div className="clips-head-actions" id="clips-head-actions">
+                  {projects.some((p) => p.id === project) ? (
+                    <Link
+                      className="btn btn-sm"
+                      href="/speak"
+                      onClick={() => setCurrentProject(project)}
+                    >
+                      <Icon name="speak" />
+                      Make speech in this project
+                    </Link>
+                  ) : null}
+                </div>
               </div>
-            ) : list.kind === "clips" ? (
-              list.items.length ? (
-                list.items.map((c) => clipCard(c, list.project))
-              ) : (
-                emptyState(list.q, list.project)
-              )
-            ) : null}
-          </div>
-          <div className="list-foot plain">
-            <button
-              type="button"
-              className="btn"
-              id="clips-more"
-              hidden={moreHidden}
-              disabled={moreDisabled}
-              onClick={() => loadPage(true)}
-            >
-              Load more
-            </button>
-          </div>
+              <div className="toolbar">
+                <label className="sr-only" htmlFor="clips-q">
+                  Search clips
+                </label>
+                <input
+                  ref={qRef}
+                  className={`input search${searchOff ? " unavailable" : ""}`}
+                  id="clips-q"
+                  type="search"
+                  placeholder="Search by script or voice"
+                  onChange={onSearch}
+                  disabled={searchOff}
+                  aria-disabled={searchOff || undefined}
+                  title={searchOff ? NOT_YET : undefined}
+                />
+                <label className="switch" hidden={!isEnabled("voice_design")}>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    id="clips-samples"
+                    checked={samples}
+                    onChange={(e) => {
+                      samplesRef.current = e.target.checked;
+                      setSamples(e.target.checked);
+                      store.set(SAMPLES_KEY, e.target.checked);
+                      refresh();
+                    }}
+                  />
+                  <span className="switch-track" aria-hidden="true"></span>
+                  Show voice samples
+                </label>
+              </div>
+              <div className="clips-grid" id="clips-list">
+                {list.kind === "error" ? (
+                  <div className="panel empty-state">
+                    <strong>Could not load clips</strong>
+                    {list.text}
+                  </div>
+                ) : list.kind === "clips" ? (
+                  list.items.length ? (
+                    list.items.map((c) => clipCard(c, list.project))
+                  ) : (
+                    emptyState(list.q, list.project)
+                  )
+                ) : null}
+              </div>
+              <div className="list-foot plain">
+                <button
+                  type="button"
+                  className="btn"
+                  id="clips-more"
+                  hidden={moreHidden}
+                  disabled={moreDisabled}
+                  onClick={() => loadPage(true)}
+                >
+                  Load more
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </section>

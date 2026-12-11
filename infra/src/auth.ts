@@ -82,6 +82,7 @@ export function configureAuth(stack: Stack, config: Config, name: string) {
   new CfnOutput(stack, "CognitoClientId", { value: client.userPoolClientId });
   new CfnOutput(stack, "CognitoDomain", { value: domain.baseUrl() });
   return {
+    domain: domain.baseUrl(),
     issuer: pool.userPoolProviderUrl,
     audience: client.userPoolClientId,
     scope: "film-assets/access",

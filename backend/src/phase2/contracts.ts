@@ -30,7 +30,11 @@ export const adminAccount = z.strictObject({
 const idValue = z.uuid();
 const time = z.iso.datetime();
 const decimal = z.string().regex(/^\d+$/);
-export const profileResponse = z.object({ id: idValue, org_id: idValue });
+export const profileResponse = z.object({
+  id: idValue,
+  org_id: idValue,
+  email: z.email().nullable().optional(),
+});
 export const projectResponse = z.object({
   id: idValue,
   name: z.string(),

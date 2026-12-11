@@ -3,7 +3,12 @@ import { createServer, request as localRequest } from "node:http";
 import type { request } from "node:https";
 import { Readable } from "node:stream";
 import { expect, test, vi } from "vitest";
-import { geminiTts } from "../../src/integrations/gemini/tts.js";
+import {
+  geminiDialogueTts,
+  geminiTts,
+} from "../../src/integrations/gemini/tts.js";
+import { geminiDialoguePayload } from "../../src/modules/jobs/dialogue.js";
+import { dialogueWavHeader } from "../../src/modules/audio/native-wav.js";
 
 const native = Buffer.from(
   "524946463200000057415645666d74201000000001000100c05d000080bb0000020010006461746102000000ff00433250410300000001020300",
@@ -57,6 +62,141 @@ function fixture(body: unknown, status = 200) {
   });
   return { send: send as unknown as typeof request, posted };
 }
+
+function dialoguePayload(cap = 63) {
+  return geminiDialoguePayload(
+    {
+      schema_version: 2,
+      service: "tts",
+      model: "gemini-3.8-flash-tts",
+      input: {
+        speakers: [
+          { id: "a", voice_id: "Kore" },
+          { id: "b", voice_id: "Puck" },
+        ],
+        turns: [
+          { speaker: "b", text: "First", style: "Quietly" },
+          { speaker: "a", text: "Second" },
+          { speaker: "b", text: "Third" },
+        ],
+      },
+    },
+    0,
+    3,
+    cap,
+  );
+}
+
+test("submits one planned dialogue call in turn order and reports measured frames and usage", async () => {
+  const { send, posted } = fixture(response(native.toString("base64")));
+  await expect(
+    geminiDialogueTts("fixture", send)(dialoguePayload(), 1),
+  ).resolves.toMatchObject({
+    kind: "usable",
+    inputTokens: 7,
+    outputTokens: 48,
+    wav: native,
+    pcm: { frames: 1, duration_ms: 1 },
+  });
+  expect(posted).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: [
+        {
+          type: "user_input",
+          content: [
+            {
+              type: "text",
+              text: "First",
+              annotations: [
+                { type: "speech_metadata", speaker: "b", style: "Quietly" },
+              ],
+            },
+            {
+              type: "text",
+              text: "Second",
+              annotations: [{ type: "speech_metadata", speaker: "a" }],
+            },
+            {
+              type: "text",
+              text: "Third",
+              annotations: [{ type: "speech_metadata", speaker: "b" }],
+            },
+          ],
+        },
+      ],
+      generation_config: {
+        max_output_tokens: 63,
+        speech_config: {
+          speakers: [
+            { speaker: "b", voice: "Puck" },
+            { speaker: "a", voice: "Kore" },
+          ],
+        },
+      },
+    }),
+  );
+});
+
+test("retains usage for capped, over-limit and incomplete dialogue audio", async () => {
+  const body = response(native.toString("base64"));
+  for (const [data, cap, inputTokens] of [
+    [body, 48, 7],
+    [body, 47, 7],
+    [{ ...body, status: "incomplete" }, 63, 7],
+    [{ ...body, status: 99, steps: "malformed" }, 63, 7],
+    [{ ...body, incomplete_details: { reason: "max_output_tokens" } }, 63, 7],
+    [{ ...body, usage: { ...body.usage, total_input_tokens: 8193 } }, 63, 8193],
+  ] as const) {
+    const { send, posted } = fixture(data);
+    await expect(
+      geminiDialogueTts("fixture", send)(dialoguePayload(cap), 1),
+    ).resolves.toEqual({
+      kind: "unusable",
+      inputTokens,
+      outputTokens: 48,
+    });
+    expect(posted).toHaveBeenCalledTimes(1);
+  }
+});
+
+test("does not retry an unknown dialogue result or accept usage with unsupported thought tokens", async () => {
+  const body = response(native.toString("base64"));
+  const throttled = fixture(body, 429);
+  const unsupported = fixture({
+    ...body,
+    usage: { ...body.usage, total_thought_tokens: 1 },
+  });
+  for (const { send, posted } of [throttled, unsupported]) {
+    await expect(
+      geminiDialogueTts("fixture", send)(dialoguePayload(), 1),
+    ).resolves.toEqual({ kind: "unknown" });
+    expect(posted).toHaveBeenCalledTimes(1);
+  }
+  const { send, posted } = fixture(body);
+  await expect(
+    geminiDialogueTts("fixture", send)(dialoguePayload(0), 1),
+  ).resolves.toEqual({ kind: "non_billable" });
+  expect(posted).not.toHaveBeenCalled();
+});
+
+test("bounds the dialogue WAV by the remaining frames and retains usage on one-frame overflow", async () => {
+  const wav = Buffer.concat([dialogueWavHeader(2), Buffer.alloc(4)]);
+  const body = response(wav.toString("base64"));
+  const { send, posted } = fixture(body);
+  await expect(
+    geminiDialogueTts("fixture", send)(dialoguePayload(), 1),
+  ).resolves.toEqual({
+    kind: "unusable",
+    inputTokens: 7,
+    outputTokens: 48,
+  });
+  expect(posted).toHaveBeenCalledTimes(1);
+  const excessive = fixture({ ...body, padding: "x".repeat(500_000) });
+  await expect(
+    geminiDialogueTts("fixture", excessive.send)(dialoguePayload(), 1),
+  ).resolves.toEqual({ kind: "unknown" });
+  expect(excessive.posted).toHaveBeenCalledTimes(1);
+});
 
 test("submits the validated voice and preserves the native WAV including C2PA", async () => {
   const { send, posted } = fixture(response(native.toString("base64")));

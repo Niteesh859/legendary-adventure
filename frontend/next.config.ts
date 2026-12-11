@@ -6,6 +6,16 @@ const LOCAL = process.env.NEXT_PUBLIC_AUTH_MODE === "local";
 const LOCAL_API = process.env.LOCAL_API || "http://127.0.0.1:5001";
 
 const nextConfig: NextConfig = {
+  // Use the compiler API provided by the pinned TypeScript 5 package.
+  experimental: { useTypeScriptCli: false },
+  async headers() {
+    return [
+      {
+        source: "/auth/callback",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+    ];
+  },
   async rewrites() {
     if (!LOCAL) return [];
     return ["/v1/:path*", "/local/:path*", "/health"].map((source) => ({

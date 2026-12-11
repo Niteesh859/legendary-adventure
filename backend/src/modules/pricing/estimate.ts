@@ -4,8 +4,10 @@ import { ApiError } from "../../common/api-error.js";
 import {
   maxPgBigint,
   positiveDecimal,
+  ttsWavMimeType,
   voiceId,
   type EstimateRequest,
+  type OriginalGenerationInput,
 } from "../jobs/contracts.js";
 
 const nonnegativeDecimal = z.union([z.literal("0"), positiveDecimal]);
@@ -108,8 +110,16 @@ export function estimateCredits(input: EstimateRequest["input"], price: Price) {
     max_credits: maximum.toString(),
     pricing_version: price.version,
   };
+  const generationParameters: OriginalGenerationInput["parameters"] =
+    price.provider === "gemini" && rates
+      ? {
+          response_mime_type: ttsWavMimeType,
+          max_output_tokens: rates.max_output_tokens,
+        }
+      : { response_mime_type: ttsWavMimeType, duration_ms: Number(outputMs) };
   return {
     quote,
+    generationParameters,
     snapshot: {
       ...quote,
       schema_version: 1,

@@ -1,6 +1,4 @@
-// Projects: named folders for clips. Speech made on the Speak page goes into the current project,
-// and the Audio clips library can filter by project and move clips between them.
-// Ids are UUID strings. Projects are archived, not deleted; archived ones leave every picker.
+// Current project selection and project actions.
 
 import { api, errorText } from "./api";
 import { emit } from "./bus";
@@ -19,6 +17,8 @@ let state: { projects: any[]; unfiled: number; loaded: boolean } = {
 /** Projects that are not archived. */
 export const getProjects = () => state.projects.filter((p) => !p.is_archived);
 export const getUnfiled = () => state.unfiled;
+export const getArchivedProjects = () =>
+  state.projects.filter((p) => p.is_archived);
 /** Every clip, archived projects included. */
 export const getTotalClips = () =>
   state.projects.reduce((n, p) => n + (p.asset_count || 0), state.unfiled);
@@ -118,26 +118,85 @@ export async function renameProject(project: any) {
   if (done) await loadProjects();
 }
 
-export async function archiveProject(project: any) {
-  const ok = await confirmDialog({
-    title: `Archive "${project.name}"?`,
-    text: "Its clips are kept.",
-    ok: "Archive project",
-  });
-  if (!ok) return false;
+export async function changeProject(
+  project: { id: string; name: string; is_archived: boolean },
+  action: "archive" | "trash",
+) {
+  const trash = action === "trash";
+  const label = trash
+    ? "Move to recycle bin"
+    : project.is_archived
+      ? "Unarchive project"
+      : "Archive project";
+  if (
+    !(await confirmDialog({
+      title: `${label}: “${project.name}”?`,
+      text: trash
+        ? "The project and its active clips will be recoverable from the recycle bin until automatic cleanup after 15 days."
+        : project.is_archived
+          ? "This project will be available for new speech."
+          : "You can still play and download its clips. New speech is paused for this project.",
+      ok: label,
+    }))
+  )
+    return false;
+
   try {
-    await api(orgPath(`/projects/${project.id}`), {
-      method: "PATCH",
-      body: { is_archived: true },
-    });
-    if (store.get(CURRENT_KEY, null) === project.id)
-      store.set(CURRENT_KEY, null);
-    await loadProjects();
-    emit("current-project", getCurrentProject());
-    return true;
+    const path = orgPath(`/projects/${project.id}`);
+    await api(
+      path,
+      trash
+        ? { method: "DELETE" }
+        : { method: "PATCH", body: { is_archived: !project.is_archived } },
+    );
   } catch (err) {
     errorToast(err);
     return false;
+  }
+
+  await loadProjects().catch((err) => errorToast(err));
+  emit("current-project", getCurrentProject());
+  emit("clips-changed");
+  toast(
+    trash
+      ? "Project moved to the recycle bin."
+      : project.is_archived
+        ? "Project unarchived."
+        : "Project archived.",
+  );
+  return true;
+}
+
+export async function renameClip(clip: { id: string; title: string | null }) {
+  const path = orgPath(`/assets/${clip.id}`);
+  const done = await askName(
+    {
+      title: "Rename clip",
+      label: "Clip title",
+      value: clip.title ?? "",
+      ok: "Rename",
+    },
+    (title) => api(path, { method: "PATCH", body: { title } }),
+  );
+  if (done) emit("clips-changed");
+}
+
+export async function trashClip(id: string) {
+  const path = orgPath(`/assets/${id}`);
+  const confirmed = await confirmDialog({
+    title: "Move this clip to the recycle bin?",
+    text: "You can restore it before automatic cleanup becomes due after 15 days.",
+    ok: "Move to recycle bin",
+  });
+  if (!confirmed) return;
+
+  try {
+    await api(path, { method: "DELETE" });
+    toast("Clip moved to the recycle bin.");
+    emit("clips-changed");
+    await loadProjects();
+  } catch (err) {
+    errorToast(err);
   }
 }
 
