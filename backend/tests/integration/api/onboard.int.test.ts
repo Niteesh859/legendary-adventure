@@ -41,7 +41,8 @@ describe("onboard", () => {
 
     expect(res.status).toBe(200);
     const { id, org_id } = res.body;
-    expect(res.body).toEqual({ id, org_id });
+    // A first login has no stored email yet (backup-main added email to Me).
+    expect(res.body).toEqual({ id, org_id, email: null });
     const user = (await OWNER.query("select * from users where id = $1", [id]))
       .rows[0];
     expect(user).toMatchObject({
@@ -141,7 +142,7 @@ describe("onboard", () => {
 
       expect(pendingAt300).toBe(true);
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ id: user, org_id: org });
+      expect(res.body).toEqual({ id: user, org_id: org, email: null });
       expect(await identityCount(OWNER, SUB)).toBe(1);
       expect(await orphanOrgs(OWNER, testStart)).toBe(0);
     } finally {
