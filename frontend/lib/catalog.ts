@@ -3,7 +3,7 @@
 
 import { api } from "./api";
 import { emit } from "./bus";
-import { devDialoguePreview, SUPPORTS } from "./config";
+import { hostedDialogue, SUPPORTS } from "./config";
 import { currentOrgId } from "./org";
 
 let catalog: { services: any[] } = { services: [] };
@@ -15,7 +15,7 @@ export const catalogPath = (org: string | null) =>
 export async function loadCatalog() {
   // No catalog endpoint yet: no models, so Speak shows its model picker and Generate faded.
   catalog =
-    SUPPORTS.catalog || devDialoguePreview()
+    SUPPORTS.catalog || hostedDialogue()
       ? await api(catalogPath(currentOrgId()))
       : { services: [] };
   emit("catalog", catalog);

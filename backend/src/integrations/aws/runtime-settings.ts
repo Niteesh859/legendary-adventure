@@ -13,6 +13,17 @@ export function deployedDevPreview(env = process.env) {
   );
 }
 
+export function deployedAudioRuntime(env = process.env) {
+  return (
+    deployedDevPreview(env) ||
+    (!!env.AWS_LAMBDA_FUNCTION_NAME &&
+      env.APP_ENV === "prod" &&
+      env.SSM_PARAMETER_PREFIX === "/film-assets/prod" &&
+      env.PRODUCTION_AUDIO === "true" &&
+      env.LOCAL_PHASE2 !== "true")
+  );
+}
+
 type RuntimeParameter =
   | "secrets/database-url"
   | "secrets/job-digest/keyring"
@@ -47,12 +58,12 @@ export async function deployedDialogueEnabled(
   orgId: string,
   read = runtimeParameter,
 ) {
-  if (!deployedDevPreview()) return false;
+  if (!deployedAudioRuntime()) return false;
   const [enabled, cohort] = await Promise.all([
     read("config/gemini-dialogue-enabled"),
     read("config/gemini-dialogue-org"),
   ]);
-  return enabled === "true" && cohort === orgId;
+  return enabled === "true" && (cohort === "all" || cohort === orgId);
 }
 
 // Voice design ships to dev and prod, so it is not tied to the dev preview.
