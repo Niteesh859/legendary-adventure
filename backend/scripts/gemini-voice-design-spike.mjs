@@ -70,7 +70,9 @@ async function send1({ url, method, apiKey, body, timeoutMs, send }) {
 /** Field names and value types of a JSON value, with strings and audio data left out. */
 export function shapeOf(value, depth = 0) {
   if (Array.isArray(value))
-    return depth > 4 ? "array" : [value.length ? shapeOf(value[0], depth + 1) : "empty"];
+    return depth > 4
+      ? "array"
+      : [value.length ? shapeOf(value[0], depth + 1) : "empty"];
   if (value && typeof value === "object") {
     if (depth > 4) return "object";
     return Object.fromEntries(
@@ -138,7 +140,10 @@ function lifecycleFields(voice) {
   return Object.fromEntries(
     Object.entries(voice).filter(
       ([key, v]) =>
-        typeof v === "string" && /time|expire|ttl|state|status|name|model|type|gender|language/i.test(key),
+        typeof v === "string" &&
+        /time|expire|ttl|state|status|name|model|type|gender|language/i.test(
+          key,
+        ),
     ),
   );
 }
@@ -228,7 +233,9 @@ export async function deleteVoice({
     send,
   });
   if (status !== 200 && status !== 204)
-    throw new SpikeError(`Gemini returned HTTP ${status}: ${text.slice(0, 500)}`);
+    throw new SpikeError(
+      `Gemini returned HTTP ${status}: ${text.slice(0, 500)}`,
+    );
   return {
     call: "voices.delete",
     http_status: status,
@@ -264,7 +271,8 @@ export async function listVoices({
   send = request,
 }) {
   const url = new URL(base);
-  if (pageSize !== undefined) url.searchParams.set("pageSize", String(pageSize));
+  if (pageSize !== undefined)
+    url.searchParams.set("pageSize", String(pageSize));
   if (pageToken !== undefined) url.searchParams.set("pageToken", pageToken);
   const started = performance.now();
   const { status, text } = await send1({
@@ -344,7 +352,9 @@ async function main() {
       "Set GEMINI_API_KEY, then pass --live <new private dir> [--count N], --list, --get <voice_id> or --delete <voice_id>",
     );
   if (args.mode === "delete") {
-    console.log(JSON.stringify(await deleteVoice({ apiKey, voiceId: args.voiceId })));
+    console.log(
+      JSON.stringify(await deleteVoice({ apiKey, voiceId: args.voiceId })),
+    );
     return;
   }
   if (args.mode === "list") {
@@ -352,7 +362,13 @@ async function main() {
     return;
   }
   if (args.mode === "get") {
-    console.log(JSON.stringify(await getVoice({ apiKey, voiceId: args.voiceId }), null, 2));
+    console.log(
+      JSON.stringify(
+        await getVoice({ apiKey, voiceId: args.voiceId }),
+        null,
+        2,
+      ),
+    );
     return;
   }
   // The directory must be new, so a rerun cannot silently overwrite evidence.
@@ -364,9 +380,16 @@ async function main() {
       apiKey,
       displayName: `vd-spike-${stamp}-${i}`,
     });
-    if (wav) await writeFile(join(args.outDir, `variant-${i}.wav`), wav, { mode: 0o600 });
+    if (wav)
+      await writeFile(join(args.outDir, `variant-${i}.wav`), wav, {
+        mode: 0o600,
+      });
     all.push(evidence);
-    await writeFile(join(args.outDir, "evidence.json"), JSON.stringify(all, null, 2), { mode: 0o600 });
+    await writeFile(
+      join(args.outDir, "evidence.json"),
+      JSON.stringify(all, null, 2),
+      { mode: 0o600 },
+    );
   }
   console.log(JSON.stringify(all, null, 2));
 }

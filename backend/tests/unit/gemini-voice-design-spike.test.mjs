@@ -13,10 +13,23 @@ import {
 
 // 24 kHz mono 16-bit WAV with 4 data bytes (2 samples) and one extra chunk.
 const wav = Buffer.from(
-  "52494646" + "32000000" + "57415645" +
-    "666d7420" + "10000000" + "0100" + "0100" + "c05d0000" + "80bb0000" + "0200" + "1000" +
-    "64617461" + "04000000" + "ff00ff00" +
-    "43325041" + "02000000" + "abcd",
+  "52494646" +
+    "32000000" +
+    "57415645" +
+    "666d7420" +
+    "10000000" +
+    "0100" +
+    "0100" +
+    "c05d0000" +
+    "80bb0000" +
+    "0200" +
+    "1000" +
+    "64617461" +
+    "04000000" +
+    "ff00ff00" +
+    "43325041" +
+    "02000000" +
+    "abcd",
   "hex",
 );
 
@@ -44,7 +57,9 @@ async function withServer(handle, verify) {
 const readJson = async (req) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : null;
+  return chunks.length
+    ? JSON.parse(Buffer.concat(chunks).toString("utf8"))
+    : null;
 };
 
 describe("createVoice", () => {
@@ -60,20 +75,29 @@ describe("createVoice", () => {
             id: "voice_abc123",
             display_name: "vd-spike",
             expire_time: "2027-12-12T00:00:00Z",
-            sample_audio: { mime_type: "audio/wav", data: wav.toString("base64") },
+            sample_audio: {
+              mime_type: "audio/wav",
+              data: wav.toString("base64"),
+            },
             usage: { total_output_tokens: 12, note: "x" },
           }),
         );
       },
       async (send, seen) => {
-        const { wav: out, evidence } = await createVoice({ apiKey: "fixture", send });
+        const { wav: out, evidence } = await createVoice({
+          apiKey: "fixture",
+          send,
+        });
         expect(out).toEqual(wav);
         expect(seen).toEqual([{ method: "POST", path: "/v1beta/voices" }]);
         expect(evidence).toMatchObject({
           voice_id: "voice_abc123",
           http_status: 200,
           usage: { "usage.total_output_tokens": 12 },
-          lifecycle: { expire_time: "2027-12-12T00:00:00Z", display_name: "vd-spike" },
+          lifecycle: {
+            expire_time: "2027-12-12T00:00:00Z",
+            display_name: "vd-spike",
+          },
           sample_audio: {
             mime_type: "audio/wav",
             channels: 1,
@@ -158,9 +182,18 @@ describe("deleteVoice", () => {
     await withServer(
       (_req, res) => res.end("{}"),
       async (send, seen) => {
-        const evidence = await deleteVoice({ apiKey: "fixture", voiceId: "voice_abc", send });
-        expect(evidence).toMatchObject({ http_status: 200, voice_id: "voice_abc" });
-        expect(seen).toEqual([{ method: "DELETE", path: "/v1beta/voices/voice_abc" }]);
+        const evidence = await deleteVoice({
+          apiKey: "fixture",
+          voiceId: "voice_abc",
+          send,
+        });
+        expect(evidence).toMatchObject({
+          http_status: 200,
+          voice_id: "voice_abc",
+        });
+        expect(seen).toEqual([
+          { method: "DELETE", path: "/v1beta/voices/voice_abc" },
+        ]);
       },
     );
   });
@@ -180,7 +213,11 @@ describe("helpers", () => {
     const info = inspectWav(wav);
     expect(info.chunks.map((c) => c.id)).toEqual(["fmt ", "data", "C2PA"]);
     expect(info.duration_ms).toBe(0);
-    expect(() => inspectWav(Buffer.from("not a wav file at all, definitely not, no no no"))).toThrow();
+    expect(() =>
+      inspectWav(
+        Buffer.from("not a wav file at all, definitely not, no no no"),
+      ),
+    ).toThrow();
   });
 
   it("shapeOf keeps field names and types only", () => {
@@ -193,15 +230,28 @@ describe("helpers", () => {
 
   it("usageFields finds numeric usage and token fields at any depth", () => {
     expect(
-      usageFields({ usage: { total_tokens: 5 }, other: 1, meta: { billed_cost: 2 } }),
+      usageFields({
+        usage: { total_tokens: 5 },
+        other: 1,
+        meta: { billed_cost: 2 },
+      }),
     ).toEqual({ "usage.total_tokens": 5, "meta.billed_cost": 2 });
   });
 
   it("parseArgs accepts live with an optional count of 1 to 4, or delete", () => {
-    expect(parseArgs(["--live", "/tmp/x"])).toEqual({ mode: "create", outDir: "/tmp/x", count: 1 });
-    expect(parseArgs(["--live", "/tmp/x", "--count", "2"])).toMatchObject({ count: 2 });
+    expect(parseArgs(["--live", "/tmp/x"])).toEqual({
+      mode: "create",
+      outDir: "/tmp/x",
+      count: 1,
+    });
+    expect(parseArgs(["--live", "/tmp/x", "--count", "2"])).toMatchObject({
+      count: 2,
+    });
     expect(parseArgs(["--live", "/tmp/x", "--count", "9"])).toBeNull();
-    expect(parseArgs(["--delete", "voice_a"])).toEqual({ mode: "delete", voiceId: "voice_a" });
+    expect(parseArgs(["--delete", "voice_a"])).toEqual({
+      mode: "delete",
+      voiceId: "voice_a",
+    });
     expect(parseArgs(["--live"])).toBeNull();
   });
 });
@@ -214,7 +264,11 @@ describe("deleteVoice status handling", () => {
         res.end();
       },
       async (send) => {
-        const evidence = await deleteVoice({ apiKey: "fixture", voiceId: "voice_abc", send });
+        const evidence = await deleteVoice({
+          apiKey: "fixture",
+          voiceId: "voice_abc",
+          send,
+        });
         expect(evidence).toMatchObject({ http_status: 204, response_body: "" });
       },
     );
@@ -252,7 +306,10 @@ describe("listVoices", () => {
                 id: "voice_abc",
                 display_name: "vd-spike",
                 expire_time: "2027-12-12T00:00:00Z",
-                sample_audio: { mime_type: "audio/wav", data: wav.toString("base64") },
+                sample_audio: {
+                  mime_type: "audio/wav",
+                  data: wav.toString("base64"),
+                },
               },
               { id: "voice_def", display_name: "other" },
             ],
@@ -285,7 +342,11 @@ describe("listVoices", () => {
               sample_audio_present: true,
               sample_audio_bytes: wav.length,
             },
-            { id: "voice_def", sample_audio_present: false, sample_audio_bytes: null },
+            {
+              id: "voice_def",
+              sample_audio_present: false,
+              sample_audio_bytes: null,
+            },
           ],
         });
         expect(JSON.stringify(evidence)).not.toContain(wav.toString("base64"));
@@ -302,7 +363,11 @@ describe("listVoices", () => {
       (_req, res) => res.end(JSON.stringify({ next_page_token: "t" })),
       async (send) => {
         const evidence = await listVoices({ apiKey: "fixture", send });
-        expect(evidence).toMatchObject({ count: 0, voices: [], next_page_token: "t" });
+        expect(evidence).toMatchObject({
+          count: 0,
+          voices: [],
+          next_page_token: "t",
+        });
       },
     );
   });
@@ -316,7 +381,9 @@ describe("listVoices", () => {
         res.end("x".repeat(400));
       },
       async (send) => {
-        const error = await listVoices({ apiKey: "fixture", send }).catch((e) => e);
+        const error = await listVoices({ apiKey: "fixture", send }).catch(
+          (e) => e,
+        );
         expect(error.message).toContain("HTTP 404");
         expect(error.message).toContain("x".repeat(300));
         expect(error.message).not.toContain("x".repeat(301));
@@ -337,18 +404,30 @@ describe("getVoice", () => {
             id: "voice_abc",
             display_name: "vd-spike",
             expire_time: "2027-12-12T00:00:00Z",
-            sample_audio: { mime_type: "audio/wav", data: wav.toString("base64") },
+            sample_audio: {
+              mime_type: "audio/wav",
+              data: wav.toString("base64"),
+            },
           }),
         );
       },
       async (send, seen) => {
-        const evidence = await getVoice({ apiKey: "fixture", voiceId: "voice_abc", send });
-        expect(seen).toEqual([{ method: "GET", path: "/v1beta/voices/voice_abc" }]);
+        const evidence = await getVoice({
+          apiKey: "fixture",
+          voiceId: "voice_abc",
+          send,
+        });
+        expect(seen).toEqual([
+          { method: "GET", path: "/v1beta/voices/voice_abc" },
+        ]);
         expect(evidence).toMatchObject({
           call: "voices.get",
           http_status: 200,
           id: "voice_abc",
-          lifecycle: { expire_time: "2027-12-12T00:00:00Z", display_name: "vd-spike" },
+          lifecycle: {
+            expire_time: "2027-12-12T00:00:00Z",
+            display_name: "vd-spike",
+          },
           sample_audio_present: true,
           sample_audio_bytes: wav.length,
         });
@@ -379,9 +458,9 @@ describe("getVoice", () => {
     const send = () => {
       throw new Error("must not call");
     };
-    await expect(getVoice({ apiKey: "fixture", voiceId: "../x", send })).rejects.toThrow(
-      "Bad voice id",
-    );
+    await expect(
+      getVoice({ apiKey: "fixture", voiceId: "../x", send }),
+    ).rejects.toThrow("Bad voice id");
   });
 });
 
@@ -389,7 +468,10 @@ describe("parseArgs list and get", () => {
   it("accepts --list alone and --get with one id", () => {
     expect(parseArgs(["--list"])).toEqual({ mode: "list" });
     expect(parseArgs(["--list", "extra"])).toBeNull();
-    expect(parseArgs(["--get", "voice_a"])).toEqual({ mode: "get", voiceId: "voice_a" });
+    expect(parseArgs(["--get", "voice_a"])).toEqual({
+      mode: "get",
+      voiceId: "voice_a",
+    });
     expect(parseArgs(["--get"])).toBeNull();
     expect(parseArgs(["--get", "voice_a", "x"])).toBeNull();
   });
