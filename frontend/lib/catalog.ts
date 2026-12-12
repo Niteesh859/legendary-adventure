@@ -3,14 +3,14 @@
 
 import { api } from "./api";
 import { emit } from "./bus";
-import { devDialoguePreview, SUPPORTS } from "./config";
+import { hostedDialogue, SUPPORTS } from "./config";
 
 let catalog: { services: any[] } = { services: [] };
 
 export async function loadCatalog() {
   // No catalog endpoint yet: no models, so Speak shows its model picker and Generate faded.
   catalog =
-    SUPPORTS.catalog || devDialoguePreview()
+    SUPPORTS.catalog || hostedDialogue()
       ? await api("/v1/catalog")
       : { services: [] };
   emit("catalog", catalog);

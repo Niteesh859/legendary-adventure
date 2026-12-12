@@ -16,7 +16,7 @@ import {
   sendDeployedGeneration,
 } from "../integrations/aws/local-generation-queue.js";
 import {
-  deployedDevPreview,
+  deployedAudioRuntime,
   deployedDialogueEnabled,
   deployedPool,
   runtimeParameter,
@@ -44,7 +44,7 @@ async function openAdmission(): Promise<AdmissionConfig | undefined> {
   const local =
     process.env.LOCAL_PHASE2 === "true" &&
     !process.env.AWS_LAMBDA_FUNCTION_NAME;
-  if (!local && !deployedDevPreview()) return undefined;
+  if (!local && !deployedAudioRuntime()) return undefined;
   const settings = admissionSettings.safeParse(process.env);
   if (!settings.success) return undefined;
   try {
@@ -122,9 +122,9 @@ const proxy = serverlessExpress({
     resolveEmail: cognitoEmail(process.env.COGNITO_DOMAIN),
     admission: openAdmission,
     dialogue: localDialogue(process.env),
-    openDialogue: deployedDevPreview() ? openPreviewDialogue : undefined,
+    openDialogue: deployedAudioRuntime() ? openPreviewDialogue : undefined,
     dispatch: async (pool, org_id, job_id, kind) => {
-      const deployed = deployedDevPreview();
+      const deployed = deployedAudioRuntime();
       const local =
         process.env.LOCAL_PHASE2 === "true" &&
         !process.env.AWS_LAMBDA_FUNCTION_NAME;

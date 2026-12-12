@@ -37,6 +37,7 @@ export class PlatformStack extends Stack {
   ) {
     super(scope, id, props);
     const { stage } = config;
+    const audioRuntime = config.phase4DevPreview || config.productionAudio;
     const name = `film-assets-${stage}`;
     const retainInProd =
       stage === "prod" ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY;
@@ -112,6 +113,7 @@ export class PlatformStack extends Stack {
       PROVIDER_MODE: "mock",
       LIVE_GENERATION_ENABLED: "false",
       PHASE4_DEV_PREVIEW: String(config.phase4DevPreview),
+      ...(config.productionAudio ? { PRODUCTION_AUDIO: "true" } : {}),
       S3_BUCKET_NAME: bucket.bucketName,
       SQS_QUEUE_URL: generation.queueUrl,
       SSM_PARAMETER_PREFIX: parameterPrefix,
@@ -126,13 +128,13 @@ export class PlatformStack extends Stack {
           stringValue: "disabled",
         })
       : undefined;
-    const previewDialogueOrg = config.phase4DevPreview
+    const previewDialogueOrg = audioRuntime
       ? new ssm.StringParameter(this, "GeminiDialogueOrg", {
           parameterName: `${parameterPrefix}/config/gemini-dialogue-org`,
-          stringValue: "disabled",
+          stringValue: config.productionAudio ? "all" : "disabled",
         })
       : undefined;
-    const previewDialogueEnabled = config.phase4DevPreview
+    const previewDialogueEnabled = audioRuntime
       ? new ssm.StringParameter(this, "GeminiDialogueEnabled", {
           parameterName: `${parameterPrefix}/config/gemini-dialogue-enabled`,
           stringValue: "false",
@@ -216,12 +218,12 @@ export class PlatformStack extends Stack {
       new iam.PolicyStatement({
         actions: ["s3:ListBucket"],
         resources: [bucket.bucketArn],
-        conditions: config.phase4DevPreview
+        conditions: audioRuntime
           ? undefined
           : { StringLike: { "s3:prefix": ["org/*"] } },
       }),
     );
-    if (previewJob) {
+    if (audioRuntime) {
       worker.addToRolePolicy(
         new iam.PolicyStatement({
           actions: ["s3:GetBucketVersioning"],
@@ -232,7 +234,7 @@ export class PlatformStack extends Stack {
         new iam.PolicyStatement({
           actions: ["ssm:GetParameter"],
           resources: [
-            previewJob.parameterArn,
+            ...(previewJob ? [previewJob.parameterArn] : []),
             this.formatArn({
               service: "ssm",
               resource: "parameter",
@@ -287,7 +289,7 @@ export class PlatformStack extends Stack {
     const mapping = {
       batchSize: 1,
       maxConcurrency: 2,
-      enabled: config.phase4DevPreview,
+      enabled: audioRuntime,
     };
     worker.addEventSource(new SqsEventSource(generation, mapping));
     worker.addEventSource(new SqsEventSource(deadLetter, mapping));
@@ -327,10 +329,7 @@ export class PlatformStack extends Stack {
     new scheduler.CfnSchedule(this, "Maintenance", {
       name: `${name}-maintenance`,
       groupName: group.ref,
-      state:
-        config.maintenanceSmoke || config.phase4DevPreview
-          ? "ENABLED"
-          : "DISABLED",
+      state: config.maintenanceSmoke || audioRuntime ? "ENABLED" : "DISABLED",
       scheduleExpression: "rate(15 minutes)",
       flexibleTimeWindow: { mode: "OFF" },
       target: {
@@ -411,7 +410,7 @@ export class PlatformStack extends Stack {
       group: group.ref,
       stage,
       topic,
-      maintenanceActive: config.phase4DevPreview,
+      maintenanceActive: audioRuntime,
     });
     if (config.githubRepo)
       configureDeploymentRole(this, config.githubRepo, stage, qualifier);

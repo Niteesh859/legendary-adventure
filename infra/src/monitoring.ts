@@ -112,7 +112,9 @@ export function configureMonitoring(
     "ProviderAuthError",
     "TerminalFailures",
     "LedgerMismatch",
-    ...(stage === "dev" ? ["DialogueProviderLimitBreach"] : []),
+    ...(stage === "dev" || maintenanceActive
+      ? ["DialogueProviderLimitBreach"]
+      : []),
   ]) {
     alarm(
       metricName,

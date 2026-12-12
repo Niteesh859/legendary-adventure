@@ -10,6 +10,7 @@ import {
   localOutputStore,
 } from "../integrations/aws/local-output-store.js";
 import {
+  deployedAudioRuntime,
   deployedDevPreview,
   deployedDialogueEnabled,
   deployedPool,
@@ -161,7 +162,7 @@ export function createWorkerHandler(
       process.env.PROVIDER_MODE === "mock" &&
       process.env.LIVE_GENERATION_ENABLED === "false" &&
       !process.env.AWS_LAMBDA_FUNCTION_NAME;
-    const deployed = deployedDevPreview();
+    const deployed = deployedAudioRuntime();
     const consumes =
       deployed ||
       (localMock && process.env.LOCAL_MOCK_WORKER_ENABLED === "true");
@@ -217,6 +218,13 @@ export function createWorkerHandler(
                   deadline,
                 )
               : {};
+          const dialogueDispatchEnabled =
+            dialogue && process.env.APP_ENV === "prod" && deployed
+              ? await runtimeParameter("config/gemini-dialogue-enabled").then(
+                  (flag) => flag === "true",
+                  () => false,
+                )
+              : dispatchEnabled;
           const dialogueRecovery =
             dialogue && Date.now() < deadline
               ? await repairDialogueJobs(
@@ -226,7 +234,7 @@ export function createWorkerHandler(
                     batch: config.DISPATCH_MAINTENANCE_BATCH,
                     cooldown: config.DISPATCH_COOLDOWN_SECONDS,
                     reconciliationMinutes: execution.TTS_RECONCILIATION_MINUTES,
-                    ...(deployed && !dispatchEnabled
+                    ...(deployed && !dialogueDispatchEnabled
                       ? { outputOnly: true }
                       : {}),
                   },
@@ -456,7 +464,7 @@ export function localMockDialogue(
   };
 }
 
-const devDialogueJobCeiling = 10_000_000n;
+const dialogueJobCeiling = 10_000_000n;
 
 function deployedDialogue() {
   return {
@@ -492,12 +500,12 @@ function deployedDialogue() {
           reconciliationMinutes: execution.TTS_RECONCILIATION_MINUTES,
           cooldownSeconds: dispatchSettings(process.env)
             .DISPATCH_COOLDOWN_SECONDS,
-          ceilingMicroUsd: devDialogueJobCeiling,
+          ceilingMicroUsd: dialogueJobCeiling,
           requireFullOutputExposure: true,
         },
         onProviderIncident: (incident) =>
           reportMetrics(
-            "dev",
+            process.env.APP_ENV ?? "unknown",
             incident === "credential_error"
               ? { ProviderAuthError: 1 }
               : { DialogueProviderLimitBreach: 1, TerminalFailures: 1 },
@@ -509,9 +517,9 @@ function deployedDialogue() {
 }
 
 export const handler = createWorkerHandler(
-  () => (deployedDevPreview() ? deployedPool() : getLocalPool()),
-  () => (deployedDevPreview() ? deployedOutputStore() : localOutputStore()),
-  () => (deployedDevPreview() ? deployedOutputStore() : localOutputStore()),
+  () => (deployedAudioRuntime() ? deployedPool() : getLocalPool()),
+  () => (deployedAudioRuntime() ? deployedOutputStore() : localOutputStore()),
+  () => (deployedAudioRuntime() ? deployedOutputStore() : localOutputStore()),
   undefined,
-  deployedDevPreview() ? deployedDialogue() : localMockDialogue(),
+  deployedAudioRuntime() ? deployedDialogue() : localMockDialogue(),
 );

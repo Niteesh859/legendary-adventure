@@ -484,14 +484,13 @@ for (const memory of [512, 1024]) {
   });
 }
 
-test("512 MB requires an explicit dev account and baseline triggers stay disabled", () => {
+test("512 MB requires an explicit account and baseline triggers stay disabled", () => {
   const reduced = {
     FILM_ASSETS_WORKER_MEMORY_MB: "512",
     FILM_ASSETS_ACCOUNT: "111111111111",
   };
   for (const options of [
     { FILM_ASSETS_ACCOUNT: undefined },
-    { FILM_ASSETS_STAGE: "prod" },
     { FILM_ASSETS_MAINTENANCE_SMOKE: "true" },
   ]) {
     assert.throws(
@@ -521,4 +520,45 @@ test("512 MB requires an explicit dev account and baseline triggers stay disable
   baseline.hasResourceProperties("AWS::Scheduler::Schedule", {
     State: "DISABLED",
   });
+});
+
+test("production audio at 512 MB uses separate resources and defaults paid dialogue off", () => {
+  const origin = "https://film.example.com";
+  const { stack } = createApp(
+    readConfig({
+      FILM_ASSETS_STAGE: "prod",
+      FILM_ASSETS_ACCOUNT: "111111111111",
+      FILM_ASSETS_FRONTEND_ORIGIN: origin,
+      FILM_ASSETS_CALLBACK_URL: `${origin}/auth/callback`,
+      FILM_ASSETS_LOGOUT_URL: origin,
+      FILM_ASSETS_PRODUCTION_AUDIO: "true",
+      FILM_ASSETS_WORKER_MEMORY_MB: "512",
+    }),
+  );
+  const template = Template.fromStack(stack);
+  template.hasResourceProperties("AWS::Lambda::Function", {
+    FunctionName: "film-assets-prod-worker",
+    MemorySize: 512,
+    Environment: { Variables: { APP_ENV: "prod", PRODUCTION_AUDIO: "true" } },
+  });
+  template.resourcePropertiesCountIs(
+    "AWS::Lambda::EventSourceMapping",
+    { Enabled: true },
+    2,
+  );
+  template.hasResourceProperties("AWS::Scheduler::Schedule", {
+    State: "ENABLED",
+  });
+  template.hasResourceProperties("AWS::SSM::Parameter", {
+    Name: "/film-assets/prod/config/gemini-dialogue-enabled",
+    Value: "false",
+  });
+  template.hasResourceProperties("AWS::SSM::Parameter", {
+    Name: "/film-assets/prod/config/gemini-dialogue-org",
+    Value: "all",
+  });
+  assert.doesNotMatch(
+    JSON.stringify(template.toJSON()),
+    /film-assets\/dev|film-assets-dev/,
+  );
 });
