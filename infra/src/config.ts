@@ -51,6 +51,12 @@ const configSchema = z
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
+    // The Worker routes voice_design jobs only with this on; new designs also
+    // need the config/voice-design-enabled runtime flag.
+    voiceDesignWorker: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
     workerMemoryMb: z.enum(["512", "1024"]).default("1024").transform(Number),
     workerReservedConcurrency: z.coerce.number().int().min(6).optional(),
   })
@@ -144,6 +150,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
     githubRepo: env.FILM_ASSETS_GITHUB_REPO,
     maintenanceSmoke: env.FILM_ASSETS_MAINTENANCE_SMOKE,
     phase4DevPreview: env.FILM_ASSETS_PHASE4_DEV_PREVIEW,
+    voiceDesignWorker: env.FILM_ASSETS_VOICE_DESIGN_WORKER_ENABLED,
     workerMemoryMb: env.FILM_ASSETS_WORKER_MEMORY_MB,
     workerReservedConcurrency: env.FILM_ASSETS_WORKER_RESERVED_CONCURRENCY,
   });

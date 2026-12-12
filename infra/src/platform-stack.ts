@@ -120,6 +120,15 @@ export class PlatformStack extends Stack {
       parameterName: `${parameterPrefix}/config/live-generation-enabled`,
       stringValue: "false",
     });
+    // Voice design stays off until the operator flips this per environment.
+    const voiceDesignEnabled = new ssm.StringParameter(
+      this,
+      "VoiceDesignEnabled",
+      {
+        parameterName: `${parameterPrefix}/config/voice-design-enabled`,
+        stringValue: "false",
+      },
+    );
     const previewJob = config.phase4DevPreview
       ? new ssm.StringParameter(this, "GeminiPreviewJob", {
           parameterName: `${parameterPrefix}/config/gemini-preview-job`,
@@ -194,22 +203,32 @@ export class PlatformStack extends Stack {
         ...settings,
         SQS_GENERATION_ARN: generation.queueArn,
         SQS_DLQ_ARN: deadLetter.queueArn,
+        VOICE_DESIGN_WORKER_ENABLED: String(config.voiceDesignWorker),
       },
     });
     generation.grantSendMessages(api);
     generation.grantSendMessages(worker);
+    // Voice previews: org variants under the attempt prefix, global voices
+    // under their own prefix. The API only signs GETs for them.
+    const variantSample = "org/*/jobs/*/attempts/*/variants/*/sample.wav";
+    const globalSample = "global/voices/*/sample.wav";
     api.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["s3:GetObject"],
         resources: [
           bucket.arnForObjects("org/*/jobs/*/attempts/*/original.wav"),
+          bucket.arnForObjects(variantSample),
+          bucket.arnForObjects(globalSample),
         ],
       }),
     );
     worker.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-        resources: [bucket.arnForObjects("org/*/jobs/*/attempts/*")],
+        resources: [
+          bucket.arnForObjects("org/*/jobs/*/attempts/*"),
+          bucket.arnForObjects(globalSample),
+        ],
       }),
     );
     worker.addToRolePolicy(
@@ -218,7 +237,7 @@ export class PlatformStack extends Stack {
         resources: [bucket.bucketArn],
         conditions: config.phase4DevPreview
           ? undefined
-          : { StringLike: { "s3:prefix": ["org/*"] } },
+          : { StringLike: { "s3:prefix": ["org/*", "global/voices/*"] } },
       }),
     );
     if (previewJob) {
@@ -283,6 +302,12 @@ export class PlatformStack extends Stack {
       worker.addToRolePolicy(dialogueSettings);
     }
     readSecrets(worker, ["database-url", "gemini-api-key"]);
+    const voiceDesignSettings = new iam.PolicyStatement({
+      actions: ["ssm:GetParameter"],
+      resources: [voiceDesignEnabled.parameterArn],
+    });
+    api.addToRolePolicy(voiceDesignSettings);
+    worker.addToRolePolicy(voiceDesignSettings);
     topic.grantPublish(worker);
     const mapping = {
       batchSize: 1,
