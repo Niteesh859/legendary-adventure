@@ -31,6 +31,7 @@ type RuntimeParameter =
   | "secrets/gemini-count-api-key"
   | "config/live-generation-enabled"
   | "config/gemini-dialogue-enabled"
+  | "config/voice-design-enabled"
   | "config/gemini-preview-job"
   | "config/gemini-dialogue-org";
 
@@ -63,6 +64,12 @@ export async function deployedDialogueEnabled(
     read("config/gemini-dialogue-org"),
   ]);
   return enabled === "true" && (cohort === "all" || cohort === orgId);
+}
+
+// Voice design ships to dev and prod, so it is not tied to the dev preview.
+// Off the deployed Lambda the parameter reads as undefined: disabled.
+export async function deployedVoiceDesignEnabled(read = runtimeParameter) {
+  return (await read("config/voice-design-enabled")) === "true";
 }
 
 let opening: Promise<ReturnType<typeof createPool> | undefined> | undefined;

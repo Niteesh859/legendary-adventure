@@ -14,6 +14,7 @@ import {
   deployedDevPreview,
   deployedDialogueEnabled,
   deployedPool,
+  deployedVoiceDesignEnabled,
   previewGemini,
   runtimeParameter,
 } from "../integrations/aws/runtime-settings.js";
@@ -53,6 +54,17 @@ import {
   type DialogueProvider,
 } from "../modules/jobs/dialogue-execution.js";
 import { mockDialogueProvider } from "../modules/jobs/dialogue-mock-provider.js";
+import {
+  geminiVoiceProvider,
+  type VoiceProvider,
+} from "../integrations/gemini/voices.js";
+import { mockVoiceProvider } from "../integrations/gemini/voices-mock.js";
+import {
+  voiceDesignWorker,
+  voiceWorkerSettings,
+  type OpenVoiceProvider,
+  type VoiceDesignWorker,
+} from "../services/voice-design/worker.js";
 
 const localSend = localGenerationSender("host");
 let localPool: ReturnType<typeof createPool> | undefined;
@@ -84,6 +96,27 @@ function jobId(body: unknown) {
   } catch {
     throw new Error("Invalid generation message");
   }
+}
+
+/** Headroom kept below the Lambda's remaining time for the last database writes. */
+const voiceRunMarginMs = 10_000;
+/** Without a Lambda context (local), the Worker's 150 s timeout. */
+const workerTimeoutMs = 150_000;
+
+/** The epoch ms by which a voice design run must return. */
+function runDeadline(context: unknown) {
+  const remaining =
+    context &&
+    typeof context === "object" &&
+    "getRemainingTimeInMillis" in context &&
+    typeof context.getRemainingTimeInMillis === "function"
+      ? Number(context.getRemainingTimeInMillis())
+      : workerTimeoutMs;
+  return (
+    Date.now() +
+    (Number.isFinite(remaining) ? remaining : workerTimeoutMs) -
+    voiceRunMarginMs
+  );
 }
 
 function getLocalPool() {
@@ -139,6 +172,7 @@ export function createWorkerHandler(
     run: (pool: Pool, jobId: string) => Promise<{ status: string }>;
     send?: SendGeneration;
   },
+  voiceDesign?: VoiceDesignWorker,
 ) {
   const requireDatabase = async () => {
     const pool = await database();
@@ -155,7 +189,17 @@ export function createWorkerHandler(
       ).rowCount,
     );
   }
-  return async (event: unknown) => {
+  async function isItemJob(pool: Pool, jobId: string) {
+    return Boolean(
+      (
+        await pool.query(
+          "SELECT 1 FROM jobs WHERE id=$1 AND billing_details->>'schema_version'='3'",
+          [jobId],
+        )
+      ).rowCount,
+    );
+  }
+  return async (event: unknown, context?: unknown) => {
     const environment = process.env.APP_ENV;
     const localMock =
       environment === "dev" &&
@@ -241,6 +285,17 @@ export function createWorkerHandler(
                   deadline,
                 )
               : undefined;
+          // Per-item (voice_design) jobs and the voice lifecycle get a bounded
+          // share of the run, so the steps below still have time.
+          const voice =
+            voiceDesign && Date.now() < deadline
+              ? await voiceDesign
+                  .maintain(pool, {
+                    send: repairSend,
+                    deadline: Math.min(deadline, Date.now() + 60_000),
+                  })
+                  .catch(() => ({ error: true }))
+              : undefined;
           const purge =
             purgeStore &&
             Date.now() < deadline &&
@@ -273,6 +328,7 @@ export function createWorkerHandler(
             inventory,
             invariants,
             ...(dialogueRecovery ? { dialogue: dialogueRecovery } : {}),
+            ...(voice ? { voice } : {}),
           };
           console.log(
             JSON.stringify({ event: "dispatch_maintenance", ...summary }),
@@ -317,6 +373,11 @@ export function createWorkerHandler(
           let failed = true;
           try {
             const pool = await requireDatabase();
+            if (voiceDesign && id && (await isItemJob(pool, id))) {
+              const disposition = await voiceDesign.deadLetter(pool, id);
+              failed = false;
+              return { status: disposition };
+            }
             const isDialogue =
               dialogue && id && (await isDialogueJob(pool, id));
             const { disposition } = (
@@ -352,6 +413,8 @@ export function createWorkerHandler(
           const id = jobId(body());
           try {
             const pool = await requireDatabase();
+            if (voiceDesign && (await isItemJob(pool, id)))
+              return await voiceDesign.run(pool, id, runDeadline(context));
             if (dialogue && (await isDialogueJob(pool, id)))
               return await dialogue.run(pool, id);
             const config = mockExecutionSettings(process.env);
@@ -464,6 +527,92 @@ export function localMockDialogue(
   };
 }
 
+/** One in-memory mock per process, so recovery, delete and keep-alive see its voices. */
+let sharedMockVoices: VoiceProvider | undefined;
+const mockVoices = () => (sharedMockVoices ??= mockVoiceProvider());
+
+/**
+ * The local voice provider: the network-free mock unless the developer opted
+ * in with LOCAL_VOICE_DESIGN_PROVIDER=gemini and supplied GEMINI_API_KEY.
+ * A "mock" job always uses the mock.
+ */
+export function localVoiceProvider(
+  env: NodeJS.ProcessEnv,
+  gemini: (key: string) => VoiceProvider = (apiKey) =>
+    geminiVoiceProvider({ apiKey }),
+): OpenVoiceProvider {
+  let real: VoiceProvider | undefined;
+  return async (provider) => {
+    const key = env.GEMINI_API_KEY;
+    if (
+      provider === "gemini" &&
+      env.LOCAL_VOICE_DESIGN_PROVIDER === "gemini" &&
+      key
+    )
+      return (real ??= gemini(key));
+    return mockVoices();
+  };
+}
+
+/**
+ * Voice design in the local mock stack: the mock Worker's switches plus the
+ * LOCAL_VOICE_DESIGN_WORKER_ENABLED opt-in (as LOCAL_DIALOGUE_WORKER_ENABLED).
+ */
+export function localMockVoiceDesign(
+  env: NodeJS.ProcessEnv = process.env,
+  gemini?: (key: string) => VoiceProvider,
+) {
+  if (
+    deployedDevPreview(env) ||
+    env.AWS_LAMBDA_FUNCTION_NAME ||
+    env.APP_ENV !== "dev" ||
+    env.PROVIDER_MODE !== "mock" ||
+    env.LIVE_GENERATION_ENABLED !== "false" ||
+    env.LOCAL_VOICE_DESIGN_WORKER_ENABLED !== "true"
+  )
+    return undefined;
+  return voiceDesignWorker({
+    openProvider: localVoiceProvider(env, gemini),
+    openStore: localOutputStore,
+    settings: () => voiceWorkerSettings(env),
+  });
+}
+
+/**
+ * Deployed: the Gemini adapter with the stored key. A new design also needs
+ * the voice-design flag; reconciliation and maintenance (list, get, delete,
+ * keep-alive) need only the key. A "mock" voice uses the in-memory mock.
+ */
+export function deployedVoiceProvider(
+  read: typeof runtimeParameter = runtimeParameter,
+  enabled: () => Promise<boolean> = () => deployedVoiceDesignEnabled(read),
+  gemini: (key: string) => VoiceProvider = (apiKey) =>
+    geminiVoiceProvider({ apiKey }),
+): OpenVoiceProvider {
+  return async (provider, use) => {
+    if (provider === "mock") return mockVoices();
+    if (provider !== "gemini") return undefined;
+    if (use === "design" && !(await enabled().catch(() => false)))
+      return undefined;
+    const key = await read("secrets/gemini-api-key").catch(() => undefined);
+    return key?.trim() ? gemini(key) : undefined;
+  };
+}
+
+/**
+ * The deployed Worker routes voice_design jobs only with
+ * VOICE_DESIGN_WORKER_ENABLED=true in its environment; new designs also need
+ * the config/voice-design-enabled flag (deployedVoiceProvider).
+ */
+export function deployedVoiceDesign(env: NodeJS.ProcessEnv = process.env) {
+  if (env.VOICE_DESIGN_WORKER_ENABLED !== "true") return undefined;
+  return voiceDesignWorker({
+    openProvider: deployedVoiceProvider(),
+    openStore: deployedOutputStore,
+    settings: () => voiceWorkerSettings(env),
+  });
+}
+
 const dialogueJobCeiling = 10_000_000n;
 
 function deployedDialogue() {
@@ -522,4 +671,5 @@ export const handler = createWorkerHandler(
   () => (deployedAudioRuntime() ? deployedOutputStore() : localOutputStore()),
   undefined,
   deployedAudioRuntime() ? deployedDialogue() : localMockDialogue(),
+  deployedAudioRuntime() ? deployedVoiceDesign() : localMockVoiceDesign(),
 );

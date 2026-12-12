@@ -19,6 +19,7 @@ import {
   deployedAudioRuntime,
   deployedDialogueEnabled,
   deployedPool,
+  deployedVoiceDesignEnabled,
   runtimeParameter,
 } from "../integrations/aws/runtime-settings.js";
 import {
@@ -110,6 +111,21 @@ const openPreviewDialogue: NonNullable<
   }
 };
 
+/**
+ * Deployed (on Lambda, not the local stack): a new voice_design job needs the
+ * config/voice-design-enabled flag; an unreadable flag counts as off. Locally
+ * the pricing rule's enabled flag alone decides, so this is undefined there.
+ */
+export function deployedServiceGate(
+  env: NodeJS.ProcessEnv = process.env,
+  enabled: () => Promise<boolean> = () => deployedVoiceDesignEnabled(),
+): Phase2Dependencies["serviceEnabled"] {
+  if (!env.AWS_LAMBDA_FUNCTION_NAME || env.LOCAL_PHASE2 === "true")
+    return undefined;
+  return async (service) =>
+    service !== "voice_design" || (await enabled().catch(() => false));
+}
+
 const proxy = serverlessExpress({
   app: createApp(undefined, {
     currentClaims: () =>
@@ -123,6 +139,7 @@ const proxy = serverlessExpress({
     admission: openAdmission,
     dialogue: localDialogue(process.env),
     openDialogue: deployedAudioRuntime() ? openPreviewDialogue : undefined,
+    serviceEnabled: deployedServiceGate(),
     dispatch: async (pool, org_id, job_id, kind) => {
       const deployed = deployedAudioRuntime();
       const local =
