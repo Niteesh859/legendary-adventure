@@ -270,7 +270,7 @@ it("lists an org's own voices and the active global voices, never another org's"
     scope: "org",
     status: "candidate",
     job_id: design.job,
-    ordinal: 0,
+    ordinal: 1,
     has_preview: true,
     name: input.name,
   });
@@ -295,6 +295,40 @@ it("lists an org's own voices and the active global voices, never another org's"
   ).toBe(404);
   const seen = await as(b, { path: at(b, `/voices/${global}`) });
   expect(seen.body).toMatchObject({ id: global, scope: "global" });
+});
+
+it("returns ordinal as the 1-based variant number over the stored 0-based column, null for GLOBAL", async () => {
+  const admin = await platformAdmin();
+  const a = await account();
+  const design = await designed(a);
+  const global = await importGlobal(admin);
+  const stored = await owner.query<{ id: string; ordinal: number | null }>(
+    "SELECT id, ordinal FROM voices WHERE id = ANY($1::uuid[])",
+    [[...design.voices, global]],
+  );
+  const byId = (rows: { id: string; ordinal: number | null }[]) =>
+    Object.fromEntries(rows.map((row) => [row.id, row.ordinal]));
+  expect(byId(stored.rows)).toEqual({
+    [design.voices[0]]: 0,
+    [design.voices[1]]: 1,
+    [design.voices[2]]: 2,
+    [global]: null,
+  });
+  const list = await as(a, { path: at(a, "/voices") });
+  expect(byId(list.body.voices)).toMatchObject({
+    [design.voices[0]]: 1,
+    [design.voices[1]]: 2,
+    [design.voices[2]]: 3,
+    [global]: null,
+  });
+  const one = await as(a, { path: at(a, `/voices/${design.voices[1]}`) });
+  expect(one.body.ordinal).toBe(2);
+  const shared = await as(a, { path: at(a, `/voices/${global}`) });
+  expect(shared.body.ordinal).toBeNull();
+  const admins = await as(admin, { path: "/v1/admin/voices" });
+  expect(admins.body.voices.find((v: any) => v.id === global).ordinal).toBe(
+    null,
+  );
 });
 
 it("signs previews only at the layout the Worker and the import script write", async () => {

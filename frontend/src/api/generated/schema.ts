@@ -4436,6 +4436,7 @@ export interface operations {
               base_voice: string | null;
               /** Format: uuid */
               job_id: string | null;
+              /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
               ordinal: number | null;
               created_at: string;
               picked_at: string | null;
@@ -4583,6 +4584,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;
@@ -4733,6 +4735,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;
@@ -5000,6 +5003,7 @@ export interface operations {
               base_voice: string | null;
               /** Format: uuid */
               job_id: string | null;
+              /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
               ordinal: number | null;
               created_at: string;
               picked_at: string | null;
@@ -5146,6 +5150,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;
@@ -5290,6 +5295,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;
@@ -5434,6 +5440,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;
@@ -5578,6 +5585,7 @@ export interface operations {
               base_voice: string | null;
               /** Format: uuid */
               job_id: string | null;
+              /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
               ordinal: number | null;
               created_at: string;
               picked_at: string | null;
@@ -5728,6 +5736,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;
@@ -5871,6 +5880,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;
@@ -6014,6 +6024,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;
@@ -6157,6 +6168,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;
@@ -6300,6 +6312,7 @@ export interface operations {
             base_voice: string | null;
             /** Format: uuid */
             job_id: string | null;
+            /** @description The 1-based variant number within its design job (null for GLOBAL voices) */
             ordinal: number | null;
             created_at: string;
             picked_at: string | null;

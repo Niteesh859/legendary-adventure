@@ -5918,6 +5918,9 @@ paths:
                           type:
                             - integer
                             - "null"
+                          minimum: 1
+                          description: The 1-based variant number within its design job (null for GLOBAL
+                            voices)
                         created_at:
                           type: string
                         picked_at:
@@ -6185,6 +6188,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:
@@ -6456,6 +6462,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:
@@ -6889,6 +6898,9 @@ paths:
                         type:
                           - integer
                           - "null"
+                        minimum: 1
+                        description: The 1-based variant number within its design job (null for GLOBAL
+                          voices)
                       created_at:
                         type: string
                       picked_at:
@@ -7156,6 +7168,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:
@@ -7415,6 +7430,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:
@@ -7674,6 +7692,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:
@@ -7935,6 +7956,9 @@ paths:
                           type:
                             - integer
                             - "null"
+                          minimum: 1
+                          description: The 1-based variant number within its design job (null for GLOBAL
+                            voices)
                         created_at:
                           type: string
                         picked_at:
@@ -8203,6 +8227,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:
@@ -8456,6 +8483,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:
@@ -8709,6 +8739,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:
@@ -8962,6 +8995,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:
@@ -9215,6 +9251,9 @@ paths:
                     type:
                       - integer
                       - "null"
+                    minimum: 1
+                    description: The 1-based variant number within its design job (null for GLOBAL
+                      voices)
                   created_at:
                     type: string
                   picked_at:

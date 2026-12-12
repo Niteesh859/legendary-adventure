@@ -142,6 +142,35 @@ test("get returns the org's own voice and an active global voice", async () => {
   });
 });
 
+test("ordinal is the 1-based variant number: stored 0 and 1 are returned as 1 and 2, GLOBAL as null", async () => {
+  const w = voiceWorld();
+  expect([w.find(V.CAND1)!.ordinal, w.find(V.CAND2)!.ordinal]).toEqual([0, 1]);
+  const ordinals = (body: any) =>
+    Object.fromEntries(body.voices.map((v: any) => [v.id, v.ordinal]));
+  const byJob = await w.call({
+    path: orgPath("/voices"),
+    query: { job_id: V.JOB },
+  });
+  expect(ordinals(byJob.body)).toEqual({ [V.CAND1]: 1, [V.CAND2]: 2 });
+  const all = await w.call({ path: orgPath("/voices") });
+  expect(ordinals(all.body)[V.GLOBAL]).toBeNull();
+  const one = await w.call({ path: orgPath(`/voices/${V.CAND1}`) });
+  expect(one.body.ordinal).toBe(1);
+  const global = await w.call({ path: orgPath(`/voices/${V.GLOBAL}`) });
+  expect(global.body.ordinal).toBeNull();
+  // The sample key keeps the stored ordinal: variant 2 is stored ordinal 1.
+  await w.call({ path: orgPath(`/voices/${V.CAND2}/preview-url`) });
+  expect(w.signWav).toHaveBeenCalledWith(
+    `org/${V.ORG}/jobs/${V.JOB}/attempts/${V.ATTEMPT}/variants/2/sample.wav`,
+  );
+  const pick = await w.call({
+    method: "POST",
+    path: orgPath(`/voices/${V.CAND1}/pick`),
+  });
+  expect(pick.body.kept).toMatchObject({ id: V.CAND1, ordinal: 1 });
+  expect(pick.body.deleted_ids).toEqual([V.CAND2]);
+});
+
 test("get hides another org's voice, a trashed global voice and unknown ids", async () => {
   const w = voiceWorld();
   for (const id of [V.FOREIGN, V.GLOBAL_TRASHED, V.MISSING]) {

@@ -19,6 +19,8 @@ import { emit, useOn } from "@/lib/bus";
 import { api, errorText, newKey } from "@/lib/api";
 import { getModels, isEnabled } from "@/lib/catalog";
 import {
+  DESIGN_WAIT_HINT,
+  DESIGN_WAIT_NOTE,
   TERMINAL,
   candidateNote,
   defaultVariants,
@@ -520,7 +522,7 @@ export default function DesignPage({ active }: { active: boolean }) {
             <GhostWave />
             <strong>{`Designing ${requested} variant${requested === 1 ? "" : "s"} of "${saved.name}"`}</strong>
             <p>
-              {`${STATUS_LABELS[status] || status}. Usually 15 to 30 seconds per variant. `}
+              {`${STATUS_LABELS[status] || status}. ${DESIGN_WAIT_NOTE} `}
               <Elapsed started={saved.started} />
             </p>
             <p className="hint">
@@ -866,7 +868,7 @@ export default function DesignPage({ active }: { active: boolean }) {
 
           <div className="composer-foot">
             <span className="hint">
-              {`Makes ${variants} variant${variants === 1 ? "" : "s"}. You keep one.`}
+              {`Makes ${variants} variant${variants === 1 ? "" : "s"}. You keep one. ${DESIGN_WAIT_HINT}`}
             </span>
             <button
               type="submit"

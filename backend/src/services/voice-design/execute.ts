@@ -1,10 +1,12 @@
 /**
  * The voice_design executor (docs/plans/phase-6-voice-design.md, slice 4).
  *
- * An ACCEPTED job: begin_item_job plans one call per variant; each call runs
- * begin_item_call -> provider.design -> outcome, then settle_item_job charges
- * credits_per_unit x created voices. begin_item_call refuses a call while
- * another one is SUBMITTED or UNKNOWN, so the variants run one after another.
+ * An ACCEPTED job: begin_item_job plans one call per variant. Every call is
+ * begun (begin_item_call, one after another: a few ms each), then the
+ * provider calls run in parallel, each with its own design -> sample upload
+ * -> record_item_call / record_item_voice. Once all of them have finished,
+ * settle_item_job charges credits_per_unit x created voices. One call's
+ * failure never stops the others.
  *
  * A RECONCILING job (its lease was lost; recover_item_job moved it):
  * claim_item_reconciliation, then each call in doubt is resolved by the
@@ -410,23 +412,67 @@ async function design(ctx: Context, ordinal: number): Promise<DesignOutcome> {
   }
 }
 
+/** One begun call: design, then its outcome recorded. */
+async function runCall(
+  ctx: Context,
+  ordinal: number,
+): Promise<"done" | "stale"> {
+  const outcome = await design(ctx, ordinal);
+  if (outcome.kind === "created") {
+    const kept = await keepCreated(
+      ctx,
+      ordinal,
+      outcome.voice,
+      outcome.usage,
+      false,
+    );
+    return kept === "stale" ? "stale" : "done";
+  }
+  if (outcome.kind === "unknown") {
+    // Unresolved: the call stays in doubt and settle_item_job waits for it.
+    const recovered = await recoverCall(ctx, ordinal, "SUBMITTED", false);
+    return recovered === "stale" ? "stale" : "done";
+  }
+  const code =
+    outcome.kind === "rejected" ? outcome.code : `HTTP_${outcome.status}`;
+  failed(ctx, ordinal, outcome.kind, { code });
+  const status =
+    outcome.kind === "credential"
+      ? await recordCall(ctx, ordinal, "credential_error")
+      : await recordCall(ctx, ordinal, "failed", {
+          errorCode:
+            outcome.kind === "rejected"
+              ? "PROVIDER_REJECTED"
+              : "PROVIDER_THROTTLED",
+        });
+  return status === "stale" ? "stale" : "done";
+}
+
+/**
+ * Begins every call, then runs them in parallel (at most `items`, 1-3 by
+ * policy). Each DB write is one pool.query, so each runs on its own pooled
+ * client in its own short transaction; the item functions all lock the
+ * organization row first, so concurrent writes of one job queue, not deadlock.
+ */
 async function runCalls(
   ctx: Context,
   items: number,
   deps: VoiceDesignDeps,
 ): Promise<"done" | "stale"> {
   const reserve = deps.settings.callReserveMs ?? defaultCallReserveMs;
+  // The calls start together, so one check covers them all. Calls not begun
+  // are cancelled (never charged) by settle_item_job.
+  if (deps.deadline !== undefined && ctx.now() + reserve > deps.deadline) {
+    ctx.log({
+      event: "voice_design_out_of_time",
+      job_id: ctx.jobId,
+      attempt_id: ctx.attemptId,
+      ordinal: 0,
+    });
+    return "done";
+  }
+  const begun: number[] = [];
   for (let ordinal = 0; ordinal < items; ordinal++) {
-    // Remaining calls are cancelled (never charged) by settle_item_job.
-    if (deps.deadline !== undefined && ctx.now() + reserve > deps.deadline) {
-      ctx.log({
-        event: "voice_design_out_of_time",
-        job_id: ctx.jobId,
-        attempt_id: ctx.attemptId,
-        ordinal,
-      });
-      return "done";
-    }
     const { step } = (
       await ctx.pool.query<{ step: string }>(
         "SELECT begin_item_call($1,$2,$3,$4,$5) AS step",
@@ -439,45 +485,25 @@ async function runCalls(
         ],
       )
     ).rows[0];
-    if (step === "stopped") return "done";
+    // Access, model or provider lost: the rest are cancelled; run the begun.
+    if (step === "stopped") break;
+    // Lease lost: no provider call is made. A begun call is looked up by
+    // reconciliation, found missing and failed, never charged.
     if (step !== "submit") return "stale";
-
-    const outcome = await design(ctx, ordinal);
-    if (outcome.kind === "created") {
-      const kept = await keepCreated(
-        ctx,
-        ordinal,
-        outcome.voice,
-        outcome.usage,
-        false,
-      );
-      if (kept === "stale") return "stale";
-      continue;
-    }
-    if (outcome.kind === "unknown") {
-      const recovered = await recoverCall(ctx, ordinal, "SUBMITTED", false);
-      if (recovered === "stale") return "stale";
-      // No new call while one is in doubt (begin_item_call refuses it).
-      if (recovered === "unresolved") return "done";
-      continue;
-    }
-    const code =
-      outcome.kind === "rejected" ? outcome.code : `HTTP_${outcome.status}`;
-    failed(ctx, ordinal, outcome.kind, { code });
-    const status =
-      outcome.kind === "credential"
-        ? await recordCall(ctx, ordinal, "credential_error")
-        : await recordCall(ctx, ordinal, "failed", {
-            errorCode:
-              outcome.kind === "rejected"
-                ? "PROVIDER_REJECTED"
-                : "PROVIDER_THROTTLED",
-          });
-    if (status === "stale") return "stale";
-    // A refusal is per call; a throttle or a credential error stops the job.
-    if (outcome.kind !== "rejected") return "done";
+    begun.push(ordinal);
   }
-  return "done";
+
+  const results = await Promise.allSettled(
+    begun.map((ordinal) => runCall(ctx, ordinal)),
+  );
+  // Every call has finished; a database error still fails the run.
+  for (const result of results)
+    if (result.status === "rejected") throw result.reason;
+  return results.some(
+    (result) => result.status === "fulfilled" && result.value === "stale",
+  )
+    ? "stale"
+    : "done";
 }
 
 async function reconcile(
@@ -495,6 +521,7 @@ async function reconcile(
   const parsed = reconciliation.parse(claim);
   const ctx = context(pool, jobId, parsed, deps);
   const reserve = deps.settings.callReserveMs ?? defaultCallReserveMs;
+  // One call at a time: reconciliation makes no new voice and is not urgent.
   for (const call of parsed.calls ?? []) {
     if (deps.deadline !== undefined && ctx.now() + reserve > deps.deadline)
       break;

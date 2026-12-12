@@ -16,7 +16,7 @@ import {
   valuesOf,
 } from "../helpers/voice-worker.helpers.js";
 
-// Executor: begin_item_job, one call per variant, settle_item_job.
+// Executor: begin_item_job, one call per variant (in parallel), settle_item_job.
 
 function run(
   job: ReturnType<typeof itemJobPool>,
@@ -38,6 +38,23 @@ function run(
 
 const events = (log: ReturnType<typeof vi.fn>) =>
   log.mock.calls.map(([event]) => event as Record<string, unknown>);
+
+/** Wraps design so each call stays in flight for a moment; counts the overlap. */
+function trackInFlight(provider: ReturnType<typeof scriptedProvider>) {
+  const original = provider.design.getMockImplementation()!;
+  const seen = { now: 0, max: 0 };
+  provider.design.mockImplementation(async (req) => {
+    seen.now++;
+    seen.max = Math.max(seen.max, seen.now);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return await original(req);
+    } finally {
+      seen.now--;
+    }
+  });
+  return seen;
+}
 
 describe("voiceCallRef and voiceCallDisplayName", () => {
   it("are unique per attempt and ordinal and fit the provider's bounds", () => {
@@ -95,16 +112,81 @@ describe("executeVoiceDesignJob", () => {
         expect(voice[4]).toBe("mock-voice-design");
         expect(voice[5]).toBe(oneYearAfter(T0).toISOString());
       }
-      // One call at a time: each begin_item_call follows the previous outcome.
+      // Every call is begun first, then all are made; settle comes last.
       const order = job.fake
         .texts()
-        .filter((text) => /begin_item_call|record_item_call/.test(text))
-        .map((text) => (/begin/.test(text) ? "begin" : "record"));
-      expect(order).toEqual(
-        Array.from({ length: items }, () => ["begin", "record"]).flat(),
-      );
+        .filter((text) =>
+          /begin_item_call|record_item_call|settle_item_job/.test(text),
+        )
+        .map((text) =>
+          /begin/.test(text)
+            ? "begin"
+            : /settle/.test(text)
+              ? "settle"
+              : "record",
+        );
+      expect(order).toEqual([
+        ...Array.from({ length: items }, () => "begin"),
+        ...Array.from({ length: items }, () => "record"),
+        "settle",
+      ]);
     },
   );
+
+  it.each([2, 3])(
+    "makes the %i variant calls at the same time",
+    async (items) => {
+      const job = itemJobPool({ items });
+      const provider = scriptedProvider();
+      const inFlight = trackInFlight(provider);
+      const { result } = run(job, provider);
+      await expect(result).resolves.toEqual({ status: "completed" });
+      expect(inFlight.max).toBe(items);
+      expect(job.state.charged).toBe(PRICE * items);
+    },
+  );
+
+  it("lets the other calls finish when one fails, and charges only the created ones", async () => {
+    const job = itemJobPool({ items: 3 });
+    const provider = scriptedProvider({
+      0: { kind: "throttled", status: 429 },
+      2: {
+        kind: "rejected",
+        status: 400,
+        code: "INVALID_ARGUMENT",
+        message: "refused",
+      },
+    });
+    const inFlight = trackInFlight(provider);
+    const { result, log } = run(job, provider);
+    await expect(result).resolves.toEqual({ status: "completed" });
+    expect(inFlight.max).toBe(3);
+    expect(job.state.calls.map((row) => [row.state, row.error])).toEqual([
+      ["FAILED", "PROVIDER_THROTTLED"],
+      ["SUCCEEDED", null],
+      ["FAILED", "PROVIDER_REJECTED"],
+    ]);
+    expect(job.state.outputs.size).toBe(1);
+    expect(job.state.charged).toBe(PRICE);
+    expect(
+      events(log)
+        .map((e) => e.outcome)
+        .sort(),
+    ).toEqual(["rejected", "throttled"]);
+  });
+
+  it("finishes every call before a database error fails the run, and does not settle", async () => {
+    const job = itemJobPool({ items: 3 });
+    job.fake.respond(
+      ({ text, values }) => /record_item_voice/.test(text) && values![3] === 0,
+      new Error("connection reset"),
+    );
+    const { result, provider } = run(job);
+    await expect(result).rejects.toThrow("connection reset");
+    expect(provider.design).toHaveBeenCalledTimes(3);
+    expect([...job.state.outputs.keys()].sort()).toEqual([1, 2]);
+    expect(job.fake.find(/settle_item_job/)).toEqual([]);
+  });
 
   it("stores the sample bytes exactly as the provider returned them", async () => {
     const job = itemJobPool({ items: 1 });
@@ -175,25 +257,25 @@ describe("executeVoiceDesignJob", () => {
     });
   });
 
-  it("stops after a throttle; the remaining variants are never made or charged", async () => {
+  it("does not stop the other calls after a throttle; the throttled one is not charged", async () => {
     const job = itemJobPool({ items: 3 });
     const provider = scriptedProvider({
       1: { kind: "throttled", status: 429 },
     });
     const { result, log } = run(job, provider);
     await expect(result).resolves.toEqual({ status: "completed" });
-    expect(provider.design).toHaveBeenCalledTimes(2);
+    expect(provider.design).toHaveBeenCalledTimes(3);
     expect(job.state.calls.map((row) => row.error)).toEqual([
       null,
       "PROVIDER_THROTTLED",
-      "CALL_NOT_SUBMITTED",
+      null,
     ]);
-    expect(job.state.charged).toBe(PRICE);
+    expect(job.state.charged).toBe(2 * PRICE);
     expect(events(log).map((e) => e.outcome)).toEqual(["throttled"]);
   });
 
   it("refunds a job whose only call hits a credential error", async () => {
-    const job = itemJobPool({ items: 2 });
+    const job = itemJobPool({ items: 1 });
     const provider = scriptedProvider({
       0: { kind: "credential", status: 403 },
     });
@@ -215,6 +297,21 @@ describe("executeVoiceDesignJob", () => {
     });
   });
 
+  it("keeps the other call when one hits a credential error", async () => {
+    const job = itemJobPool({ items: 2 });
+    const provider = scriptedProvider({
+      0: { kind: "credential", status: 403 },
+    });
+    const { result } = run(job, provider);
+    await expect(result).resolves.toEqual({ status: "completed" });
+    expect(provider.design).toHaveBeenCalledTimes(2);
+    expect(job.state.calls.map((row) => row.error)).toEqual([
+      "PROVIDER_CREDENTIAL_ERROR",
+      null,
+    ]);
+    expect(job.state.charged).toBe(PRICE);
+  });
+
   it("recovers an unknown outcome by display name and charges it once", async () => {
     const job = itemJobPool({ items: 2 });
     const provider = scriptedProvider({ 0: "store-then-unknown" });
@@ -229,7 +326,9 @@ describe("executeVoiceDesignJob", () => {
     expect(job.state.charged).toBe(2 * PRICE);
     // Recovered without reported usage: zero tokens.
     expect(
-      valuesOf(job.fake.calls, /record_item_call/)[0]!.slice(6, 9),
+      valuesOf(job.fake.calls, /record_item_call/)
+        .find((values) => values![3] === 0)!
+        .slice(6, 9),
     ).toEqual([0, 0, 0]);
     expect(store.objects.size).toBe(2);
   });
@@ -243,19 +342,20 @@ describe("executeVoiceDesignJob", () => {
     expect(job.state.calls[0].state).toBe("UNKNOWN");
   });
 
-  it("leaves an unknown call that is not listed yet in doubt, makes no further call and does not charge", async () => {
+  it("leaves an unknown call that is not listed yet in doubt, keeps the others and does not settle yet", async () => {
     const job = itemJobPool({ items: 3 });
     const provider = scriptedProvider({
       0: { kind: "unknown", reason: "network" },
     });
     const { result, log } = run(job, provider);
     await expect(result).resolves.toEqual({ status: "pending" });
-    expect(provider.design).toHaveBeenCalledTimes(1);
+    expect(provider.design).toHaveBeenCalledTimes(3);
     expect(job.state.calls.map((row) => row.state)).toEqual([
       "UNKNOWN",
-      "PLANNED",
-      "PLANNED",
+      "SUCCEEDED",
+      "SUCCEEDED",
     ]);
+    expect(job.state.outputs.size).toBe(2);
     expect(job.state.charged).toBeNull();
     expect(events(log)).toContainEqual(
       expect.objectContaining({
@@ -291,11 +391,25 @@ describe("executeVoiceDesignJob", () => {
     expect(provider.design).toHaveBeenCalledTimes(3);
   });
 
-  it("stops at a lost lease without settling", async () => {
+  it("stops at a lost lease without calling the provider or settling", async () => {
     const job = itemJobPool({ items: 3 });
     job.state.loseLeaseAt = 1;
-    const { result } = run(job);
+    const { result, provider } = run(job);
     await expect(result).resolves.toEqual({ status: "stale" });
+    expect(provider.design).not.toHaveBeenCalled();
+    expect(job.fake.find(/settle_item_job/)).toHaveLength(0);
+  });
+
+  it("returns stale without settling when a call's record finds the lease lost", async () => {
+    const job = itemJobPool({ items: 2 });
+    job.fake.respond(
+      ({ text, values }) => /record_item_call/.test(text) && values![3] === 1,
+      [{ status: "stale" }],
+    );
+    const { result, provider } = run(job);
+    await expect(result).resolves.toEqual({ status: "stale" });
+    expect(provider.design).toHaveBeenCalledTimes(2);
+    expect(job.state.outputs.has(0)).toBe(true);
     expect(job.fake.find(/settle_item_job/)).toHaveLength(0);
   });
 
@@ -308,10 +422,33 @@ describe("executeVoiceDesignJob", () => {
     expect(job.state.charged).toBe(PRICE);
   });
 
-  it("starts no call without time for it; the rest are cancelled, not charged", async () => {
+  it("starts no call without the 75 s reserve; all are cancelled and refunded", async () => {
+    const job = itemJobPool({ items: 3 });
+    const { result, log, provider } = run(job, scriptedProvider(), {
+      deadline: T0 + 74_999,
+    });
+    await expect(result).resolves.toEqual({ status: "refunded" });
+    expect(provider.design).not.toHaveBeenCalled();
+    expect(job.fake.find(/begin_item_call/)).toEqual([]);
+    expect(job.state.calls.map((row) => row.error)).toEqual([
+      "CALL_NOT_SUBMITTED",
+      "CALL_NOT_SUBMITTED",
+      "CALL_NOT_SUBMITTED",
+    ]);
+    expect(job.state.charged).toBe(0);
+    expect(events(log)).toContainEqual({
+      event: "voice_design_out_of_time",
+      job_id: job.ids.job,
+      attempt_id: job.ids.attempt,
+      ordinal: 0,
+    });
+  });
+
+  it("checks the reserve once: with time at the start, every call runs together", async () => {
     const job = itemJobPool({ items: 3 });
     let clock = T0;
     const provider = scriptedProvider();
+    const inFlight = trackInFlight(provider);
     const original = provider.design.getMockImplementation()!;
     provider.design.mockImplementation(async (req) => {
       clock += 40_000;
@@ -319,17 +456,13 @@ describe("executeVoiceDesignJob", () => {
     });
     const { result, log } = run(job, provider, {
       now: () => clock,
-      deadline: T0 + 140_000,
+      deadline: T0 + 75_000,
     });
     await expect(result).resolves.toEqual({ status: "completed" });
-    expect(provider.design).toHaveBeenCalledTimes(2);
-    expect(job.state.charged).toBe(2 * PRICE);
-    expect(events(log)).toContainEqual(
-      expect.objectContaining({
-        event: "voice_design_out_of_time",
-        ordinal: 2,
-      }),
-    );
+    expect(provider.design).toHaveBeenCalledTimes(3);
+    expect(inFlight.max).toBe(3);
+    expect(job.state.charged).toBe(3 * PRICE);
+    expect(events(log)).toEqual([]);
   });
 
   it("records a voice whose sample cannot be stored once its preview is retried by reconciliation", async () => {

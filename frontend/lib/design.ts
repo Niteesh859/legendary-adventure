@@ -158,6 +158,10 @@ export function estimateLine(perUnit: string, variants: number): string {
   return `${credits(perUnit)} credits × ${variants} = ${credits(multiplyCredits(perUnit, variants))} credits`;
 }
 
+/** How long a design takes, shown before starting and while it runs. */
+export const DESIGN_WAIT_HINT = "Ready in about 30–60 seconds.";
+export const DESIGN_WAIT_NOTE = "This usually takes 30–60 seconds.";
+
 // ---------------------------------------------------------------------------
 // Results: one slot per requested variant
 
@@ -182,20 +186,28 @@ export function requestedVariants(
   return Number(saved?.variants) || 0;
 }
 
-/** Variants 1..requested with the job's voices placed by ordinal. */
+/** Variants 1..requested with the job's voices placed by ordinal. Ordinals are 1-based; if any voice has
+ *  ordinal 0 the list came from an older 0-based API and every ordinal is shifted up by one, so no variant is
+ *  hidden. */
 export function variantSlots(
   requested: number,
   voices: ServerVoice[],
   jobStatus: string,
 ): VariantSlot[] {
+  const raw = voices.map((v) => Number(v.ordinal));
+  const shift = raw.some((o) => o === 0) ? 1 : 0;
+  const placed = voices.map((voice, i) => ({
+    voice,
+    ordinal: Number.isInteger(raw[i]) ? raw[i] + shift : NaN,
+  }));
   const total = Math.max(
     requested || 0,
-    ...voices.map((v) => Number(v.ordinal) || 0),
+    ...placed.map((p) => (p.ordinal > 0 ? p.ordinal : 0)),
   );
   const done = TERMINAL.includes(jobStatus);
   return Array.from({ length: total }, (_, i) => {
     const ordinal = i + 1;
-    const voice = voices.find((v) => v.ordinal === ordinal) || null;
+    const voice = placed.find((p) => p.ordinal === ordinal)?.voice || null;
     if (!voice) return { ordinal, voice, state: done ? "failed" : "pending" };
     const state =
       voice.status === "candidate"

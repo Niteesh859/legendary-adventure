@@ -216,6 +216,57 @@ test("variantSlots places voices by ordinal; a missing one failed once the job i
   assert.equal(design.variantSlots(0, voicesOf, "COMPLETED").length, 3);
 });
 
+test("variantSlots with 1-based ordinals 1 and 2 gives two ready slots and none failed", () => {
+  const slots = design.variantSlots(
+    2,
+    [
+      sv({ id: "a", ordinal: 1, status: "candidate" }),
+      sv({ id: "b", ordinal: 2, status: "candidate" }),
+    ],
+    "COMPLETED",
+  );
+  assert.deepEqual(
+    slots.map((s) => [s.ordinal, s.voice?.id, s.state]),
+    [
+      [1, "a", "ready"],
+      [2, "b", "ready"],
+    ],
+  );
+  assert.equal(slots.filter((s) => s.state === "failed").length, 0);
+});
+
+test("variantSlots treats a list with ordinal 0 as 0-based so no variant is hidden", () => {
+  const slots = design.variantSlots(
+    2,
+    [
+      sv({ id: "a", ordinal: 0, status: "candidate" }),
+      sv({ id: "b", ordinal: 1, status: "candidate" }),
+    ],
+    "COMPLETED",
+  );
+  assert.deepEqual(
+    slots.map((s) => [s.ordinal, s.voice?.id, s.state]),
+    [
+      [1, "a", "ready"],
+      [2, "b", "ready"],
+    ],
+  );
+  // Without the requested count, the shifted ordinals still set the length.
+  assert.equal(
+    design.variantSlots(
+      0,
+      [sv({ ordinal: 0 }), sv({ ordinal: 2 })],
+      "COMPLETED",
+    ).length,
+    3,
+  );
+});
+
+test("design wait copy names the 30–60 second wait", () => {
+  assert.match(design.DESIGN_WAIT_NOTE, /30–60 seconds/);
+  assert.match(design.DESIGN_WAIT_HINT, /30–60 seconds/);
+});
+
 test("requestedVariants prefers the job's count and falls back to the saved one", () => {
   const saved = { variants: 2 };
   assert.equal(design.requestedVariants({ variants: 3 }, saved), 3);

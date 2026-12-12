@@ -126,9 +126,8 @@ export function itemJobPool(
       const ordinal = values![3] as number;
       if (state.loseLeaseAt !== undefined && ordinal >= state.loseLeaseAt)
         return [{ step: "stale" }];
-      if (
-        state.calls.some((row) => ["SUBMITTED", "UNKNOWN"].includes(row.state))
-      )
+      // Calls may be in flight together; none begins while one is in doubt.
+      if (state.calls.some((row) => row.state === "UNKNOWN"))
         return [{ step: "stale" }];
       if (
         state.paused ||

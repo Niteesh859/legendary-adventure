@@ -46,9 +46,13 @@ const invalidState = (message = "Voice state does not permit this action") =>
 const iso = (column: string) =>
   `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
-/** The contract's Voice, built by SQL from the granted columns. */
+/**
+ * The contract's Voice, built by SQL from the granted columns. voices.ordinal is
+ * 0-based (as job_calls and job_outputs); the API's ordinal is the 1-based
+ * variant number, as in the S3 key variants/{ordinal+1}/. NULL stays NULL.
+ */
 const voiceColumns = `id, provider_voice_id AS voice_id, lower(scope) AS scope, lower(status) AS status,
-  name, description, gender, language_code, base_voice, job_id, ordinal,
+  name, description, gender, language_code, base_voice, job_id, ordinal + 1 AS ordinal,
   ${iso("created_at")} AS created_at, ${iso("picked_at")} AS picked_at,
   ${iso("candidate_until")} AS candidate_until, ${iso("last_used_at")} AS last_used_at,
   ${iso("provider_expires_at")} AS expires_at, ${iso("expiry_notified_at")} AS expiry_notified_at,
@@ -106,7 +110,14 @@ export const voiceResponse = z.object({
   language_code: z.string().nullable(),
   base_voice: z.string().nullable(),
   job_id: z.uuid().nullable(),
-  ordinal: z.number().int().nullable(),
+  ordinal: z
+    .number()
+    .int()
+    .min(1)
+    .nullable()
+    .describe(
+      "The 1-based variant number within its design job (null for GLOBAL voices)",
+    ),
   created_at: z.string(),
   picked_at: time,
   candidate_until: time,

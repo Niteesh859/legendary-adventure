@@ -612,9 +612,11 @@ it("creates three variants and settles 3 x 1200 credits in one SETTLE", async ()
       hold_micro_usd: hold.toString(),
     })),
   );
-  // One call in flight at a time.
+  // Calls may be in flight together, but none begins while one is in doubt.
   expect(await beginCall(job, b, 0)).toBe("submit");
-  expect(await beginCall(job, b, 1)).toBe("stale");
+  expect(await beginCall(job, b, 1)).toBe("submit");
+  expect(await recordCall(job, b, 1, "unknown")).toBe("recorded");
+  expect(await beginCall(job, b, 2)).toBe("stale");
   expect(
     await recordCall(job, b, 0, "succeeded", {
       ref: "voice_full_0",
@@ -623,7 +625,14 @@ it("creates three variants and settles 3 x 1200 credits in one SETTLE", async ()
   ).toBe("recorded");
   const v0 = await recordVoice(a, job, b, 0);
   expect(await recordVoice(a, job, b, 0)).toBe(v0); // idempotent
-  await create(a, job, b, 1);
+  // The call in doubt is found by the provider's list and recorded.
+  expect(
+    await recordCall(job, b, 1, "succeeded", {
+      ref: "voice_full_1",
+      tokens: [usage.input, usage.output, usage.thought],
+    }),
+  ).toBe("recorded");
+  expect(await recordVoice(a, job, b, 1)).toMatch(/^[0-9a-f-]{36}$/);
   await create(a, job, b, 2);
   expect(await settle(job, b)).toBe("settled");
   expect(await money(a, job)).toEqual({

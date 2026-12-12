@@ -35,9 +35,14 @@ export const V = {
 
 export const T0 = "2026-12-01T10:00:00.000000Z";
 
-/** One stored voice: the contract's Voice plus the columns the fake needs. */
+/**
+ * One stored voice: the contract's Voice plus the columns the fake needs.
+ * `ordinal` is the stored, 0-based voices.ordinal; `out.ordinal` is the API's
+ * 1-based variant number (null for GLOBAL voices).
+ */
 export type FakeVoice = {
   out: Record<string, any>;
+  ordinal: number | null;
   org_id: string | null;
   attempt_id: string | null;
   preview_key: string | null;
@@ -78,7 +83,7 @@ function voice(
     language_code: "en-US",
     base_voice: null,
     job_id: job,
-    ordinal,
+    ordinal: ordinal === null ? null : ordinal + 1,
     created_at: T0,
     picked_at: null,
     candidate_until: scope === "global" ? null : "2026-12-08T10:00:00.000000Z",
@@ -91,6 +96,7 @@ function voice(
   };
   return {
     out,
+    ordinal,
     org_id: org,
     attempt_id: scope === "global" ? null : V.ATTEMPT,
     preview_key: preview,
@@ -128,6 +134,20 @@ export function baseVoices(): FakeVoice[] {
 }
 
 const norm = (text: string) => String(text).replace(/\s+/g, " ").trim();
+
+/**
+ * A Voice row as the statement's own projection builds it from the stored
+ * ordinal, so a projection that returns the raw 0-based column is caught.
+ */
+const voiceRow = (v: FakeVoice, text: string) => {
+  const t = norm(text);
+  const plusOne = t.includes(", ordinal + 1 AS ordinal,");
+  if (!plusOne && !t.includes(", ordinal,"))
+    throw new Error("the fake does not know this ordinal projection");
+  const ordinal =
+    v.ordinal === null ? null : plusOne ? v.ordinal + 1 : v.ordinal;
+  return { ...v.out, ordinal };
+};
 
 /** 0023 visibility: own CANDIDATE/ACTIVE/TRASHED/PURGE_PENDING, or GLOBAL ACTIVE. */
 const orgSees = (v: FakeVoice, org: string) =>
@@ -198,7 +218,7 @@ export function voiceWorld(
         return voices
           .filter(adminSees)
           .filter((v) => status === null || v.out.status === status)
-          .map((v) => v.out);
+          .map((v) => voiceRow(v, c.text));
       }
       const [org, status, job] = c.values as any[];
       const scope = t.includes("AND org_id = $1 AND")
@@ -215,7 +235,7 @@ export function voiceWorld(
         )
         .filter((v) => status === null || v.out.status === status)
         .filter((v) => job === null || v.out.job_id === job)
-        .map((v) => v.out);
+        .map((v) => voiceRow(v, c.text));
     },
   );
   fake.respond(
@@ -226,8 +246,8 @@ export function voiceWorld(
       const global = /WHERE id = \$1 AND scope = 'GLOBAL'/.test(norm(c.text));
       const v = global ? find(c.values?.[0]) : find(c.values?.[1]);
       if (!v) return [];
-      if (global) return adminSees(v) ? [v.out] : [];
-      return orgSees(v, c.values?.[0] as string) ? [v.out] : [];
+      if (global) return adminSees(v) ? [voiceRow(v, c.text)] : [];
+      return orgSees(v, c.values?.[0] as string) ? [voiceRow(v, c.text)] : [];
     },
   );
   fake.respond(/^SELECT scope, preview_key/, (c: QueryCall) => {
@@ -247,7 +267,7 @@ export function voiceWorld(
         preview_key: v.preview_key,
         job_id: v.out.job_id,
         attempt_id: v.attempt_id,
-        ordinal: v.out.ordinal,
+        ordinal: v.ordinal,
         provider_voice_id: v.out.voice_id,
       },
     ];

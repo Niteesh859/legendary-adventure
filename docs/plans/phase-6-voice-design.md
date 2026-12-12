@@ -60,7 +60,7 @@ Branch `feat/voice-design`, from `main` at `17472db`. This doc records the opera
 ## Backend
 
 - **`backend/src/services/registry.ts`.** A `ServiceModule` has a request schema, estimate, admit, executor, dead-letter and catalog entry. The API and Worker route registered modules first and fall through to the existing TTS and dialogue code unchanged.
-- **`services/voice-design/`.** Contracts (`variants` 1–3, name, description, gender, language, optional `base_voice`), estimate (`1200 × variants`), admission (capacity check), and an executor that makes one call per variant and is recoverable. It uses the Gemini voices adapter or a mock adapter. Samples go to `org/{org}/jobs/{job}/attempts/{attempt}/variants/{n}/sample.wav`.
+- **`services/voice-design/`.** Contracts (`variants` 1–3, name, description, gender, language, optional `base_voice`), estimate (`1200 × variants`), admission (capacity check), and an executor that makes one call per variant and is recoverable. The variant calls run in parallel (each call takes about 20–27 s): every call is begun, then all are made at once, and the job settles after the last one ends. One failed, refused, throttled or unknown call does not stop the others; only created voices are charged. The 75 s time reserve is checked once, before the calls start. Reconciliation still resolves calls one at a time. It uses the Gemini voices adapter or a mock adapter. Samples go to `org/{org}/jobs/{job}/attempts/{attempt}/variants/{n}/sample.wav`.
 - **Recovery.** `display_name` carries a call reference. After a timeout or crash, `voices.list` finds the created voice, so no duplicate is made and the user is charged once.
 - **API.**
   - `GET /v1/catalog`.

@@ -722,7 +722,8 @@ BEGIN
 END;
 $$;
 --> statement-breakpoint
--- PLANNED -> SUBMITTED, one call in flight at a time. Access, model or provider
+-- PLANNED -> SUBMITTED. The calls of one attempt may be in flight together; none
+-- begins while another is in doubt (UNKNOWN). Access, model or provider
 -- loss stops the job's remaining calls ('stopped'); the owner then settles.
 CREATE FUNCTION begin_item_call(p_job uuid, p_attempt uuid, p_token uuid, p_ordinal integer, p_lease_seconds integer)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -741,7 +742,7 @@ BEGIN
   SELECT * INTO STRICT attempt FROM public.job_attempts WHERE id = p_attempt AND job_id = p_job FOR UPDATE;
   SELECT * INTO call FROM public.job_calls WHERE attempt_id = p_attempt AND ordinal = p_ordinal FOR UPDATE;
   IF NOT FOUND OR call.state <> 'PLANNED' OR EXISTS (SELECT 1 FROM public.job_calls
-      WHERE attempt_id = p_attempt AND state IN ('SUBMITTED','UNKNOWN')) THEN RETURN 'stale'; END IF;
+      WHERE attempt_id = p_attempt AND state = 'UNKNOWN') THEN RETURN 'stale'; END IF;
   IF NOT EXISTS (
     SELECT 1 FROM public.organizations o JOIN public.memberships m ON m.org_id = o.id
     JOIN public.users u ON u.id = m.user_id

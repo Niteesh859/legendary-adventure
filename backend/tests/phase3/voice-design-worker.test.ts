@@ -332,9 +332,10 @@ it("refunds a lost call after reconciliation cannot find it", async () => {
   });
   const provider = scriptedProvider({}, mockVoiceProvider());
   await expect(execute(job, provider)).resolves.toEqual({ status: "pending" });
+  // Both calls ran together; both are in doubt.
   expect(await calls(job)).toEqual([
     ["UNKNOWN", null],
-    ["PLANNED", null],
+    ["UNKNOWN", null],
   ]);
   expect(await jobRow(job)).toMatchObject({ status: "PROCESSING" });
 
@@ -355,10 +356,10 @@ it("refunds a lost call after reconciliation cannot find it", async () => {
   await expect(execute(job, provider)).resolves.toEqual({
     status: "refunded",
   });
-  expect(provider.design).toHaveBeenCalledTimes(1);
+  expect(provider.design).toHaveBeenCalledTimes(2);
   expect(await calls(job)).toEqual([
     ["FAILED", "PROVIDER_CALL_LOST"],
-    ["FAILED", "CALL_NOT_SUBMITTED"],
+    ["FAILED", "PROVIDER_CALL_LOST"],
   ]);
   expect(await jobRow(job)).toMatchObject({ status: "FAILED" });
   expect(await wallet(a)).toEqual({ available: "100000", reserved: "0" });
