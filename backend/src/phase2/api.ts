@@ -125,7 +125,7 @@ async function membership(db: Query, org: string, user: string, lock = false) {
 
 const projections = {
   projects: `id, name, status, ${timestamp} AS created_at, trashed_at, purge_after`,
-  assets: `id, job_id, project_id, title, media_type, bytes::text, details->>'duration_ms' AS duration_ms, deletion_status AS status, ${timestamp} AS created_at, deletion_requested_at AS trashed_at, purge_after`,
+  assets: `id, job_id, project_id, (SELECT j.service FROM jobs j WHERE j.id=assets.job_id) AS service, title, media_type, bytes::text, details->>'duration_ms' AS duration_ms, deletion_status AS status, ${timestamp} AS created_at, deletion_requested_at AS trashed_at, purge_after`,
   jobs: `id, project_id, service, status, reserved_credits::text, charged_credits::text, safe_error_code, ${timestamp} AS created_at,
     CASE WHEN service='voice_design' AND billing_details->>'schema_version'='3'
       THEN (billing_details->>'items')::int END AS variants`,
@@ -167,8 +167,14 @@ async function list(
   req: Request,
   trash = false,
 ) {
-  const { limit, cursor, project_id } = listQuery.parse(req.query);
+  const { limit, cursor, project_id, service } = listQuery.parse(req.query);
   const where = listing(table, trash);
+  const services =
+    table === "jobs"
+      ? "($5::text[] IS NULL OR service = ANY($5))"
+      : table === "assets"
+        ? "($5::text[] IS NULL OR (SELECT j.service FROM jobs j WHERE j.id=assets.job_id) = ANY($5))"
+        : "$5::text[] IS NULL OR TRUE";
   const unfiled = project_id === "unfiled";
   const filter =
     table === "projects"
@@ -178,11 +184,17 @@ async function list(
         : "($4::text IS NULL OR project_id::text=$4)";
   const result = await db.query(
     `SELECT ${projections[table]} FROM ${table}
-     WHERE org_id=$1 AND (${where}) AND (${filter})
+     WHERE org_id=$1 AND (${where}) AND (${filter}) AND (${services})
        AND ($2::uuid IS NULL OR (created_at,id) <
          (SELECT created_at,id FROM ${table} WHERE org_id=$1 AND id=$2))
      ORDER BY created_at DESC,id DESC LIMIT $3`,
-    [org, cursor ?? null, limit + 1, unfiled ? null : (project_id ?? null)],
+    [
+      org,
+      cursor ?? null,
+      limit + 1,
+      unfiled ? null : (project_id ?? null),
+      service ? service.split(",") : null,
+    ],
   );
   const items = result.rows.slice(0, limit);
   return {
@@ -520,8 +532,17 @@ export function phase2(options: Phase2Dependencies) {
     });
   }
   router.get("/orgs/:orgId/credits/balance", async (_req, res) => {
+    // last_overage: the latest extra charge for a clip longer than its hold
+    // (sfx, bgm) in the last 30 days, which the UI explains on the balance.
     const result = await (res.locals.pool as Pool).query(
-      "SELECT available::text,reserved::text FROM credit_accounts WHERE org_id=$1",
+      `SELECT a.available::text,a.reserved::text,(
+         SELECT jsonb_build_object('job_id',l.job_id,'service',j.service,
+           'credits',(-l.available_delta)::text,
+           'created_at',to_char(l.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+         FROM credit_ledger l JOIN jobs j ON j.id=l.job_id
+         WHERE l.org_id=a.org_id AND l.kind='OVERAGE' AND l.created_at > now() - interval '30 days'
+         ORDER BY l.id DESC LIMIT 1) AS last_overage
+       FROM credit_accounts a WHERE a.org_id=$1`,
       [res.locals.org],
     );
     if (!result.rowCount) throw missing();

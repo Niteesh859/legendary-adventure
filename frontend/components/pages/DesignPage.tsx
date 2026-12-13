@@ -148,7 +148,7 @@ const clock = () => Date.now();
 const sortLangs = (codes: string[]) =>
   [...codes].sort((a, b) => languageName(a).localeCompare(languageName(b)));
 
-function GhostWave({ n = 18 }: { n?: number }) {
+export function GhostWave({ n = 18 }: { n?: number }) {
   return (
     <div className="ghost-wave" aria-hidden="true">
       {Array.from({ length: n }, (_, i) => (
@@ -165,7 +165,7 @@ function GhostWave({ n = 18 }: { n?: number }) {
 }
 
 /** Seconds since `started`, ticking once a second. */
-function Elapsed({ started }: { started: number }) {
+export function Elapsed({ started }: { started: number }) {
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 1000);

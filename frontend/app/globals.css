@@ -142,6 +142,16 @@ h1[tabindex="-1"]:focus, h1[tabindex="-1"]:focus-visible, main:focus { box-shado
 .cc-row strong { font-variant-numeric: tabular-nums; color: var(--ink); }
 .cc-balance strong { font-family: var(--font-display); font-size: 20px; letter-spacing: -.01em; }
 .cc-row strong.held { color: var(--amber); }
+.cc-row strong.negative { color: var(--rec); }
+.credits.negative .credits-btn { border-color: var(--rec); }
+.credits.negative .credits-num { color: var(--rec); }
+.credits-btn svg.credits-alert { width: 15px; height: 15px; stroke: var(--amber); }
+.credits.negative .credits-btn svg.credits-alert { stroke: var(--rec); }
+.cc-alert { margin: 10px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--amber-wash); color: var(--amber); font-size: 12.5px; }
+.cc-alert p { margin: 0; }
+.cc-alert p + p { margin-top: 4px; }
+.credits.negative .cc-alert { background: var(--rec-wash); color: #8E2A1F; }
+.stat-strip dd.negative { color: var(--rec); }
 .cc-note { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-3); }
 .cc-title { margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--line-2); font-size: 13px; font-weight: 600; }
 .tx-list { list-style: none; margin: 0; padding: 0; }

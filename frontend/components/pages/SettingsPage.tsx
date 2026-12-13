@@ -5,6 +5,13 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, fmtCredits } from "@/lib/api";
+import {
+  AUDIO_PAGES,
+  audioLimits,
+  balanceNegative,
+  balanceNotes,
+  overageText,
+} from "@/lib/audio";
 import { emit, useOn } from "@/lib/bus";
 import { signOut } from "@/lib/auth";
 import { SUPPORTS, devTtsPreview } from "@/lib/config";
@@ -14,6 +21,7 @@ import {
   deltaText,
   loadBalance,
 } from "@/lib/credits";
+import { getModels } from "@/lib/catalog";
 import { fmtSeconds, fullTime, initials, relTime } from "@/lib/format";
 import { STATUS_LABELS } from "@/lib/jobs";
 import { getMe, getOrg, orgPath } from "@/lib/org";
@@ -25,6 +33,7 @@ const SERVICE_LABELS: Record<string, string> = {
   tts: "Speech",
   voice_design: "Voice design",
   sfx: "Sound effect",
+  bgm: "Music",
   music: "Music",
 };
 const STATUS_TONE: Record<string, string> = {
@@ -327,7 +336,11 @@ export default function SettingsPage({
               <>
                 <div>
                   <dt>Available</dt>
-                  <dd>{b ? fmtCredits(b.available) : "–"}</dd>
+                  <dd
+                    className={balanceNegative(b?.available) ? "negative" : ""}
+                  >
+                    {b ? fmtCredits(b.available) : "–"}
+                  </dd>
                 </div>
                 <div>
                   <dt>Reserved</dt>
@@ -343,6 +356,13 @@ export default function SettingsPage({
           >
             {summary ? NO_CREDITS : ""}
           </p>
+          {summary && balanceNotes(b).length ? (
+            <div className="form-note" id="credits-notes" role="status">
+              {balanceNotes(b).map((text) => (
+                <p key={text}>{text}</p>
+              ))}
+            </div>
+          ) : null}
           <div className="panel" id="ledger-rows">
             {ledger.map((x, i) => {
               if (x.kind === "unsupported")
@@ -526,6 +546,19 @@ function JobRow({ j, onOpen }: { j: any; onOpen: (id: string) => void }) {
 }
 
 function JobDetails({ j, onReuse }: { j: any; onReuse: (id: string) => void }) {
+  const audioPage =
+    j.service === "sfx"
+      ? AUDIO_PAGES.sfx
+      : j.service === "bgm"
+        ? AUDIO_PAGES.music
+        : null;
+  const overage = audioPage
+    ? overageText(
+        j,
+        audioLimits(getModels(j.service)[0], audioPage)?.maxOutputMs ??
+          audioPage.seconds * 1000,
+      )
+    : null;
   const row = (label: string, value: string | null | undefined) =>
     value == null || value === "" ? null : (
       <div>
@@ -582,6 +615,7 @@ function JobDetails({ j, onReuse }: { j: any; onReuse: (id: string) => void }) {
           minutes.
         </p>
       ) : null}
+      {overage ? <p className="hint">{overage}</p> : null}
       <h3 className="list-title">Script</h3>
       {j.input ? (
         <div className="job-script">

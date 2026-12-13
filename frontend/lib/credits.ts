@@ -13,11 +13,15 @@ export const LEDGER_LABELS: Record<string, string> = {
   SETTLE: "Charged",
   RELEASE: "Returned",
   ADJUST: "Adjustment",
+  OVERAGE: "Extra length charged", // a Sound effect or Music clip longer than its hold
 };
 export const NO_CREDITS =
   "You have no credits yet. Ask your administrator to add some.";
 
-type CreditsState = { balance: any | null; recent: any[] }; // balance: { available, reserved }
+// balance: { available, reserved, last_overage }. available may be below zero ("-550") after an extra-length charge
+// the org could not cover; last_overage is null or the last such charge in 30 days ({ job_id, service, credits,
+// created_at }). lib/audio.ts balanceNegative() and balanceNotes() read it.
+type CreditsState = { balance: any | null; recent: any[] };
 
 let state: CreditsState = { balance: null, recent: [] };
 const subs = new Set<() => void>();

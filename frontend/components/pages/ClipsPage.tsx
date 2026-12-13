@@ -38,6 +38,10 @@ import { FadedText, Icon, Menu, NOT_YET, type MenuItem } from "../ui";
 
 const PAGE = 24;
 const SAMPLES_KEY = "clipsShowSamples";
+const AUDIO_TAGS: Record<string, string> = {
+  sfx: "Sound effect",
+  bgm: "Music",
+};
 
 // What the clip list shows: nothing yet, the clips of the last load, or an error.
 // project and q are the ones the list was loaded with.
@@ -81,7 +85,7 @@ export default function ClipsPage({
     const mine = ++request.current;
     const current = projectRef.current;
     const qs = new URLSearchParams({ limit: String(PAGE) });
-    if (!showSamples()) qs.set("service", "tts");
+    if (!showSamples()) qs.set("service", "tts,sfx,bgm");
     if (current) qs.set("project_id", current);
     const q = qRef.current?.value.trim() || "";
     if (q) qs.set("q", q);
@@ -233,9 +237,11 @@ export default function ClipsPage({
     const live = c.deletion_status === "ACTIVE";
     const [tagClass, tagText] = isDesign
       ? ["designed", "Voice sample"]
-      : isDialogue
-        ? ["kind-tts", "Dialogue"]
-        : ["kind-tts", "Speech"];
+      : AUDIO_TAGS[c.service]
+        ? ["kind-tts", AUDIO_TAGS[c.service]]
+        : isDialogue
+          ? ["kind-tts", "Dialogue"]
+          : ["kind-tts", "Speech"];
     const file = `adcuesta-${isDesign ? "sample" : "take"}-${c.id.slice(0, 8)}`;
     const inProject = c.project_id && projectName(c.project_id);
     return (
