@@ -3,6 +3,7 @@
  * (docs/plans/phase-8-sfx-music.md, "API contract"). Text prompts only.
  */
 import { z } from "zod";
+import { providerMaxOutputMs } from "../../integrations/openrouter/audio.js";
 import {
   admissionResponse,
   normalizeContent,
@@ -12,7 +13,44 @@ import {
 export const audioServices = ["sfx", "bgm"] as const;
 export type AudioService = (typeof audioServices)[number];
 
-export const audioPromptLimits = { min: 3, max: 1000 } as const;
+/** Prompt length in characters: Music takes up to 10 000 (operator, 2026-12-13). */
+export const audioPromptLimits: Record<
+  AudioService,
+  { min: number; max: number }
+> = {
+  sfx: { min: 3, max: 1000 },
+  bgm: { min: 3, max: 10_000 },
+};
+
+/**
+ * The clip length a user may ask for, in whole seconds, and the padding held
+ * past it (operator, 2026-12-13): Sound effects 1-40 s holding t+5 s, Music
+ * 20 s to the provider's maximum holding t+10 s. No length asked ("Auto")
+ * holds the price's max_output_ms and puts no length in the prompt.
+ */
+export const audioDurationLimits: Record<
+  AudioService,
+  { min: number; max: number; padding: number }
+> = {
+  sfx: { min: 1, max: 40, padding: 5 },
+  bgm: { min: 20, max: providerMaxOutputMs / 1000, padding: 10 },
+};
+
+/**
+ * The held length in ms: the asked length plus its padding, at most the
+ * provider's maximum; without one, the price's default hold.
+ */
+export function heldOutputMs(
+  service: AudioService,
+  durationSeconds: number | undefined,
+  policy: { max_output_ms: number; provider_max_output_ms: number },
+) {
+  if (durationSeconds === undefined) return policy.max_output_ms;
+  return Math.min(
+    (durationSeconds + audioDurationLimits[service].padding) * 1000,
+    policy.provider_max_output_ms,
+  );
+}
 
 /** Catalog wording per service. */
 export const audioServiceText: Record<
@@ -35,21 +73,34 @@ export const audioServiceText: Record<
  * Text whose normalized form has min..max characters, counted as Postgres
  * counts them (code points), without NUL or lone surrogates.
  */
-const prompt = z
-  .string()
-  .max(audioPromptLimits.max * 4)
-  .refine((value) => {
-    if (/[\x00\uD800-\uDFFF]/u.test(value)) return false;
-    const length = [...normalizeContent(value)].length;
-    return length >= audioPromptLimits.min && length <= audioPromptLimits.max;
-  })
-  .meta({ minLength: audioPromptLimits.min, maxLength: audioPromptLimits.max });
+function promptOf(service: AudioService) {
+  const { min, max } = audioPromptLimits[service];
+  return z
+    .string()
+    .max(max * 4)
+    .refine((value) => {
+      if (/[\x00\uD800-\uDFFF]/u.test(value)) return false;
+      const length = [...normalizeContent(value)].length;
+      return length >= min && length <= max;
+    })
+    .meta({ minLength: min, maxLength: max });
+}
 
 export function audioRequest<S extends AudioService>(service: S) {
+  const { min, max } = audioDurationLimits[service];
   return z.strictObject({
     service: z.literal(service),
     project_id: z.uuid().optional(),
-    prompt,
+    prompt: promptOf(service),
+    duration_seconds: z
+      .number()
+      .int()
+      .min(min)
+      .max(max)
+      .optional()
+      .describe(
+        "The clip length to ask for, in seconds. Omitted: no length is asked and the default length is held",
+      ),
   });
 }
 export function audioAdmissionRequest<S extends AudioService>(service: S) {
@@ -62,6 +113,7 @@ export type AudioRequest = {
   service: AudioService;
   project_id?: string | undefined;
   prompt: string;
+  duration_seconds?: number | undefined;
 };
 export type AudioAdmissionRequest = AudioRequest & {
   max_authorized_credits: string;
@@ -88,7 +140,7 @@ export const audioAdmissionResponse = admissionResponse.extend({
 });
 
 /** jobs.normalized_input of an sfx or bgm job. */
-export type AudioInput = { prompt: string };
+export type AudioInput = { prompt: string; duration_seconds?: number };
 
 export function normalizeAudio(request: AudioRequest): {
   project_id?: string;
@@ -98,16 +150,22 @@ export function normalizeAudio(request: AudioRequest): {
     ...(request.project_id === undefined
       ? {}
       : { project_id: request.project_id.toLowerCase() }),
-    input: { prompt: normalizeContent(request.prompt) },
+    input: {
+      prompt: normalizeContent(request.prompt),
+      ...(request.duration_seconds === undefined
+        ? {}
+        : { duration_seconds: request.duration_seconds }),
+    },
   };
 }
 
 /**
  * The prompt sent to Seed Audio, which has no length parameter: the user's
- * description and a length hint at the held length (Claude's decision). A
- * longer clip is kept and charged past the hold (operator, 2026-12-13).
+ * description, plus the length they asked for, if any (operator, 2026-12-13).
+ * Whatever comes back is kept and charged by its length.
  */
-export function providerPrompt(input: AudioInput, maxOutputMs: number) {
-  const seconds = Math.floor(maxOutputMs / 1000);
-  return `${input.prompt}\n\nLength: about ${seconds} seconds at most, no longer.`;
+export function providerPrompt(input: AudioInput) {
+  return input.duration_seconds === undefined
+    ? input.prompt
+    : `${input.prompt}\n\nLength: ${input.duration_seconds} seconds.`;
 }

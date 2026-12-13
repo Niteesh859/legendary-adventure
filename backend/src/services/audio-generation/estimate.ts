@@ -1,7 +1,7 @@
 /**
- * SFX and Music pricing (docs/plans/phase-8-sfx-music.md, "Billing"): a fixed
- * hold of max_output_ms at credits_per_unit per minute, reserved at
- * admission; close_item_job charges the measured clip, refunding what is under
+ * SFX and Music pricing (docs/plans/phase-8-sfx-music.md, "Billing"): a hold
+ * of the asked length plus its padding (or max_output_ms when none is asked)
+ * at credits_per_unit per minute, reserved at admission; close_item_job charges the measured clip, refunding what is under
  * the hold and taking what is over it from the balance, up to the provider's
  * maximum length (the credits the user authorizes).
  */
@@ -15,8 +15,10 @@ import {
 import { requireActiveProject } from "../../modules/jobs/admission.js";
 import { maxPgBigint, positiveDecimal } from "../../modules/jobs/contracts.js";
 import {
+  audioDurationLimits,
   audioPromptLimits,
   audioServiceText,
+  heldOutputMs,
   normalizeAudio,
   type AudioRequest,
   type AudioService,
@@ -75,14 +77,17 @@ export function creditsForMs(ms: number, creditsPerMinute: string) {
 
 /**
  * The quote: estimated_credits is the hold reserved at admission (the held
- * length); max_credits is the most the job can be charged (the provider's
- * maximum length), which the user must authorize.
+ * length, heldOutputMs); max_credits is the most the job can be charged (the
+ * provider's maximum length), which the user must authorize.
  */
-export function quoteAudio(price: AudioPrice) {
+export function quoteAudio(
+  price: AudioPrice,
+  holdMs: number = price.estimation_policy.max_output_ms,
+) {
   const policy = price.estimation_policy;
-  const hold = creditsForMs(policy.max_output_ms, price.credits_per_unit);
+  const hold = creditsForMs(holdMs, price.credits_per_unit);
   const max = creditsForMs(
-    Math.max(policy.provider_max_output_ms, policy.max_output_ms),
+    Math.max(policy.provider_max_output_ms, holdMs),
     price.credits_per_unit,
   );
   if (hold < 1n || max > maxPgBigint) throw unavailable();
@@ -92,7 +97,7 @@ export function quoteAudio(price: AudioPrice) {
     reserve_credits: hold.toString(),
     pricing_version: price.version,
     credits_per_minute: price.credits_per_unit,
-    max_output_ms: policy.max_output_ms,
+    max_output_ms: holdMs,
     provider_max_output_ms: policy.provider_max_output_ms,
   };
 }
@@ -103,11 +108,13 @@ export function quoteAudio(price: AudioPrice) {
  * (operator, 2026-12-13: count the expected cost, not the 6-minute worst
  * case), so a longer clip may commit more than it held.
  */
-export function audioBilling(price: AudioPrice) {
+export function audioBilling(
+  price: AudioPrice,
+  holdMs: number = price.estimation_policy.max_output_ms,
+) {
   const policy = price.estimation_policy;
   const exposure =
-    (BigInt(policy.max_output_ms) *
-      BigInt(price.provider_cost_micro_usd_per_unit) +
+    (BigInt(holdMs) * BigInt(price.provider_cost_micro_usd_per_unit) +
       59_999n) /
     60_000n;
   return {
@@ -116,7 +123,7 @@ export function audioBilling(price: AudioPrice) {
     model: price.model,
     items: 1,
     item_exposure_micro_usd: (exposure > 0n ? exposure : 1n).toString(),
-    max_output_ms: policy.max_output_ms,
+    max_output_ms: holdMs,
     provider_max_output_ms: policy.provider_max_output_ms,
     // The cost of a clip when OpenRouter's generation lookup has none.
     rates: {
@@ -132,9 +139,15 @@ export async function estimateAudio(
 ) {
   const normalized = normalizeAudio(request);
   await requireActiveProject(db, org, normalized.project_id);
+  const price = await readAudioPrice(db, request.service);
   // reserve_credits is admission's; the estimate shows it as estimated_credits.
   const estimate: Partial<ReturnType<typeof quoteAudio>> = quoteAudio(
-    await readAudioPrice(db, request.service),
+    price,
+    heldOutputMs(
+      request.service,
+      normalized.input.duration_seconds,
+      price.estimation_policy,
+    ),
   );
   delete estimate.reserve_credits;
   return estimate;
@@ -160,8 +173,14 @@ export async function audioCatalogEntry(
         billing_unit: "minute" as const,
         credits_per_unit: price.data.credits_per_unit,
         limits: {
-          prompt: { ...audioPromptLimits },
+          prompt: { ...audioPromptLimits[service] },
+          // The held length when no length is asked.
           max_output_ms: price.data.estimation_policy.max_output_ms,
+          duration_seconds: {
+            min: audioDurationLimits[service].min,
+            max: audioDurationLimits[service].max,
+          },
+          padding_seconds: audioDurationLimits[service].padding,
         },
       },
     ],

@@ -16,6 +16,7 @@ const { serviceEnabled } = await import("../lib/catalog");
 const { handle } = await import("../lib/backend");
 const { localCatalog } = await import("../lib/gemini-tts");
 const mock = await import("../lib/mock");
+const notifications = await import("../lib/notifications");
 
 const ORG = "20000000-0000-4000-8000-000000000001";
 const PROJECT = "30000000-0000-4000-8000-000000000001";
@@ -33,7 +34,12 @@ const sfxService = (enabled = true) => ({
       summary: "Sound effects from a description",
       billing_unit: "minute",
       credits_per_unit: "2200",
-      limits: { prompt: { min: 3, max: 1000 }, max_output_ms: 30000 },
+      limits: {
+        prompt: { min: 3, max: 1000 },
+        max_output_ms: 30000,
+        duration_seconds: { min: 1, max: 40 },
+        padding_seconds: 5,
+      },
     },
   ],
 });
@@ -47,7 +53,12 @@ const bgmService = (enabled = true) => ({
       summary: "Music from a description",
       billing_unit: "minute",
       credits_per_unit: "2200",
-      limits: { prompt: { min: 3, max: 1000 }, max_output_ms: 45000 },
+      limits: {
+        prompt: { min: 3, max: 10000 },
+        max_output_ms: 45000,
+        duration_seconds: { min: 20, max: 360 },
+        padding_seconds: 10,
+      },
     },
   ],
 });
@@ -123,12 +134,15 @@ test("limits: from the catalog model; none without a price", () => {
     creditsPerUnit: "2200",
     prompt: { min: 3, max: 1000 },
     maxOutputMs: 30000,
+    duration: { min: 1, max: 40 },
   });
   const bgm = audio.audioLimits(
     bgmService().models[0],
     audio.AUDIO_PAGES.music,
   );
   assert.equal(bgm?.maxOutputMs, 45000);
+  // Music prompts take up to 10 000 characters
+  assert.deepEqual(bgm?.prompt, { min: 3, max: 10000 });
   // A limit the catalog leaves out falls back to the page's cut
   assert.equal(
     audio.audioLimits({ credits_per_unit: "2200" }, audio.AUDIO_PAGES.music)
@@ -735,6 +749,13 @@ test("mock job: music in a project; 'fail' in the prompt fails it and returns th
     mine.reduce((n: number, e: any) => n + Number(e.available_delta), 0),
     0,
   );
+  // The bell is told, with the credits that came back
+  const told = notifications.failedJobNotification(job)!;
+  assert.equal(told.id, `failed:${job.id}`);
+  assert.equal(
+    told.text,
+    `Your Music generation failed. Your ${fmt(Number(job.reserved_credits))} credits were returned.`,
+  );
 });
 
 test("mock job: 'overage' makes a clip longer than the hold; the extra is charged and reported", async () => {
@@ -778,6 +799,16 @@ test("mock job: 'overage' makes a clip longer than the hold; the extra is charge
     credits: String(extra),
     created_at: balance.last_overage.created_at,
   });
+  // The bell gets it as a notification (the credit card no longer shows it inline)
+  assert.deepEqual(
+    notifications.balanceNotifications(balance).map((x) => [x.id, x.text]),
+    [
+      [
+        `overage:${job.id}`,
+        `A Sound effect clip came out longer than reserved, so ${fmt(extra)} more credits were charged.`,
+      ],
+    ],
+  );
 });
 
 test("mock job: extra charges the org cannot cover take the balance below zero", async () => {
@@ -820,6 +851,19 @@ test("mock job: extra charges the org cannot cover take the balance below zero",
     `A Music clip came out longer than reserved, so ${fmt(Number(balance.last_overage.credits))} more credits were charged.`,
     "Your balance is below zero; top up to keep generating.",
   ]);
+  assert.deepEqual(
+    notifications.balanceNotifications(balance).map((x) => [x.id, x.text]),
+    [
+      [
+        `overage:${balance.last_overage.job_id}`,
+        audio.balanceNotes(balance)[0],
+      ],
+      [
+        `negative:${balance.last_overage.job_id}`,
+        audio.negativeBalanceText(balance),
+      ],
+    ],
+  );
   // Below zero, the next job is refused: the hold is not covered
   assert.equal(
     audio.shortOfCredits(balance.available, est.estimated_credits),
@@ -1482,4 +1526,292 @@ test("mock job: 'outage' is accepted, then fails with PROVIDER_UNAVAILABLE and r
     mine.reduce((n: number, e: any) => n + Number(e.available_delta), 0),
     0,
   );
+});
+
+// ---------------------------------------------------------------------------
+// Length (duration_seconds): Auto sends none; a chosen length is sent and held with its padding
+
+test("length request: Auto leaves duration_seconds out; a chosen length is sent", () => {
+  assert.deepEqual(audio.audioRequest("sfx", " rain ", null), {
+    service: "sfx",
+    prompt: "rain",
+  });
+  assert.deepEqual(audio.audioRequest("sfx", "rain", null, null), {
+    service: "sfx",
+    prompt: "rain",
+  });
+  assert.ok(
+    !("duration_seconds" in audio.audioRequest("bgm", "lo-fi", PROJECT, null)),
+  );
+  assert.deepEqual(audio.audioRequest("sfx", "rain", PROJECT, 5), {
+    service: "sfx",
+    prompt: "rain",
+    project_id: PROJECT,
+    duration_seconds: 5,
+  });
+  assert.deepEqual(audio.audioRequest("bgm", "lo-fi", null, 90), {
+    service: "bgm",
+    prompt: "lo-fi",
+    duration_seconds: 90,
+  });
+});
+
+test("length range: from the catalog's duration_seconds, else the page's (sfx 1-40, bgm 20-360)", () => {
+  assert.deepEqual(audio.audioLimits(sfxService().models[0])?.duration, {
+    min: 1,
+    max: 40,
+  });
+  assert.deepEqual(
+    audio.audioLimits(bgmService().models[0], audio.AUDIO_PAGES.music)
+      ?.duration,
+    { min: 20, max: 360 },
+  );
+  // The catalog's own range wins
+  const narrow = {
+    credits_per_unit: "2200",
+    limits: { duration_seconds: { min: 2, max: 12 } },
+  };
+  assert.deepEqual(audio.audioLimits(narrow, audio.AUDIO_PAGES.sfx)?.duration, {
+    min: 2,
+    max: 12,
+  });
+  // Missing or unusable: the page's fallback
+  for (const bad of [
+    undefined,
+    {},
+    { min: 10, max: 5 },
+    { min: 0, max: 40 },
+    { min: "a", max: 40 },
+  ]) {
+    assert.deepEqual(
+      audio.audioLimits(
+        { credits_per_unit: "2200", limits: { duration_seconds: bad } },
+        audio.AUDIO_PAGES.sfx,
+      )?.duration,
+      { min: 1, max: 40 },
+    );
+    assert.deepEqual(
+      audio.audioLimits(
+        { credits_per_unit: "2200", limits: { duration_seconds: bad } },
+        audio.AUDIO_PAGES.music,
+      )?.duration,
+      { min: 20, max: 360 },
+    );
+  }
+  // The slider's value stays inside the range, in whole seconds
+  assert.equal(audio.clampDuration(30, { min: 1, max: 40 }), 30);
+  assert.equal(audio.clampDuration(45, { min: 1, max: 40 }), 40);
+  assert.equal(audio.clampDuration(5, { min: 20, max: 360 }), 20);
+  assert.equal(audio.clampDuration(12.6, { min: 1, max: 40 }), 13);
+});
+
+test("length text: seconds up to a minute, m:ss above", () => {
+  assert.equal(audio.lengthText(5), "5 s");
+  assert.equal(audio.lengthText(40), "40 s");
+  assert.equal(audio.lengthText(60), "60 s");
+  assert.equal(audio.lengthText(61), "1:01");
+  assert.equal(audio.lengthText(130), "2:10");
+  assert.equal(audio.lengthText(360), "6:00");
+});
+
+test("length hold line: the estimate's hold and held length for the chosen length", () => {
+  const sfx = audio.audioLimits(sfxService().models[0])!;
+  // 10 s asked: 15 s held (10 s plus a 5 s margin)
+  assert.equal(
+    audio.audioEstimateLine(
+      sfx,
+      {
+        estimated_credits: "550",
+        maximum_credits: "13200",
+        credits_per_minute: "2200",
+        max_output_ms: 15000,
+      },
+      10,
+    ),
+    `Reserves 550 credits for 15 s (10 s plus a 5 s margin). Longer clips are charged ${fmt(2200)} credits/min, up to ${fmt(13200)}.`,
+  );
+  const bgm = audio.audioLimits(
+    bgmService().models[0],
+    audio.AUDIO_PAGES.music,
+  )!;
+  assert.equal(
+    audio.audioEstimateLine(
+      bgm,
+      {
+        estimated_credits: "4767",
+        maximum_credits: "13200",
+        credits_per_minute: "2200",
+        max_output_ms: 130000,
+      },
+      120,
+    ),
+    `Reserves ${fmt(4767)} credits for 2:10 (2:00 plus a 10 s margin). Longer clips are charged ${fmt(2200)} credits/min, up to ${fmt(13200)}.`,
+  );
+  // Capped at the provider's longest clip: no margin left to tell
+  assert.match(
+    audio.audioEstimateLine(
+      bgm,
+      {
+        estimated_credits: "13200",
+        maximum_credits: "13200",
+        max_output_ms: 360000,
+      },
+      360,
+    ),
+    /^Reserves 13,200 credits for 6:00\. Longer/,
+  );
+  // Auto: as before
+  assert.match(
+    audio.audioEstimateLine(
+      sfx,
+      {
+        estimated_credits: "1100",
+        maximum_credits: "13200",
+        max_output_ms: 30000,
+      },
+      null,
+    ),
+    /^Reserves 1,100 credits for 30 s\. Longer/,
+  );
+});
+
+test("hosted length: duration_seconds is forwarded on estimates and jobs, and left out on Auto", async () => {
+  const est = await hosted(
+    "POST",
+    `/v1/orgs/${ORG}/estimates`,
+    audio.audioRequest("sfx", "door creak", null, 12),
+    () => ({
+      status: 200,
+      data: {
+        estimated_credits: "624",
+        max_credits: "13200",
+        credits_per_minute: "2200",
+        max_output_ms: 17000,
+        provider_max_output_ms: 360000,
+      },
+    }),
+  );
+  assert.deepEqual(est.sent[0].body, {
+    service: "sfx",
+    prompt: "door creak",
+    duration_seconds: 12,
+  });
+  assert.equal(est.res.data.estimated_credits, "624");
+  assert.equal(est.res.data.max_output_ms, 17000);
+
+  const job = await hosted(
+    "POST",
+    `/v1/orgs/${ORG}/jobs`,
+    {
+      ...audio.audioRequest("bgm", "lo-fi beat", PROJECT, 90),
+      max_authorized_credits: "13200",
+    },
+    () => ({
+      status: 202,
+      data: { job_id: "j-2", status: "ACCEPTED", reserved_credits: "3667" },
+    }),
+  );
+  assert.deepEqual(job.sent[0].body, {
+    service: "bgm",
+    prompt: "lo-fi beat",
+    project_id: PROJECT,
+    duration_seconds: 90,
+    max_authorized_credits: "13200",
+  });
+
+  const auto = await hosted(
+    "POST",
+    `/v1/orgs/${ORG}/estimates`,
+    audio.audioRequest("bgm", "lo-fi beat", null, null),
+  );
+  assert.ok(!("duration_seconds" in auto.sent[0].body));
+});
+
+test("mock length: sfx holds t + 5 s, bgm t + 10 s capped at 6 min; Auto keeps the catalog hold", async () => {
+  fresh();
+  const estimate = async (service: "sfx" | "bgm", t: number | null) =>
+    (
+      await call("POST", org("/estimates"), {
+        body: audio.audioRequest(service, "a door creaks open", null, t),
+      })
+    ).data;
+  const price = (ms: number) => String(Math.ceil((ms * 2200) / 60000));
+  for (const [t, ms] of [
+    [1, 6000],
+    [10, 15000],
+    [40, 45000],
+  ]) {
+    const e = await estimate("sfx", t);
+    assert.equal(e.max_output_ms, ms, `sfx ${t} s`);
+    assert.equal(e.estimated_credits, price(ms), `sfx ${t} s`);
+    assert.equal(e.maximum_credits, "13200");
+    assert.equal(e.provider_max_output_ms, 360000);
+  }
+  for (const [t, ms] of [
+    [20, 30000],
+    [120, 130000],
+    [350, 360000],
+    [355, 360000],
+    [360, 360000],
+  ]) {
+    const e = await estimate("bgm", t);
+    assert.equal(e.max_output_ms, ms, `bgm ${t} s`);
+    assert.equal(e.estimated_credits, price(ms), `bgm ${t} s`);
+  }
+  assert.equal((await estimate("bgm", 120)).estimated_credits, "4767");
+  assert.equal((await estimate("sfx", null)).max_output_ms, 30000);
+  assert.equal((await estimate("sfx", null)).estimated_credits, "1100");
+  assert.equal((await estimate("bgm", null)).max_output_ms, 45000);
+  assert.equal((await estimate("bgm", null)).estimated_credits, "1650");
+});
+
+test("mock length: out of range or not a whole number is refused with 400", async () => {
+  fresh();
+  const bad: [string, unknown][] = [
+    ["sfx", 0],
+    ["sfx", 41],
+    ["sfx", 2.5],
+    ["sfx", "10"],
+    ["bgm", 19],
+    ["bgm", 361],
+  ];
+  for (const [service, t] of bad) {
+    const res = await call("POST", org("/estimates"), {
+      body: { service, prompt: "a door creaks open", duration_seconds: t },
+    });
+    assert.equal(res.status, 400, `${service} ${t}`);
+    assert.equal(res.data.error.code, "VALIDATION_FAILED");
+    const job = await call("POST", org("/jobs"), {
+      body: {
+        service,
+        prompt: "a door creaks open",
+        duration_seconds: t,
+        max_authorized_credits: "13200",
+      },
+      key: `bad-${service}-${t}`,
+    });
+    assert.equal(job.status, 400, `job ${service} ${t}`);
+  }
+});
+
+test("mock length: a job with a length reserves its hold, carries it as held_output_ms and fits in it", async () => {
+  fresh();
+  const body = audio.audioRequest("sfx", "a single knock", null, 8);
+  const est = (await call("POST", org("/estimates"), { body })).data;
+  assert.equal(est.max_output_ms, 13000);
+  const res = await call("POST", org("/jobs"), {
+    body: { ...body, max_authorized_credits: est.maximum_credits },
+    key: "sfx-len-8",
+  });
+  assert.equal(res.status, 202);
+  assert.equal(res.data.reserved_credits, est.estimated_credits);
+  skew += 60_000;
+  const job = (await call("GET", org(`/jobs/${res.data.job_id}`))).data;
+  assert.equal(job.status, "COMPLETED");
+  assert.equal(job.held_output_ms, 13000);
+  assert.ok(Number(job.charged_credits) <= Number(est.estimated_credits));
+  assert.equal(audio.overageText(job), null);
+  const clip = (await call("GET", org(`/assets/${job.asset_id}`))).data;
+  assert.ok(clip.duration_ms > 0 && clip.duration_ms <= 13000);
+  assert.equal(clip.held_output_ms, 13000);
 });

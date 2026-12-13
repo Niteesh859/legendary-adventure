@@ -21,6 +21,7 @@ import {
 } from "../../modules/jobs/replay.js";
 import {
   audioServiceText,
+  heldOutputMs,
   normalizeAudio,
   type AudioAdmissionRequest,
 } from "./contract.js";
@@ -43,6 +44,8 @@ export function audioDigest(
     request.service,
     input.prompt,
     request.max_authorized_credits,
+    // Only when asked, so requests from before lengths keep their digest.
+    ...(input.duration_seconds === undefined ? [] : [input.duration_seconds]),
   ]);
   return createHmac("sha256", requiredDigestKey(keys, version))
     .update(canonical)
@@ -76,7 +79,12 @@ export async function admitAudio(
   await requireActiveProject(db, identity.org, project_id);
   await requireAdmissionRoom(db, identity.org, settings);
   const price = await readAudioPrice(db, service);
-  const quote = quoteAudio(price);
+  const holdMs = heldOutputMs(
+    service,
+    input.duration_seconds,
+    price.estimation_policy,
+  );
+  const quote = quoteAudio(price, holdMs);
   await authorizeAdmission(
     db,
     price.provider,
@@ -90,7 +98,12 @@ export async function admitAudio(
       input,
       original: {
         schema_version: 3,
-        input: { prompt: submitted.prompt },
+        input: {
+          prompt: submitted.prompt,
+          ...(submitted.duration_seconds === undefined
+            ? {}
+            : { duration_seconds: submitted.duration_seconds }),
+        },
         model_id: price.model,
       },
       digest: audioDigest(digests, digests.current, identity, submitted),
@@ -98,7 +111,7 @@ export async function admitAudio(
       price,
       quote,
       authorization: submitted.max_authorized_credits,
-      snapshot: audioBilling(price),
+      snapshot: audioBilling(price, holdMs),
       settings,
     }),
   );

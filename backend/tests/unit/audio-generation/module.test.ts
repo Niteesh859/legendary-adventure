@@ -2,13 +2,16 @@
 // services/audio-generation: the sfx and bgm request contract, the fixed-hold
 // quote, the schema 3 billing snapshot, price parsing, the catalog entry, the
 // admission digest and the registry (docs/plans/phase-8-sfx-music.md).
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../../../src/common/api-error.js";
 import { seedAudioModel } from "../../../src/integrations/openrouter/audio.js";
 import { audioDigest } from "../../../src/services/audio-generation/admit.js";
 import {
   audioAdmissionRequest,
+  audioDurationLimits,
   audioRequest,
+  heldOutputMs,
   normalizeAudio,
   providerPrompt,
 } from "../../../src/services/audio-generation/contract.js";
@@ -70,7 +73,8 @@ describe("contract", () => {
     expect(sfx.safeParse({ service: "sfx", prompt: "ab\x00c" }).success).toBe(
       false,
     );
-    // Text prompts only: no references, durations or other fields.
+    // Text prompts only: no references or other fields (the length is
+    // duration_seconds, tested below).
     expect(
       sfx.safeParse({ service: "sfx", prompt: "Rain", duration: 5 }).success,
     ).toBe(false);
@@ -78,6 +82,23 @@ describe("contract", () => {
       audioAdmissionRequest("bgm").safeParse({
         service: "bgm",
         prompt: "Calm piano",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("takes Music prompts of up to 10 000 characters, counted as code points", () => {
+    const bgm = audioRequest("bgm");
+    const ok = (prompt: string) =>
+      bgm.safeParse({ service: "bgm", prompt }).success;
+    expect(ok("x".repeat(10_000))).toBe(true);
+    expect(ok("x".repeat(10_001))).toBe(false);
+    // 10 000 four-byte characters (40 000 bytes) still count as 10 000.
+    expect(ok("🎹".repeat(10_000))).toBe(true);
+    expect(ok("🎹".repeat(10_001))).toBe(false);
+    expect(
+      audioRequest("sfx").safeParse({
+        service: "sfx",
+        prompt: "x".repeat(1001),
       }).success,
     ).toBe(false);
   });
@@ -95,10 +116,57 @@ describe("contract", () => {
     });
   });
 
-  it("adds the held length to the provider prompt", () => {
-    expect(providerPrompt({ prompt: "Thunder" }, 30_000)).toBe(
-      "Thunder\n\nLength: about 30 seconds at most, no longer.",
+  it("sends the prompt alone when no length is asked, else adds the length", () => {
+    expect(providerPrompt({ prompt: "Thunder" })).toBe("Thunder");
+    expect(providerPrompt({ prompt: "Thunder", duration_seconds: 5 })).toBe(
+      "Thunder\n\nLength: 5 seconds.",
     );
+  });
+
+  it("accepts whole-second lengths of 1-40 s for SFX and 20-360 s for Music", () => {
+    const ok = (service: "sfx" | "bgm", duration_seconds: unknown) =>
+      audioRequest(service).safeParse({
+        service,
+        prompt: "Rain",
+        duration_seconds,
+      }).success;
+    expect([1, 40].map((d) => ok("sfx", d))).toEqual([true, true]);
+    expect([0, 41, 2.5, "5", null].map((d) => ok("sfx", d))).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect([20, 360].map((d) => ok("bgm", d))).toEqual([true, true]);
+    expect([19, 361].map((d) => ok("bgm", d))).toEqual([false, false]);
+    expect(audioDurationLimits).toEqual({
+      sfx: { min: 1, max: 40, padding: 5 },
+      bgm: { min: 20, max: 360, padding: 10 },
+    });
+  });
+
+  it("keeps an asked length in the normalized input, and nothing when none is asked", () => {
+    expect(
+      normalizeAudio({ service: "sfx", prompt: "Rain", duration_seconds: 7 }),
+    ).toEqual({ input: { prompt: "Rain", duration_seconds: 7 } });
+    expect(normalizeAudio({ service: "sfx", prompt: "Rain" })).toEqual({
+      input: { prompt: "Rain" },
+    });
+  });
+
+  it("holds the asked length plus 5 s (SFX) or 10 s (Music), capped at 6 minutes; none asked holds the default", () => {
+    const policy = (max: number) => ({
+      max_output_ms: max,
+      provider_max_output_ms: 360_000,
+    });
+    expect(heldOutputMs("sfx", undefined, policy(30_000))).toBe(30_000);
+    expect(heldOutputMs("bgm", undefined, policy(45_000))).toBe(45_000);
+    expect(heldOutputMs("sfx", 1, policy(30_000))).toBe(6_000);
+    expect(heldOutputMs("sfx", 40, policy(30_000))).toBe(45_000);
+    expect(heldOutputMs("bgm", 20, policy(45_000))).toBe(30_000);
+    expect(heldOutputMs("bgm", 350, policy(45_000))).toBe(360_000);
+    expect(heldOutputMs("bgm", 360, policy(45_000))).toBe(360_000);
   });
 });
 
@@ -122,6 +190,28 @@ describe("pricing", () => {
     });
     const bgm = quoteAudio(price("bgm"));
     expect([bgm.reserve_credits, bgm.max_credits]).toEqual(["1650", "13200"]);
+  });
+
+  it("reserves the held length of an asked length", () => {
+    // 5 s asked: 10 s held, 367 credits; still authorizes 6 minutes.
+    expect(quoteAudio(price("sfx"), 10_000)).toMatchObject({
+      estimated_credits: "367",
+      reserve_credits: "367",
+      max_credits: "13200",
+      max_output_ms: 10_000,
+    });
+    expect(quoteAudio(price("bgm"), 360_000)).toMatchObject({
+      reserve_credits: "13200",
+      max_credits: "13200",
+      max_output_ms: 360_000,
+    });
+    expect(audioBilling(price("sfx"), 10_000)).toMatchObject({
+      max_output_ms: 10_000,
+      item_exposure_micro_usd: "26667",
+    });
+    expect(audioBilling(price("bgm"), 360_000).item_exposure_micro_usd).toBe(
+      "960000",
+    );
   });
 
   it("holds the held length's expected provider cost in the budget", () => {
@@ -192,7 +282,12 @@ describe("catalog", () => {
           summary: "Music from a description",
           billing_unit: "minute",
           credits_per_unit: "2200",
-          limits: { prompt: { min: 3, max: 1000 }, max_output_ms: 45_000 },
+          limits: {
+            prompt: { min: 3, max: 10_000 },
+            max_output_ms: 45_000,
+            duration_seconds: { min: 20, max: 360 },
+            padding_seconds: 10,
+          },
         },
       ],
     });
@@ -230,11 +325,37 @@ describe("admission digest and registry", () => {
       { service: "bgm" as const },
       { max_authorized_credits: "1200" },
       { project_id: PROJECT },
+      { duration_seconds: 5 },
     ])
       expect(
         audioDigest(keys, 1, identity, { ...request, ...change }),
         JSON.stringify(change),
       ).not.toBe(base);
+  });
+
+  it("keeps the digest of a request without a length as it was before lengths", () => {
+    // The canonical form before duration_seconds existed, so replays of
+    // earlier jobs still match.
+    const before = createHmac("sha256", Buffer.alloc(32, 7))
+      .update(
+        JSON.stringify([
+          "film-assets.job-admission.v3",
+          ORG,
+          USER,
+          "k-1",
+          null,
+          "sfx",
+          "Door slam",
+          "1100",
+        ]),
+      )
+      .digest("hex");
+    expect(audioDigest(keys, 1, identity, request)).toBe(before);
+    expect(
+      audioDigest(keys, 1, identity, { ...request, duration_seconds: 6 }),
+    ).not.toBe(
+      audioDigest(keys, 1, identity, { ...request, duration_seconds: 5 }),
+    );
   });
 
   it("registers sfx and bgm next to voice design", () => {

@@ -41,6 +41,7 @@ import { Icon } from "./ui";
 import Toasts from "./Toasts";
 import SystemDialogs from "./SystemDialogs";
 import CreditsBadge from "./CreditsBadge";
+import NotificationsBell from "./NotificationsBell";
 import VoicePicker from "./VoicePicker";
 import SpeakPage from "./pages/SpeakPage";
 import DesignPage from "./pages/DesignPage";
@@ -490,6 +491,7 @@ export default function Studio() {
 
           <main className="main" id="main" tabIndex={-1}>
             <div className="topbar">
+              <NotificationsBell />
               <CreditsBadge />
             </div>
 

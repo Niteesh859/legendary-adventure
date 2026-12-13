@@ -337,13 +337,17 @@ export function voiceDesignRequest(body: any) {
 // ---------------------------------------------------------------------------
 // Sound effects and music (docs/plans/phase-8-sfx-music.md, API contract)
 
-/** The sound effect or music request the backend accepts: only the contract's fields. */
+/** The sound effect or music request the backend accepts: only the contract's fields. duration_seconds (the
+ *  length asked for) is sent only when there is one: left out, the model picks the length (Auto). The backend
+ *  checks its range. */
 export function audioGenerationRequest(body: any) {
   const out: Record<string, any> = {
     service: body?.service === "bgm" ? "bgm" : "sfx",
     prompt: String(body?.prompt ?? ""),
   };
   if (body?.project_id) out.project_id = String(body.project_id);
+  if (body?.duration_seconds != null && body.duration_seconds !== "")
+    out.duration_seconds = Number(body.duration_seconds);
   return out;
 }
 

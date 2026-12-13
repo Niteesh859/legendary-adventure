@@ -42,6 +42,12 @@ const settings = {
   callReserveMs: 125_000,
   costLookupDelaysMs: [0],
 };
+// The same settings with the Worker's own cost lookup waits.
+const defaultLookups = {
+  leaseSeconds: settings.leaseSeconds,
+  ceilingMicroUsd: settings.ceilingMicroUsd,
+  callReserveMs: settings.callReserveMs,
+};
 const config = {
   digests: { current: 1, keys: new Map([[1, randomBytes(32)]]) },
   settings: admissionSettings.parse({}),
@@ -128,6 +134,7 @@ async function admit(
   service: "sfx" | "bgm",
   prompt = "Heavy wooden door slams shut",
   key: string = randomUUID(),
+  duration_seconds?: number,
 ) {
   const identity = { org: a.org, user: a.user, key };
   const request = {
@@ -135,6 +142,7 @@ async function admit(
     prompt,
     // The 6-minute maximum at 2200 credits/min: a longer clip may cost this.
     max_authorized_credits: "13200",
+    ...(duration_seconds === undefined ? {} : { duration_seconds }),
   };
   return transaction(runtime, (db) =>
     admitAudio(db as never, identity, request, config),
@@ -265,8 +273,8 @@ it("generates, stores and charges a 12.345 s sound effect", async () => {
     method: "generate",
     request: {
       model: "bytedance-seed/seed-audio-1-5",
-      prompt:
-        "Heavy wooden door slams shut\n\nLength: about 30 seconds at most, no longer.",
+      // No length asked: the prompt alone.
+      prompt: "Heavy wooden door slams shut",
     },
   });
   const s = await state(response.job_id);
@@ -314,6 +322,220 @@ it("generates, stores and charges a 12.345 s sound effect", async () => {
     bits_per_sample: 16,
   });
   await expectConsistent();
+});
+
+it("asks for a chosen SFX length, holds it plus 5 s and settles the clip", async () => {
+  const a = await account();
+  const { response } = await admit(a, "sfx", "Dog bark", undefined, 5);
+  // 10 s held: ceil(10 000 x 2200 / 60 000) = 367.
+  expect(response.reserved_credits).toBe("367");
+  const { rows } = await owner.query(
+    "SELECT normalized_input, original_input, billing_details FROM jobs WHERE id=$1",
+    [response.job_id],
+  );
+  expect(rows[0].normalized_input).toEqual({
+    prompt: "Dog bark",
+    duration_seconds: 5,
+  });
+  expect(rows[0].original_input.input).toEqual({
+    prompt: "Dog bark",
+    duration_seconds: 5,
+  });
+  expect(rows[0].billing_details).toMatchObject({
+    max_output_ms: 10_000,
+    item_exposure_micro_usd: "26667",
+  });
+  const provider = clip(4_000);
+  await expect(
+    execute(response.job_id, provider, memoryStore()),
+  ).resolves.toEqual({ status: "completed" });
+  expect(provider.calls.find((c) => c.method === "generate")).toMatchObject({
+    request: { prompt: "Dog bark\n\nLength: 5 seconds." },
+  });
+  // 4 s charged (147), the rest of the 367 refunded.
+  expect(await state(response.job_id)).toMatchObject({
+    status: "COMPLETED",
+    charged: "147",
+    reason: "VERIFIED_WAV",
+  });
+  expect(await available(a.org)).toEqual({ available: "9853", reserved: "0" });
+  await expectConsistent();
+});
+
+it("holds a chosen Music length plus 10 s and charges a longer clip past it", async () => {
+  const a = await account();
+  const { response } = await admit(a, "bgm", "Slow piano", undefined, 20);
+  // 30 s held: 1100 credits.
+  expect(response.reserved_credits).toBe("1100");
+  await expect(
+    execute(response.job_id, clip(33_000), memoryStore()),
+  ).resolves.toEqual({ status: "completed" });
+  // ceil(33 000 x 2200 / 60 000) = 1210: the 1100 hold plus 110 extra.
+  expect(await state(response.job_id)).toMatchObject({
+    status: "COMPLETED",
+    charged: "1210",
+  });
+  expect(await overage(response.job_id)).toMatchObject([
+    { available_delta: "-110", reason_code: "LONGER_OUTPUT" },
+  ]);
+  await expectConsistent();
+});
+
+it("holds at most the provider's 6 minutes for the longest Music length", async () => {
+  const a = await account(20_000n);
+  const { response } = await admit(a, "bgm", "Long ambient", undefined, 360);
+  expect(response.reserved_credits).toBe("13200");
+  const { rows } = await owner.query(
+    "SELECT billing_details FROM jobs WHERE id=$1",
+    [response.job_id],
+  );
+  expect(rows[0].billing_details).toMatchObject({
+    max_output_ms: 360_000,
+    item_exposure_micro_usd: "960000",
+  });
+});
+
+it("begins and settles every boundary length: admission's hold and begin_item_job agree", async () => {
+  const a = await account(100_000n);
+  for (const [service, seconds, heldMs, credits] of [
+    ["sfx", 1, 6_000, "220"],
+    ["sfx", 40, 45_000, "1650"],
+    ["bgm", 20, 30_000, "1100"],
+    ["bgm", 349, 359_000, "13164"],
+    ["bgm", 350, 360_000, "13200"],
+    ["bgm", 355, 360_000, "13200"],
+    ["bgm", 360, 360_000, "13200"],
+  ] as const) {
+    const label = `${service} ${seconds} s`;
+    const { response } = await admit(a, service, "Rain", undefined, seconds);
+    expect(response.reserved_credits, label).toBe(credits);
+    const { rows } = await owner.query(
+      "SELECT billing_details->>'max_output_ms' AS held FROM jobs WHERE id=$1",
+      [response.job_id],
+    );
+    expect(Number(rows[0].held), label).toBe(heldMs);
+    // Started by begin_item_job (a mismatch would skip and refund it).
+    await expect(
+      execute(response.job_id, clip(1_000), memoryStore()),
+      label,
+    ).resolves.toEqual({ status: "completed" });
+    expect((await state(response.job_id)).charged, label).toBe("37");
+  }
+  await expectConsistent();
+});
+
+it("refuses to begin a job whose held length does not match its asked length", async () => {
+  const a = await account();
+  const tampered = async (input: object) => {
+    const { response } = await admit(a, "sfx", "Dog bark", undefined, 5);
+    // Stored input is immutable; skip its trigger to fake a corrupted row.
+    const client = await owner.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query("UPDATE jobs SET normalized_input=$2 WHERE id=$1", [
+        response.job_id,
+        input,
+      ]);
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+    const provider = clip(4_000);
+    await execute(response.job_id, provider, memoryStore());
+    expect(provider.calls).toEqual([]);
+    return state(response.job_id);
+  };
+  for (const input of [
+    { prompt: "Dog bark" }, // 10 s held, but no length asked: 30 s expected
+    { prompt: "Dog bark", duration_seconds: 6 },
+    { prompt: "Dog bark", duration_seconds: 41 },
+    { prompt: "Dog bark", duration_seconds: 5.5 },
+    { prompt: "Dog bark", duration_seconds: "5" },
+  ])
+    expect(await tampered(input), JSON.stringify(input)).toMatchObject({
+      status: "FAILED",
+      charged: null,
+      reason: "INVALID_ITEM_PLAN",
+    });
+  expect(await available(a.org)).toEqual({ available: "10000", reserved: "0" });
+  await expectConsistent();
+});
+
+it("waits 3 s and 6 s for OpenRouter's cost, and records it once it appears", async () => {
+  const a = await account();
+  const { response } = await admit(a, "sfx");
+  const provider = clip(4_000);
+  const real = provider.lookupCost.bind(provider);
+  let lookups = 0;
+  // Not recorded yet at the first lookup, as OpenRouter on 2026-12-13.
+  provider.lookupCost = async (id) => (++lookups === 1 ? null : real(id));
+  const slept: number[] = [];
+  await expect(
+    executeAudioJob(runtime, response.job_id, {
+      provider,
+      store: memoryStore(),
+      settings: defaultLookups,
+      sleep: async (ms) => {
+        slept.push(ms);
+      },
+      log: () => {},
+    }),
+  ).resolves.toEqual({ status: "completed" });
+  expect(slept).toEqual([3000, 3000]);
+  expect(lookups).toBe(2);
+  expect((await state(response.job_id)).usage).toMatchObject({
+    cost_source: "openrouter",
+  });
+  await expectConsistent();
+});
+
+it("skips a cost wait that would leave too little time, and records the estimate", async () => {
+  const a = await account();
+  const { response } = await admit(a, "sfx");
+  const provider = clip(4_000);
+  const start = Date.now();
+  let clock = start;
+  const generate = provider.generate.bind(provider);
+  // The call takes 115 s of the 125 s left: no room for a 3 s wait and a lookup.
+  provider.generate = async (request) => {
+    const result = await generate(request);
+    clock = start + 115_000;
+    return result;
+  };
+  const slept: number[] = [];
+  await expect(
+    executeAudioJob(runtime, response.job_id, {
+      provider,
+      store: memoryStore(),
+      settings: defaultLookups,
+      now: () => clock,
+      deadline: start + 125_000,
+      sleep: async (ms) => {
+        slept.push(ms);
+      },
+      log: () => {},
+    }),
+  ).resolves.toEqual({ status: "completed" });
+  expect(slept).toEqual([]);
+  expect(provider.calls.some((c) => c.method === "lookupCost")).toBe(false);
+  expect((await state(response.job_id)).usage).toMatchObject({
+    cost_source: "estimated",
+  });
+  await expectConsistent();
+});
+
+it("replays a key only with the same length", async () => {
+  const a = await account();
+  const first = await admit(a, "sfx", "Rain", "len-key", 5);
+  const again = await admit(a, "sfx", "Rain", "len-key", 5);
+  expect(again.response.job_id).toBe(first.response.job_id);
+  await expect(admit(a, "sfx", "Rain", "len-key", 6)).rejects.toMatchObject({
+    code: "IDEMPOTENCY_CONFLICT",
+  });
+  await expect(admit(a, "sfx", "Rain", "len-key")).rejects.toMatchObject({
+    code: "IDEMPOTENCY_CONFLICT",
+  });
 });
 
 async function overage(job: string) {
@@ -460,6 +682,34 @@ it("refunds a rejected or throttled call without cost and logs the alarm event",
       expect.objectContaining({ event: "audio_generation_call_failed" }),
     );
   }
+  await expectConsistent();
+});
+
+it("keeps the reason of a rejected call in the log and on the call", async () => {
+  const a = await account();
+  const { response } = await admit(a, "bgm", "Calm piano", undefined, 30);
+  const log = vi.fn();
+  const reason = 'Provider returned error | {"code":"InvalidParameter"}';
+  await expect(
+    execute(
+      response.job_id,
+      scripted({ kind: "rejected", status: 400, code: "400", message: reason }),
+      memoryStore(),
+      { log },
+    ),
+  ).resolves.toEqual({ status: "refunded" });
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: "audio_generation_call_failed",
+      code: "400",
+      message: reason,
+    }),
+  );
+  expect(await state(response.job_id)).toMatchObject({
+    status: "FAILED",
+    error_code: "PROVIDER_REJECTED",
+    usage: { error_message: reason },
+  });
   await expectConsistent();
 });
 

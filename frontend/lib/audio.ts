@@ -16,6 +16,8 @@ export type AudioPage = {
   clip: string;
   /** Where the clip is cut, when the catalog does not say. */
   seconds: number;
+  /** The lengths (whole seconds) that can be asked for, when the catalog does not say. */
+  duration: { min: number; max: number };
   /** "Sound effects are …" / "Music is …". */
   plural: boolean;
 };
@@ -27,6 +29,7 @@ export const AUDIO_PAGES: Record<AudioKind, AudioPage> = {
     title: "Sound effects",
     clip: "Sound effect",
     seconds: 30,
+    duration: { min: 1, max: 40 },
     plural: true,
   },
   music: {
@@ -35,6 +38,7 @@ export const AUDIO_PAGES: Record<AudioKind, AudioPage> = {
     title: "Music",
     clip: "Music",
     seconds: 45,
+    duration: { min: 20, max: 360 },
     plural: false,
   },
 };
@@ -43,8 +47,10 @@ export type AudioLimits = {
   /** Credits per minute of the clip, an integer string ("2200"). */
   creditsPerUnit: string;
   prompt: { min: number; max: number };
-  /** The longest clip, in ms. */
+  /** The length held when none is asked for (Auto), in ms. */
   maxOutputMs: number;
+  /** The lengths (whole seconds) that can be asked for (duration_seconds). */
+  duration: { min: number; max: number };
 };
 
 const count = (value: unknown, fallback: number) => {
@@ -64,7 +70,40 @@ export function audioLimits(
     creditsPerUnit: String(model.credits_per_unit),
     prompt: { min: count(l.prompt?.min, 3), max: count(l.prompt?.max, 1000) },
     maxOutputMs: count(l.max_output_ms, page.seconds * 1000),
+    duration: durationRange(l.duration_seconds, page),
   };
+}
+
+/** The catalog's duration_seconds { min, max } when it is a usable range, else the page's. */
+function durationRange(
+  value: any,
+  page: AudioPage,
+): { min: number; max: number } {
+  const min = Number(value?.min);
+  const max = Number(value?.max);
+  return Number.isInteger(min) &&
+    Number.isInteger(max) &&
+    min >= 1 &&
+    max >= min
+    ? { min, max }
+    : { ...page.duration };
+}
+
+/** A whole number of seconds within the range (the slider's value). */
+export const clampDuration = (
+  seconds: number,
+  range: { min: number; max: number },
+) =>
+  Math.min(
+    range.max,
+    Math.max(range.min, Math.round(Number(seconds) || range.min)),
+  );
+
+/** A clip length: "5 s" up to a minute, "m:ss" above ("1:30", "6:00"). */
+export function lengthText(seconds: number): string {
+  const s = Math.round(seconds);
+  if (s <= 60) return `${s} s`;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 /** Characters as the server counts them: code points of the trimmed text. */
@@ -86,16 +125,21 @@ export function promptProblem(
   return null;
 }
 
-/** The estimate and job body for POST estimates and POST jobs (without max_authorized_credits). */
+/**
+ * The estimate and job body for POST estimates and POST jobs (without max_authorized_credits). `durationSeconds`
+ * is the length asked for; null or left out is Auto, and then no duration_seconds is sent.
+ */
 export function audioRequest(
   service: AudioPage["service"],
   prompt: string,
   projectId: string | null,
+  durationSeconds: number | null = null,
 ) {
   return {
     service,
     prompt: prompt.trim(),
     ...(projectId ? { project_id: projectId } : {}),
+    ...(durationSeconds != null ? { duration_seconds: durationSeconds } : {}),
   };
 }
 
@@ -112,7 +156,7 @@ const credits = (value: unknown) => {
   const c = toCredits(value);
   return c == null ? String(value ?? "") : c.toLocaleString();
 };
-const secs = (ms: number) => `${Math.round(ms / 1000)} s`;
+const secs = (ms: number) => lengthText(ms / 1000);
 
 /** The estimate the page reads: the hold, the most a job can cost and the price per minute. */
 export type AudioEstimate = {
@@ -129,11 +173,13 @@ export type AudioEstimate = {
 
 /**
  * "Reserves 1,100 credits for 30 s. Longer clips are charged 2,200 credits/min, up to 13,200." From the server's
- * estimate when there is one, else the catalog's price alone (the frontend does no price maths).
+ * estimate when there is one, else the catalog's price alone (the frontend does no price maths). With a length
+ * asked for (`durationSeconds`) the held length says what it is made of: "for 15 s (10 s plus a 5 s margin)".
  */
 export function audioEstimateLine(
   limits: AudioLimits,
   est?: AudioEstimate | null,
+  durationSeconds: number | null = null,
 ): string {
   const perMin = credits(est?.credits_per_minute ?? limits.creditsPerUnit);
   if (est?.estimated_credits == null)
@@ -143,7 +189,13 @@ export function audioEstimateLine(
     est.maximum_credits != null
       ? `, up to ${credits(est.maximum_credits)}`
       : "";
-  return `Reserves ${credits(est.estimated_credits)} credits for ${secs(ms)}. Longer clips are charged ${perMin} credits/min${upTo}.`;
+  const margin =
+    durationSeconds != null ? Math.round(ms / 1000) - durationSeconds : 0;
+  const held =
+    margin > 0
+      ? `${secs(ms)} (${lengthText(durationSeconds!)} plus a ${lengthText(margin)} margin)`
+      : secs(ms);
+  return `Reserves ${credits(est.estimated_credits)} credits for ${held}. Longer clips are charged ${perMin} credits/min${upTo}.`;
 }
 
 /** True when the balance cannot cover the hold (estimated_credits). Unknown balance or hold: not short. */
@@ -236,8 +288,9 @@ const SERVICE_CLIPS: Record<string, string> = {
 const AUDIO_SERVICES = Object.keys(SERVICE_CLIPS);
 
 /**
- * What the credit balance's tooltip adds about extra-length charges and a balance below zero, one sentence per
- * item; empty when there is nothing to say. `balance` is GET /credits/balance: { available, reserved,
+ * What the Credits settings tab says about extra-length charges and a balance below zero, one sentence per
+ * item; empty when there is nothing to say. The credit pill's card does not show these: they are notifications
+ * (lib/notifications.ts). `balance` is GET /credits/balance: { available, reserved,
  * last_overage: null | { job_id, service, credits, created_at } }.
  */
 export function balanceNotes(
@@ -255,6 +308,22 @@ export function balanceNotes(
   if (balanceNegative(balance.available))
     notes.push("Your balance is below zero; top up to keep generating.");
   return notes;
+}
+
+/**
+ * The one hint line under Available and Reserved in the credit pill's card. Extra-length charges and a balance
+ * below zero are not told here: they are notifications (lib/notifications.ts).
+ */
+export function creditsCardNote(
+  balance: { available?: unknown; reserved?: unknown } | null | undefined,
+): string {
+  const held = toCredits(balance?.reserved);
+  const holding = held != null && held > BigInt(0);
+  if (balance && toCredits(balance.available) === BigInt(0) && !holding)
+    return NO_CREDITS;
+  return holding
+    ? "Held while a generation runs. You are charged for the audio made, and the rest comes back."
+    : "Credits are held here while a generation runs.";
 }
 
 export const AUDIO_PAUSED =

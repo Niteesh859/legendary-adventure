@@ -60,7 +60,7 @@ Constants: `max_ms = 360 000`, `price = 2200`.
   - Also `lookupGeneration(id)`.
 - **`integrations/openrouter/audio-mock.ts`.** Deterministic PCM for local mode. Never presented as a real generation.
 - **`services/audio-generation/`.** A shared core for both modules (sfx and bgm differ only in service name, labels and prompt limits).
-  - Contract: `prompt` 3–1000 chars and optional `project_id`.
+  - Contract: `prompt` 3–1000 characters for Sound effects and 3–10,000 for Music (operator, 2026-12-13), optional `duration_seconds` and optional `project_id`. `POST /estimates` and `POST /jobs` accept bodies up to 128 KB so a 10,000-character prompt fits in any script and JSON escaping; every other route keeps 16 KB, and the local gateway caps bodies at 128 KB.
   - Estimate, admission and catalog entry; executor and dead-letter.
   - Registered in `services/registry.ts`.
 - **Executor.** `begin_item_job` → `begin_item_call` → OpenRouter call.
@@ -100,7 +100,7 @@ Constants: `max_ms = 360 000`, `price = 2200`.
 
 ## Decisions added in round 2 (operator, 2026-12-12)
 
-- **Fixed holds.** SFX 30 s (1100 credits) and Music 45 s (1650 credits) are reserved at admission. Charge = measured length at 2200 credits/min: a shorter clip refunds the difference; a longer clip is kept whole and the extra is taken from the balance in an `OVERAGE` ledger entry, even below zero, up to the 6-minute maximum (13,200 credits) the user authorizes at submit (operator, 2026-12-13). A negative balance blocks new jobs until a grant; the UI explains the extra charge on the clip and on the credits badge.
+- **Holds.** With no length asked (Auto, the default), SFX holds 30 s (1100 credits) and Music 45 s (1650 credits). With a length t asked through `duration_seconds` (SFX 1–40 s, Music 20–360 s, whole seconds), SFX holds t + 5 s and Music t + 10 s, at most the provider's 6 minutes (operator, 2026-12-13). `begin_item_job` refuses a job whose held length or reserve does not match this rule. Charge = measured length at 2200 credits/min: a shorter clip refunds the difference; a longer clip is kept whole and the extra is taken from the balance in an `OVERAGE` ledger entry, even below zero, up to the 6-minute maximum (13,200 credits) the user authorizes at submit (operator, 2026-12-13). A negative balance blocks new jobs until a grant; the UI explains the extra charge on the clip and on the credits badge.
 - **OpenRouter budget.** A separate monthly cap ($30 at launch). Each job holds the expected cost of its held length ($0.08 SFX, $0.12 Music at $0.16/min), so the number of jobs in flight is not capped in practice; a longer clip commits its real cost, which can take a month slightly past the cap (operator, 2026-12-13).
 - **Provider paused.** On 401/402/403 OpenRouter is paused until an operator unpauses it; new SFX and Music requests get 503 `PROVIDER_UNAVAILABLE`: "Sound effects and Music are temporarily unavailable. Try again in 15 minutes or contact your admin." No automatic retries (operator, 2026-12-13).
 - **What the UI is told.** A sfx or bgm job failed or refused because OpenRouter is paused has `safe_error_code` `PROVIDER_UNAVAILABLE`. Jobs carry `held_output_ms` (sfx, bgm); assets carry `overage_credits` and `held_output_ms`, so the job and the clip can both explain an extra charge. The balance carries `last_overage`.
@@ -108,7 +108,7 @@ Constants: `max_ms = 360 000`, `price = 2200`.
 - **Budget.** A separate monthly OpenRouter cap (`provider_budgets`), not the shared platform cap.
 - **Inputs.** Text prompts only: no reference audio, image or video, and no track separation.
 - **Keys.** Separate OpenRouter keys for dev and prod, each with a credit limit set in the OpenRouter dashboard.
-- **Prompt hint (Claude's decision).** The Worker appends a length hint to the user's prompt ("Length: about N seconds, no longer."). Seed Audio has no length parameter.
+- **Length in the prompt (operator, 2026-12-13).** Seed Audio has no length parameter. With Auto the user's prompt is sent alone; with a length t the Worker appends "Length: t seconds." The earlier "about N seconds at most" hint made every clip come back near the hold, so it was removed.
 
 ## API contract (shared by the backend, frontend and infra slices)
 
@@ -116,7 +116,7 @@ The existing `/v1` routes, Cognito JWT, org membership middleware and error enve
 
 | Method and path | Body | Response |
 | --- | --- | --- |
-| `GET /orgs/:orgId/catalog` | none | One entry per service. `{service:"sfx", enabled, models:[{id:"bytedance-seed/seed-audio-1-5", label:"Seed Audio 1.5", summary:"Sound effects from a description", billing_unit:"minute", credits_per_unit:"2200", limits:{prompt:{min:3,max:1000}, max_output_ms:30000}}]}`. Music: `service:"bgm"`, summary `"Music from a description"`, `max_output_ms:45000`. |
+| `GET /orgs/:orgId/catalog` | none | One entry per service. `{service:"sfx", enabled, models:[{id:"bytedance-seed/seed-audio-1-5", label:"Seed Audio 1.5", summary:"Sound effects from a description", billing_unit:"minute", credits_per_unit:"2200", limits:{prompt:{min:3,max:1000}, max_output_ms:30000, duration_seconds:{min:1,max:40}, padding_seconds:5}}]}`. Music: `service:"bgm"`, summary `"Music from a description"`, `prompt:{min:3,max:10000}`, `max_output_ms:45000`, `duration_seconds:{min:20,max:360}`, `padding_seconds:10`. |
 | `POST /orgs/:orgId/estimates` | `{service:"sfx"\|"bgm", prompt, project_id?}` | `{estimated_credits, max_credits, pricing_version, credits_per_minute:"2200", max_output_ms}`. Both credit fields equal the hold: "1100" for SFX, "1650" for Music. |
 | `POST /orgs/:orgId/jobs` | The estimate body plus `max_authorized_credits`, with an `Idempotency-Key` header | The existing admission response plus `service`. |
 
@@ -144,7 +144,7 @@ What was built, and the small technical decisions taken while building it.
 
 - **Service modules** (`backend/src/services/audio-generation/`): `sfx` and `bgm` are two instances of one module registered in `services/registry.ts`. Admission follows Voice Design: replay, project, active-job room, price, `lock_generation_provider('openrouter')`, credit authorization, then the schema 3 job and its reservation. The digest canonical form is `film-assets.job-admission.v3` with the service, normalized prompt and authorization. `billing_details` also carries `rates.provider_micro_usd_per_minute`, the fallback cost rate.
 - **Worker** (`execute.ts`, `worker.ts`, `services/item-worker.ts`): schema 3 jobs are routed by service, so Voice Design never runs an audio job and the reverse. Item-job repair runs once per maintenance pass. One call per job: `begin_item_job`, `begin_item_call`, then the provider. The PCM is cut to the hold at a frame boundary and wrapped as WAV in one buffer, then stored at `original.wav` and read back. Only after that is the call recorded as succeeded (`record_item_call_cost`), then the asset (`record_item_asset`), then the settlement.
-- **Cost**: OpenRouter's `GET /generation` cost, tried twice 1.5 s apart. Otherwise the clip's seconds at the snapshot rate (160 000 micro-USD/min), with `usage.cost_source = "estimated"`. A clip without `X-Generation-Id` is referenced as `attempt:<attempt id>`.
+- **Cost**: OpenRouter's `GET /generation` cost, looked up 3 s and 6 s after the clip arrives (on 2026-12-13 it was not yet recorded 1.5 s after the response); a wait that would leave under 15 s of the run is skipped. OpenRouter returns `billed_duration_ms: null` for this model. Otherwise the clip's seconds at the snapshot rate (160 000 micro-USD/min), with `usage.cost_source = "estimated"`. A clip without `X-Generation-Id` is referenced as `attempt:<attempt id>`.
 - **Outcomes**:
   - Rejected or throttled: recorded as failed with no cost, then refunded.
   - Credential (401/402/403): pauses OpenRouter for every job.

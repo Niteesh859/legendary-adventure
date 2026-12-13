@@ -19,7 +19,8 @@ export { NO_CREDITS } from "./audio";
 
 // balance: { available, reserved, last_overage }. available may be below zero ("-550") after an extra-length charge
 // the org could not cover; last_overage is null or the last such charge in 30 days ({ job_id, service, credits,
-// created_at }). lib/audio.ts balanceNegative(), balanceNotes() and generationBlock() read it.
+// created_at }). lib/audio.ts balanceNegative(), balanceNotes() and generationBlock() read it, and
+// lib/notifications.ts turns it into notifications (on the "balance" event).
 type CreditsState = { balance: any | null; recent: any[] };
 
 let state: CreditsState = { balance: null, recent: [] };

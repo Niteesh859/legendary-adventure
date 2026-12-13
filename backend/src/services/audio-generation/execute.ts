@@ -80,7 +80,10 @@ const claim = z.object({
   token: z.uuid(),
   org_id: z.uuid(),
   service: z.enum(["sfx", "bgm"]),
-  input: z.object({ prompt: z.string().min(1) }),
+  input: z.object({
+    prompt: z.string().min(1),
+    duration_seconds: z.number().int().min(1).max(360).optional(),
+  }),
   billing,
 });
 const reconciliation = claim.extend({
@@ -106,7 +109,13 @@ type Claim = z.infer<typeof claim>;
 /** Seed Audio's published price with OpenRouter's 5.5% fee, per minute. */
 const fallbackMicroUsdPerMinute = 160_000n;
 const maxRecordedMicroUsd = 100_000_000n;
-const defaultCostLookupDelaysMs = [0, 1500];
+/**
+ * Waits before each generation cost lookup: OpenRouter had not recorded a
+ * generation 1.5 s after its response (2026-12-13), so ask at 3 s and 6 s.
+ */
+const defaultCostLookupDelaysMs = [3000, 3000];
+/** Time one lookup (its 10 s timeout) and recording the call may take. */
+const costLookupReserveMs = 15_000;
 /** The largest WAV an attempt may store: 6 min of 48 kHz stereo plus slack. */
 const maxStoredWavBytes = 44 + 360 * 48_000 * 2 * 2 + 1024;
 
@@ -121,6 +130,8 @@ type Context = {
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   log: (event: Record<string, unknown>) => void;
+  /** Epoch ms by which the run must have returned, if bounded. */
+  deadline?: number;
 };
 
 const defaultLog = (event: Record<string, unknown>) =>
@@ -178,8 +189,10 @@ function failed(
 }
 
 /**
- * OpenRouter's cost of a generation, retried briefly since its stats can lag
- * the response; else the published rate for the seconds the provider sent.
+ * OpenRouter's cost of a generation, retried briefly since its stats lag the
+ * response; else the published rate for the seconds the provider sent. A wait
+ * that would leave too little of the run for one lookup and the recording is
+ * skipped, and the estimate is used.
  */
 async function generationCost(
   ctx: Context,
@@ -189,6 +202,11 @@ async function generationCost(
   delays: readonly number[],
 ) {
   for (const delay of generationId ? delays : []) {
+    if (
+      ctx.deadline !== undefined &&
+      ctx.now() + delay + costLookupReserveMs > ctx.deadline
+    )
+      break;
     if (delay > 0) await ctx.sleep(delay);
     const cost = await provider.lookupCost(generationId!).catch(() => null);
     if (cost)
@@ -277,7 +295,7 @@ async function generate(
   try {
     return await provider.generate({
       model: ctx.claim.billing.model,
-      prompt: providerPrompt(ctx.claim.input, ctx.claim.billing.max_output_ms),
+      prompt: providerPrompt(ctx.claim.input),
     });
   } catch {
     return { kind: "unknown", reason: "network", generationId: null };
@@ -418,12 +436,17 @@ async function runCall(
     const status = await recordCall(ctx, "credential_error");
     return status === "stale" ? "stale" : "done";
   }
+  const message =
+    outcome.kind === "rejected" ? (outcome.message ?? null) : null;
   failed(ctx, outcome.kind, {
     code: outcome.kind === "rejected" ? outcome.code : `HTTP_${outcome.status}`,
+    // OpenRouter's or the provider's reason, so a refusal can be explained.
+    ...(message ? { message } : {}),
   });
   const status = await recordCall(ctx, "failed", {
     errorCode:
       outcome.kind === "rejected" ? "PROVIDER_REJECTED" : "PROVIDER_THROTTLED",
+    ...(message ? { usage: { error_message: message } } : {}),
   });
   return status === "stale" ? "stale" : "done";
 }
@@ -443,6 +466,7 @@ function context(
     sleep:
       deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
     log: deps.log ?? defaultLog,
+    ...(deps.deadline === undefined ? {} : { deadline: deps.deadline }),
   };
 }
 

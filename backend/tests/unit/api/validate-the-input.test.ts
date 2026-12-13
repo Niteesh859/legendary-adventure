@@ -126,6 +126,37 @@ test("VI-02 a body one byte over the limit is refused with 413 INVALID_REQUEST",
   expectErrorShape(res, "INVALID_REQUEST");
 });
 
+test("VI-02b estimates and jobs take bodies up to 128 KB (10 000-character Music prompts); other routes keep 16 KB", async () => {
+  const { call } = await loadApiHandler();
+  const LARGE = 128 * 1024;
+  for (const route of ["estimates", "jobs"]) {
+    const path = `/v1/orgs/${ORG}/${route}`;
+    // Past the parser: an unauthenticated caller is refused, not the body.
+    const fits = await call({
+      method: "POST",
+      path,
+      claims: null,
+      ...jsonBody(padTo('{ "service": "bgm" }', LARGE)),
+    });
+    expect(fits.status, route).toBe(401);
+    const over = await call({
+      method: "POST",
+      path,
+      claims: null,
+      ...jsonBody(padTo('{ "service": "bgm" }', LARGE + 1)),
+    });
+    expect(over.status, route).toBe(413);
+    expectErrorShape(over, "INVALID_REQUEST");
+  }
+  const projects = await call({
+    method: "POST",
+    path: `/v1/orgs/${ORG}/projects`,
+    claims: null,
+    ...jsonBody(padTo('{ "name": "Teaser" }', LIMIT + 1)),
+  });
+  expect(projects.status).toBe(413);
+});
+
 test("VI-04 broken JSON is refused with 400 INVALID_REQUEST", async () => {
   const { call } = await loadApiHandler();
 

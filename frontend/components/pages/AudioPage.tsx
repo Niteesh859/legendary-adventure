@@ -2,7 +2,9 @@
 
 // Sound effects (/sfx) and Music (/music): a clip from a text description (docs/plans/phase-8-sfx-music.md).
 // One job per submit: POST estimates, then POST jobs with the estimate's maximum (the provider's longest clip) as
-// max_authorized_credits. The job reserves the estimate's hold (the price of 30 s / 45 s), which is all the
+// max_authorized_credits. The Length control asks for a clip length (duration_seconds) or leaves it to the model
+// (Auto). The job reserves the estimate's hold (the price of 30 s / 45 s on Auto, a little more than the length
+// asked for otherwise), which is all the
 // balance must cover to start, and is charged on the clip it makes: a longer clip is charged extra, and the
 // balance may then go below zero. When it finishes, its one WAV clip is played here and saved to Audio clips. Shown only when the catalog enables the service (Studio shows the
 // "not available" page otherwise).
@@ -18,8 +20,10 @@ import {
   audioLimits,
   audioPausedText,
   audioRequest,
+  clampDuration,
   generationBlock,
   jobClip,
+  lengthText,
   overageText,
   promptLength,
   promptProblem,
@@ -98,6 +102,9 @@ export default function AudioPage({
   const savedKey = `audioJob:${page.service}`; // the last job of this user and org, so a reload finds it again
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const [prompt, setPrompt] = useState("");
+  // The length asked for: Auto (none) until a length is set; the slider keeps its value while Auto is on.
+  const [autoLength, setAutoLength] = useState(true);
+  const [length, setLength] = useState(page.seconds);
   const [projectChoice, setProjectChoice] = useState<string | null>(null); // "new" while the name dialog is open
   const [estimate, setEstimate] = useState<{ key: string; data: any } | null>(
     null,
@@ -125,13 +132,26 @@ export default function AudioPage({
   const limits = audioLimits(getModels(page.service)[0], page);
   const problem = limits ? promptProblem(prompt, limits) : null;
   const project = getCurrentProject();
+  const range = limits?.duration ?? page.duration;
+  const seconds = clampDuration(length, range);
+  const duration = autoLength ? null : seconds;
   const body =
-    limits && !problem ? audioRequest(page.service, prompt, project) : null;
+    limits && !problem
+      ? audioRequest(page.service, prompt, project, duration)
+      : null;
   const key = body ? JSON.stringify(body) : null;
   const est = estimate && estimate.key === key ? estimate.data : null;
   const estimateFailed = Boolean(key && estimateError?.key === key);
 
-  // Ask for a price shortly after the prompt stops changing.
+  /** What to say when an estimate or a job is refused. */
+  function submitErrorText(err: any) {
+    if (err?.code === "SERVICE_DISABLED")
+      return `${page.title} ${page.plural ? "are" : "is"} turned off right now.`;
+    if (err?.code === "PROVIDER_UNAVAILABLE") return audioPausedText(err);
+    return errorText(err);
+  }
+
+  // Ask for a price shortly after the prompt or the length stops changing.
   const wantEstimate = Boolean(active && key && !est && !estimateFailed);
   useEffect(() => {
     if (!wantEstimate || !key) return;
@@ -229,13 +249,6 @@ export default function AudioPage({
 
   // ---------------------------------------------------------------------------
   // Generate
-
-  function submitErrorText(err: any) {
-    if (err?.code === "SERVICE_DISABLED")
-      return `${page.title} ${page.plural ? "are" : "is"} turned off right now.`;
-    if (err?.code === "PROVIDER_UNAVAILABLE") return audioPausedText(err);
-    return errorText(err);
-  }
 
   async function onSubmitError(err: any) {
     switch (err?.code) {
@@ -463,7 +476,7 @@ export default function AudioPage({
   const outOfBounds = len < min || len > max;
   const disabled = busy || running || !limits || outOfBounds || Boolean(block);
 
-  let estimateText = limits ? audioEstimateLine(limits, est) : "";
+  let estimateText = limits ? audioEstimateLine(limits, est, duration) : "";
   if (estimateFailed) estimateText = estimateError!.message;
 
   return (
@@ -555,13 +568,67 @@ export default function AudioPage({
           </div>
 
           {limits ? (
-            <p
-              className={cx("hint", estimateFailed && "counter warn")}
-              id={`${kind}-estimate`}
-              aria-live="polite"
-            >
-              <span className="cost-tag">{estimateText}</span>
-            </p>
+            <div className="field">
+              <span className="label" id={`${kind}-length-label`}>
+                Length{" "}
+                <span className="aside" id={`${kind}-length-value`}>
+                  {autoLength ? "Auto" : lengthText(seconds)}
+                </span>
+              </span>
+              <div
+                className="segmented"
+                role="group"
+                aria-labelledby={`${kind}-length-label`}
+                id={`${kind}-length-mode`}
+              >
+                <button
+                  type="button"
+                  aria-pressed={autoLength}
+                  onClick={() => setAutoLength(true)}
+                >
+                  Auto (no limit)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!autoLength}
+                  onClick={() => setAutoLength(false)}
+                >
+                  Set length
+                </button>
+              </div>
+              {autoLength ? null : (
+                <div className="length-pick">
+                  <input
+                    type="range"
+                    className="range"
+                    id={`${kind}-length`}
+                    min={range.min}
+                    max={range.max}
+                    step={1}
+                    value={seconds}
+                    aria-label={`${page.clip} length`}
+                    aria-valuetext={lengthText(seconds)}
+                    aria-describedby={`${kind}-length-hint`}
+                    onChange={(e) => setLength(Number(e.target.value))}
+                  />
+                  <span className="length-value" aria-hidden="true">
+                    {lengthText(seconds)}
+                  </span>
+                </div>
+              )}
+              <p className="hint" id={`${kind}-length-hint`}>
+                {autoLength
+                  ? "The model picks how long the clip is."
+                  : `From ${lengthText(range.min)} to ${lengthText(range.max)}. The model aims for this length; the clip is charged on its real length.`}
+              </p>
+              <p
+                className={cx("hint", estimateFailed && "counter warn")}
+                id={`${kind}-estimate`}
+                aria-live="polite"
+              >
+                <span className="cost-tag">{estimateText}</span>
+              </p>
+            </div>
           ) : null}
 
           <div

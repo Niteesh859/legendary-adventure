@@ -11,8 +11,11 @@
 --    (sfx, bgm); tts keeps its own schema 1/2 functions.
 -- 4. release_item_call_hold and begin_item_job choose the budget by provider.
 --    begin_item_job checks a per-minute reservation: one call, and
---    reserved_credits = ceil(max_output_ms x credits_per_unit / 60 000), where
---    max_output_ms is the ledger policy's fixed hold (sfx 30 s, bgm 45 s).
+--    reserved_credits = ceil(held x credits_per_unit / 60 000), where held is
+--    billing_details.max_output_ms: the ledger policy's default hold (sfx 30 s,
+--    bgm 45 s) when no length was asked, else the asked
+--    normalized_input.duration_seconds plus 5 s (sfx, 1-40 s) or 10 s (bgm,
+--    20-360 s), at most the provider's maximum.
 -- 5. record_item_call_cost: a call's outcome with the provider-reported cost in
 --    micro-USD (Seed Audio is metered in seconds, not tokens).
 -- 6. record_item_asset: the WAV clip of a SUCCEEDED call of an audio service,
@@ -160,6 +163,9 @@ DECLARE
   price bigint;
   max_items integer;
   max_output_ms bigint;
+  provider_max_ms bigint;
+  asked numeric;
+  held bigint;
   unit text;
   chosen_month date;
   old_exposure numeric;
@@ -176,10 +182,23 @@ BEGIN
       AND status = 'RESERVED' AND authorized_amount = job.reserved_credits) THEN RETURN NULL; END IF;
 
   SELECT l.credits_per_unit, coalesce((l.estimation_policy->>'max_items')::integer, 1),
-      (l.estimation_policy->>'max_output_ms')::bigint, s.billing_unit
-    INTO STRICT price, max_items, max_output_ms, unit
+      (l.estimation_policy->>'max_output_ms')::bigint,
+      coalesce((l.estimation_policy->>'provider_max_output_ms')::bigint, 360000), s.billing_unit
+    INTO STRICT price, max_items, max_output_ms, provider_max_ms, unit
     FROM public.pricing_rule_ledger l JOIN public.services s ON s.service = job.service
     WHERE l.pricing_rule_id = job.pricing_rule_id AND l.version = job.pricing_version;
+  -- The held length: the price's default without an asked length, else the
+  -- asked whole seconds (in range) plus the service's padding, at most the
+  -- provider's maximum. NULL (refused) for anything else.
+  IF NOT (job.normalized_input ? 'duration_seconds') THEN
+    held := max_output_ms;
+  ELSIF jsonb_typeof(job.normalized_input->'duration_seconds') = 'number' THEN
+    asked := (job.normalized_input->>'duration_seconds')::numeric;
+    IF asked = trunc(asked) AND ((job.service = 'sfx' AND asked BETWEEN 1 AND 40)
+        OR (job.service = 'bgm' AND asked BETWEEN 20 AND 360)) THEN
+      held := least((asked + CASE job.service WHEN 'sfx' THEN 5 ELSE 10 END) * 1000, provider_max_ms);
+    END IF;
+  END IF;
   v_provider := job.billing_details->>'provider';
   items := (job.billing_details->>'items')::integer;
   hold := (job.billing_details->>'item_exposure_micro_usd')::bigint;
@@ -188,9 +207,9 @@ BEGIN
     OR (unit = 'PER_ITEM' AND (job.reserved_credits <> price * items
       OR (job.billing_details #>> '{rates,input_micro_usd_per_million}')::numeric IS NULL
       OR (job.billing_details #>> '{rates,output_micro_usd_per_million}')::numeric IS NULL))
-    OR (unit = 'PER_OUTPUT_MINUTE' AND (items <> 1 OR max_output_ms IS NULL OR max_output_ms < 1
-      OR (job.billing_details->>'max_output_ms')::bigint IS DISTINCT FROM max_output_ms
-      OR job.reserved_credits <> ceil(max_output_ms::numeric * price / 60000)::bigint)) THEN
+    OR (unit = 'PER_OUTPUT_MINUTE' AND (items <> 1 OR held IS NULL OR held < 1
+      OR (job.billing_details->>'max_output_ms')::bigint IS DISTINCT FROM held
+      OR job.reserved_credits <> ceil(held::numeric * price / 60000)::bigint)) THEN
     reason := 'INVALID_ITEM_PLAN';
   ELSIF job.normalized_input->>'base_voice' IS NOT NULL AND (
     job.normalized_input->>'base_voice' !~ '^([A-Z][a-z]{1,31}|voice_[A-Za-z0-9_-]{1,190})$'

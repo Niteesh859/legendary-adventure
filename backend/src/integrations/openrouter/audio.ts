@@ -38,7 +38,7 @@ export type GenerateAudioOutcome =
       generationId: string | null;
     }
   /** OpenRouter refused the request; it is not billed. */
-  | { kind: "rejected"; status: number; code: string }
+  | { kind: "rejected"; status: number; code: string; message?: string }
   /** Invalid key, spend limit or no credits: provider-wide, pause it. */
   | { kind: "credential"; status: number }
   | { kind: "throttled"; status: number }
@@ -113,6 +113,33 @@ function errorCode(body: string) {
 }
 
 /**
+ * The reason in an OpenRouter error body: error.message, plus the upstream
+ * provider's own text (error.metadata.raw) when present, at most 500
+ * characters. Null when the body has neither. It never holds the key, which is
+ * only ever sent, not echoed.
+ */
+export function errorMessage(body: string): string | null {
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: { message?: unknown; metadata?: { raw?: unknown } };
+    };
+    const message = parsed.error?.message;
+    const raw = parsed.error?.metadata?.raw;
+    const parts = [
+      typeof message === "string" ? message : null,
+      typeof raw === "string"
+        ? raw
+        : raw !== undefined && raw !== null
+          ? JSON.stringify(raw)
+          : null,
+    ].filter((part): part is string => Boolean(part && part.trim()));
+    return parts.length ? parts.join(" | ").slice(0, 500) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The outcome of an HTTP error status. 401/402/403 (bad key, no credits, spend
  * limit) pause the provider. 429 is throttling. 504 and 524 are timeouts that
  * may still have generated. Other 5xx with an OpenRouter error body are failed
@@ -131,7 +158,8 @@ export function classifyStatus(
   const code = errorCode(body);
   if (status >= 500 && code === "UNKNOWN")
     return { kind: "unknown", reason: "server", generationId };
-  return { kind: "rejected", status, code };
+  const message = errorMessage(body);
+  return { kind: "rejected", status, code, ...(message ? { message } : {}) };
 }
 
 async function readCapped(

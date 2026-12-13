@@ -4258,6 +4258,12 @@ paths:
                       type: string
                       minLength: 3
                       maxLength: 1000
+                    duration_seconds:
+                      type: integer
+                      minimum: 1
+                      maximum: 40
+                      description: "The clip length to ask for, in seconds. Omitted: no length is
+                        asked and the default length is held"
                     max_authorized_credits:
                       type: string
                       pattern: ^[1-9][0-9]{0,18}$
@@ -4278,7 +4284,13 @@ paths:
                     prompt:
                       type: string
                       minLength: 3
-                      maxLength: 1000
+                      maxLength: 10000
+                    duration_seconds:
+                      type: integer
+                      minimum: 20
+                      maximum: 360
+                      description: "The clip length to ask for, in seconds. Omitted: no length is
+                        asked and the default length is held"
                     max_authorized_credits:
                       type: string
                       pattern: ^[1-9][0-9]{0,18}$
@@ -5505,6 +5517,12 @@ paths:
                       type: string
                       minLength: 3
                       maxLength: 1000
+                    duration_seconds:
+                      type: integer
+                      minimum: 1
+                      maximum: 40
+                      description: "The clip length to ask for, in seconds. Omitted: no length is
+                        asked and the default length is held"
                   required:
                     - service
                     - prompt
@@ -5521,7 +5539,13 @@ paths:
                     prompt:
                       type: string
                       minLength: 3
-                      maxLength: 1000
+                      maxLength: 10000
+                    duration_seconds:
+                      type: integer
+                      minimum: 20
+                      maximum: 360
+                      description: "The clip length to ask for, in seconds. Omitted: no length is
+                        asked and the default length is held"
                   required:
                     - service
                     - prompt

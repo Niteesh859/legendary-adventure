@@ -11,8 +11,9 @@
 // empties after 15 days, and a voice gets its expiry notice 60 days before it expires.
 //
 // Sound effects (sfx) and music (bgm) (docs/plans/phase-8-sfx-music.md, API contract): one WAV clip per job. The
-// job reserves a fixed hold (30 s / 45 s at 2200 credits per minute) and is authorized up to the provider's
-// longest clip (6 min, 13200 credits); it is charged on the clip's length. Put "fail" in the prompt to make the
+// job reserves a hold (Auto: 30 s / 45 s at 2200 credits per minute; with duration_seconds t: t + 5 s / t + 10 s,
+// at most 6 min) and is authorized up to the provider's longest clip (6 min, 13200 credits); it is charged on the
+// clip's length. Put "fail" in the prompt to make the
 // job fail (credits returned), "overage" to get a clip longer than the hold (the extra is charged and the balance
 // may go below zero), "paused" to have it refused with 503 PROVIDER_UNAVAILABLE, or "outage" to have it accepted
 // and then fail with PROVIDER_UNAVAILABLE (OpenRouter paused while it ran; credits returned).
@@ -91,7 +92,12 @@ const CATALOG: any = {
           summary: "Sound effects from a description",
           billing_unit: "minute",
           credits_per_unit: "2200",
-          limits: { prompt: { min: 3, max: 1000 }, max_output_ms: 30000 },
+          limits: {
+            prompt: { min: 3, max: 1000 },
+            max_output_ms: 30000,
+            duration_seconds: { min: 1, max: 40 },
+            padding_seconds: 5,
+          },
         },
       ],
     },
@@ -105,7 +111,12 @@ const CATALOG: any = {
           summary: "Music from a description",
           billing_unit: "minute",
           credits_per_unit: "2200",
-          limits: { prompt: { min: 3, max: 1000 }, max_output_ms: 45000 },
+          limits: {
+            prompt: { min: 3, max: 10000 },
+            max_output_ms: 45000,
+            duration_seconds: { min: 20, max: 360 },
+            padding_seconds: 10,
+          },
         },
       ],
     },
@@ -920,7 +931,11 @@ function lastOverage(org: any) {
   };
 }
 
-/** Checks a sound effect or music request; its estimate is the fixed hold and the provider's longest clip. */
+/**
+ * Checks a sound effect or music request; its estimate is the hold and the provider's longest clip. The hold is
+ * the catalog's max_output_ms (Auto), or the length asked for (duration_seconds) plus the service's padding, at
+ * most the provider's longest clip.
+ */
 function validateAudio(body: any, org: any) {
   const svc = CATALOG.services.find((s: any) => s.service === body.service);
   const m = svc?.models[0];
@@ -946,12 +961,31 @@ function validateAudio(body: any, org: any) {
     )
   )
     fail(404, "NOT_FOUND", "That project does not exist.");
-  const maxMs = m.limits.max_output_ms;
+  const range = m.limits.duration_seconds;
+  const asked = body.duration_seconds;
+  if (
+    asked != null &&
+    !(Number.isInteger(asked) && asked >= range.min && asked <= range.max)
+  )
+    fail(
+      400,
+      "VALIDATION_FAILED",
+      `duration_seconds must be a whole number from ${range.min} to ${range.max}.`,
+    );
+  const durationSeconds: number | null = asked ?? null;
+  const maxMs =
+    durationSeconds == null
+      ? m.limits.max_output_ms
+      : Math.min(
+          (durationSeconds + m.limits.padding_seconds) * 1000,
+          AUDIO_PROVIDER_MAX_MS,
+        );
   const price = (ms: number) =>
     String(Math.ceil((ms * Number(m.credits_per_unit)) / 60000));
   return {
     prompt,
     maxMs,
+    durationSeconds,
     est: {
       estimated_credits: price(maxMs), // the hold
       maximum_credits: price(AUDIO_PROVIDER_MAX_MS), // the most a job can cost
@@ -1698,7 +1732,7 @@ function route(
       };
     }
     if (AUDIO_TITLES[body?.service]) {
-      const { est, prompt, maxMs } = validateAudio(body, org);
+      const { est, prompt, maxMs, durationSeconds } = validateAudio(body, org);
       if (/\bpaused\b/i.test(prompt))
         fail(
           503,
@@ -1726,7 +1760,12 @@ function route(
         model: AUDIO_MODEL,
         status: "ACCEPTED",
         project_id: body.project_id || null,
-        input: { prompt },
+        input: {
+          prompt,
+          ...(durationSeconds != null
+            ? { duration_seconds: durationSeconds }
+            : {}),
+        },
         reserved_credits: String(max),
         held_output_ms: maxMs, // the length the hold pays for
         charged_credits: null,
@@ -1736,8 +1775,13 @@ function route(
         finished_at: null,
         sim: {
           maxMs: overage ? AUDIO_PROVIDER_MAX_MS : maxMs,
+          // About the length asked for; without one, somewhere inside the hold
           outputMs: Math.round(
-            maxMs * (overage ? 3 : 0.3 + Math.random() * 0.6),
+            overage
+              ? maxMs * 3
+              : durationSeconds != null
+                ? durationSeconds * 1000
+                : maxMs * (0.3 + Math.random() * 0.6),
           ),
           runMs: 5000,
           outcome: /\bfail\b/i.test(prompt)

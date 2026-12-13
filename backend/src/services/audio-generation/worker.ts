@@ -18,7 +18,8 @@ import { executeAudioJob } from "./execute.js";
 
 const configuration = z.object({
   // begin_item_job p_ceiling, above one call's hold (the held length's expected
-  // cost: 80 000 micro-USD for 30 s, 120 000 for 45 s at $0.16/min).
+  // cost at $0.16/min: 80 000 micro-USD for 30 s, up to 960 000 for the
+  // longest Music hold, 6 minutes).
   AUDIO_GENERATION_MAX_MICRO_USD: z
     .string()
     .regex(/^[1-9][0-9]{0,18}$/)

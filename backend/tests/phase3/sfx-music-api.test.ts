@@ -136,11 +136,100 @@ it("lists Seed Audio for sfx and bgm in the catalog", async () => {
         summary: "Sound effects from a description",
         billing_unit: "minute",
         credits_per_unit: "2200",
-        limits: { prompt: { min: 3, max: 1000 }, max_output_ms: 30_000 },
+        limits: {
+          prompt: { min: 3, max: 1000 },
+          max_output_ms: 30_000,
+          duration_seconds: { min: 1, max: 40 },
+          padding_seconds: 5,
+        },
       },
     ],
   });
-  expect(byService.bgm.models[0].limits.max_output_ms).toBe(45_000);
+  expect(byService.bgm.models[0].limits).toMatchObject({
+    max_output_ms: 45_000,
+    duration_seconds: { min: 20, max: 360 },
+    padding_seconds: 10,
+  });
+});
+
+it("admits a 10 000-character Music prompt in any script, and refuses a longer one", async () => {
+  const a = await account();
+  // 10 000 three-byte characters: a 30 KB body, past the 16 KB default.
+  const prompt = "ह".repeat(10_000);
+  const admitted = await as(
+    a,
+    post(
+      at(a, "/jobs"),
+      { service: "bgm", prompt, max_authorized_credits: "13200" },
+      { "Idempotency-Key": "bgm-long-" + randomUUID() },
+    ),
+  );
+  expect(admitted.status).toBe(202);
+  const { rows } = await owner.query(
+    "SELECT length(normalized_input->>'prompt') AS chars FROM jobs WHERE id=$1",
+    [admitted.body.job_id],
+  );
+  expect(rows[0].chars).toBe(10_000);
+  const longer = await as(
+    a,
+    post(at(a, "/estimates"), { service: "bgm", prompt: prompt + "ह" }),
+  );
+  expect(longer.status).toBe(400);
+  const sfx = await as(
+    a,
+    post(at(a, "/estimates"), { service: "sfx", prompt: "x".repeat(1001) }),
+  );
+  expect(sfx.status).toBe(400);
+});
+
+it("estimates and admits a chosen length, and refuses one out of range", async () => {
+  const a = await account();
+  const estimate = await as(
+    a,
+    post(at(a, "/estimates"), {
+      service: "bgm",
+      prompt: "Slow piano",
+      duration_seconds: 60,
+    }),
+  );
+  expect(estimate.status).toBe(200);
+  // 60 s asked, 70 s held: ceil(70 000 x 2200 / 60 000) = 2567.
+  expect(estimate.body).toMatchObject({
+    estimated_credits: "2567",
+    max_credits: "13200",
+    max_output_ms: 70_000,
+  });
+  for (const [service, duration_seconds] of [
+    ["sfx", 0],
+    ["sfx", 41],
+    ["bgm", 19],
+    ["bgm", 361],
+    ["sfx", 2.5],
+  ] as const) {
+    const refused = await as(
+      a,
+      post(at(a, "/estimates"), { service, prompt: "Rain", duration_seconds }),
+    );
+    expect(refused.status, `${service} ${duration_seconds}`).toBe(400);
+  }
+  const admitted = await as(
+    a,
+    post(
+      at(a, "/jobs"),
+      {
+        service: "sfx",
+        prompt: "Dog bark",
+        duration_seconds: 3,
+        max_authorized_credits: "13200",
+      },
+      { "Idempotency-Key": "sfx-len-" + randomUUID() },
+    ),
+  );
+  expect(admitted.status).toBe(202);
+  // 3 s asked, 8 s held: 294 credits.
+  expect(admitted.body.reserved_credits).toBe("294");
+  const job = await as(a, { path: at(a, `/jobs/${admitted.body.job_id}`) });
+  expect(job.body.held_output_ms).toBe(8_000);
 });
 
 it("estimates, admits, runs and lists a sound effect", async () => {

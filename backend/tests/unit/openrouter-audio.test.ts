@@ -8,6 +8,7 @@ import {
 import { afterEach, describe, expect, test } from "vitest";
 import {
   classifyStatus,
+  errorMessage,
   costWithFee,
   maxPcmBytes,
   openRouterAudioProvider,
@@ -187,7 +188,12 @@ describe("status classification", () => {
     {
       name: "400 with an OpenRouter error body",
       handler: json(openRouterError(400, "Invalid prompt"), 400),
-      expected: { kind: "rejected", status: 400, code: "400" },
+      expected: {
+        kind: "rejected",
+        status: 400,
+        code: "400",
+        message: "Invalid prompt",
+      },
     },
     {
       name: "401",
@@ -212,12 +218,22 @@ describe("status classification", () => {
     {
       name: "500 with an OpenRouter error body",
       handler: json(openRouterError(500, "Generation failed"), 500),
-      expected: { kind: "rejected", status: 500, code: "500" },
+      expected: {
+        kind: "rejected",
+        status: 500,
+        code: "500",
+        message: "Generation failed",
+      },
     },
     {
       name: "502 with an OpenRouter error body",
       handler: json(openRouterError(502, "Provider error"), 502),
-      expected: { kind: "rejected", status: 502, code: "502" },
+      expected: {
+        kind: "rejected",
+        status: 502,
+        code: "502",
+        message: "Provider error",
+      },
     },
     {
       name: "502 with an HTML body",
@@ -600,6 +616,35 @@ describe("pure helpers", () => {
     expect(costWithFee(0.0123)).toBe(12_977n);
     expect(costWithFee(0.0001)).toBe(106n);
     expect(costWithFee(-1)).toBe(0n);
+  });
+
+  test("errorMessage keeps OpenRouter's reason and the provider's own text, capped at 500 characters", () => {
+    expect(
+      errorMessage(
+        JSON.stringify({
+          error: {
+            code: 400,
+            message: "Provider returned error",
+            metadata: {
+              raw: '{"code":"InvalidParameter"}',
+              provider_name: "Seed",
+            },
+          },
+        }),
+      ),
+    ).toBe('Provider returned error | {"code":"InvalidParameter"}');
+    expect(
+      errorMessage(
+        JSON.stringify({
+          error: { message: "x", metadata: { raw: { a: 1 } } },
+        }),
+      ),
+    ).toBe('x | {"a":1}');
+    expect(
+      errorMessage(JSON.stringify({ error: { message: "y".repeat(900) } })),
+    ).toHaveLength(500);
+    expect(errorMessage(JSON.stringify({ error: { code: 400 } }))).toBeNull();
+    expect(errorMessage("not json")).toBeNull();
   });
 
   test("classifyStatus", () => {

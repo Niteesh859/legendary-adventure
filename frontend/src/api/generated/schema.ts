@@ -3319,6 +3319,8 @@ export interface operations {
               /** Format: uuid */
               project_id?: string;
               prompt: string;
+              /** @description The clip length to ask for, in seconds. Omitted: no length is asked and the default length is held */
+              duration_seconds?: number;
               max_authorized_credits: string;
             }
           | {
@@ -3327,6 +3329,8 @@ export interface operations {
               /** Format: uuid */
               project_id?: string;
               prompt: string;
+              /** @description The clip length to ask for, in seconds. Omitted: no length is asked and the default length is held */
+              duration_seconds?: number;
               max_authorized_credits: string;
             };
       };
@@ -4089,6 +4093,8 @@ export interface operations {
               /** Format: uuid */
               project_id?: string;
               prompt: string;
+              /** @description The clip length to ask for, in seconds. Omitted: no length is asked and the default length is held */
+              duration_seconds?: number;
             }
           | {
               /** @enum {string} */
@@ -4096,6 +4102,8 @@ export interface operations {
               /** Format: uuid */
               project_id?: string;
               prompt: string;
+              /** @description The clip length to ask for, in seconds. Omitted: no length is asked and the default length is held */
+              duration_seconds?: number;
             };
       };
     };
