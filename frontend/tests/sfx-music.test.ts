@@ -428,6 +428,16 @@ test("hosted job: the estimate body plus max_authorized_credits, with the Idempo
   });
 });
 
+test("hosted jobs: the status filter is passed on, for the account's active-job count", async () => {
+  const { sent } = await hosted(
+    "GET",
+    `/v1/orgs/${ORG}/jobs?status=ACCEPTED,PROCESSING&limit=20`,
+    undefined,
+    () => ({ status: 200, data: { items: [], next_cursor: null } }),
+  );
+  assert.match(sent[0].path, /[?&]status=ACCEPTED%2CPROCESSING(&|$)/);
+});
+
 test("hosted clips: the service filter is passed on and each clip keeps its job's service", async () => {
   const { res, sent } = await hosted(
     "GET",
@@ -822,6 +832,25 @@ test("mock job: extra charges the org cannot cover take the balance below zero",
   assert.equal(refused.status, 402);
   assert.equal(refused.data.error.code, "INSUFFICIENT_CREDITS");
   assert.equal(refused.data.error.details.required, "1650");
+  // Every page blocks Generate and says why, and the refusal is told the same way
+  assert.deepEqual(
+    audio.generationBlock({ balance, needed: est.estimated_credits }),
+    { reason: "negative", text: audio.negativeBalanceText(balance) },
+  );
+  assert.match(
+    audio.negativeBalanceText(balance),
+    new RegExp(
+      `^Your balance is ${fmt(Number(balance.available))} credits because a Music clip ran longer than reserved and ${fmt(Number(balance.last_overage.credits))} extra credits were charged\\. Top up or contact your admin to keep generating\\.$`,
+    ),
+  );
+  assert.equal(
+    audio.sharedSubmitText(refused.data.error, balance),
+    audio.negativeBalanceText(balance),
+  );
+  assert.equal(
+    audio.sharedSubmitText(refused.data.error, null),
+    audio.negativeBalanceText({ available: balance.available }),
+  );
 });
 
 test("mock job: 'paused' is refused with 503 PROVIDER_UNAVAILABLE and its message", async () => {
@@ -834,4 +863,623 @@ test("mock job: 'paused' is refused with 503 PROVIDER_UNAVAILABLE and its messag
   assert.equal(res.status, 503);
   assert.equal(res.data.error.code, "PROVIDER_UNAVAILABLE");
   assert.equal(audio.audioPausedText(res.data.error), audio.AUDIO_PAUSED);
+});
+
+// ---------------------------------------------------------------------------
+// Starting a generation: rules every page shares (lib/audio.ts generationBlock and friends)
+
+const OVER = (service: string, credits = "550") => ({
+  job_id: "j-1",
+  service,
+  credits,
+  created_at: "2026-12-12T10:00:00.000Z",
+});
+
+test("negative balance: says how far below zero, why (the last extra-length charge) and what to do", () => {
+  assert.equal(
+    audio.negativeBalanceText({
+      available: "-550",
+      reserved: "0",
+      last_overage: OVER("sfx"),
+    }),
+    "Your balance is -550 credits because a Sound effect clip ran longer than reserved and 550 extra credits were charged. Top up or contact your admin to keep generating.",
+  );
+  assert.equal(
+    audio.negativeBalanceText({
+      available: "-2100",
+      last_overage: OVER("bgm", "3000"),
+    }),
+    `Your balance is ${fmt(-2100)} credits because a Music clip ran longer than reserved and ${fmt(3000)} extra credits were charged. Top up or contact your admin to keep generating.`,
+  );
+  // No recent extra-length charge reported: the reason without the amount
+  assert.equal(
+    audio.negativeBalanceText({ available: "-10", last_overage: null }),
+    "Your balance is -10 credits because a Sound effect or Music clip ran longer than reserved and was charged extra. Top up or contact your admin to keep generating.",
+  );
+});
+
+test("generation block: a balance at or below zero, or below what the job needs, blocks every page", () => {
+  const negative = {
+    available: "-550",
+    reserved: "0",
+    last_overage: OVER("sfx"),
+  };
+  // Below zero blocks whatever the price, known or not, and comes before the job limit
+  for (const needed of [undefined, null, "1", "1100", "13200"]) {
+    assert.deepEqual(audio.generationBlock({ balance: negative, needed }), {
+      reason: "negative",
+      text: audio.negativeBalanceText(negative),
+    });
+  }
+  assert.equal(
+    audio.generationBlock({ balance: negative, activeJobs: 3 })?.reason,
+    "negative",
+  );
+  // Zero with nothing held: no credits yet
+  assert.deepEqual(
+    audio.generationBlock({ balance: { available: "0", reserved: "0" } }),
+    { reason: "empty", text: audio.NO_CREDITS },
+  );
+  assert.deepEqual(audio.generationBlock({ balance: { available: 0 } }), {
+    reason: "empty",
+    text: audio.NO_CREDITS,
+  });
+  // Zero while running jobs hold the rest: still short (Speak used to let this through)
+  assert.deepEqual(
+    audio.generationBlock({
+      balance: { available: "0", reserved: "1650" },
+      needed: "1100",
+    }),
+    { reason: "empty", text: audio.shortText("1100", "0") },
+  );
+  assert.equal(
+    audio.generationBlock({ balance: { available: "0", reserved: "1650" } })
+      ?.reason,
+    "empty",
+  );
+  // Below what this job needs (the hold, or the design price)
+  assert.deepEqual(
+    audio.generationBlock({
+      balance: { available: "1099", reserved: "0" },
+      needed: "1100",
+    }),
+    { reason: "short", text: audio.shortText("1100", "1099") },
+  );
+  // Enough, or the price is not known yet: nothing blocks
+  assert.equal(
+    audio.generationBlock({
+      balance: { available: "1100", reserved: "0" },
+      needed: "1100",
+    }),
+    null,
+  );
+  assert.equal(
+    audio.generationBlock({ balance: { available: "5", reserved: "0" } }),
+    null,
+  );
+  // An unknown balance blocks nothing: the server still checks
+  assert.equal(audio.generationBlock({ balance: null, needed: "1100" }), null);
+  assert.equal(audio.generationBlock({}), null);
+});
+
+test("generation block: 3 active jobs in the org, of any service, block the next one", () => {
+  const ok = { available: "5000", reserved: "3000" };
+  assert.equal(audio.ACTIVE_JOB_LIMIT, 3);
+  assert.deepEqual(
+    audio.generationBlock({ balance: ok, needed: "1100", activeJobs: 3 }),
+    { reason: "busy", text: audio.ACTIVE_LIMIT_TEXT },
+  );
+  assert.equal(
+    audio.generationBlock({ balance: ok, activeJobs: 4 })?.reason,
+    "busy",
+  );
+  assert.equal(audio.generationBlock({ balance: ok, activeJobs: 2 }), null);
+  assert.equal(audio.generationBlock({ balance: ok, activeJobs: null }), null);
+  // Credits are said first: topping up is needed whatever the jobs do
+  assert.equal(
+    audio.generationBlock({
+      balance: { available: "100" },
+      needed: "1100",
+      activeJobs: 3,
+    })?.reason,
+    "short",
+  );
+  assert.equal(
+    audio.ACTIVE_LIMIT_TEXT,
+    "You can run up to 3 generations at a time. Wait for one to finish, then try again.",
+  );
+});
+
+test("active jobs: ACCEPTED and PROCESSING count, across services; a page follows only its own services", () => {
+  const jobs = [
+    { id: "1", service: "tts", status: "ACCEPTED" },
+    { id: "2", service: "sfx", status: "PROCESSING" },
+    { id: "3", service: "voice_design", status: "PROCESSING" },
+    { id: "4", service: "bgm", status: "RECONCILING" },
+    { id: "5", service: "tts", status: "COMPLETED" },
+    { id: "6", service: "bgm", status: "FAILED" },
+  ];
+  assert.equal(audio.countActive(jobs), 3);
+  assert.equal(audio.countActive([]), 0);
+  assert.equal(audio.countActive(null), 0);
+  assert.deepEqual(
+    audio.jobsOf(jobs, ["tts"]).map((j) => j.id),
+    ["1", "5"],
+  );
+  assert.deepEqual(
+    audio.jobsOf(jobs, ["bgm"]).map((j) => j.id),
+    ["4", "6"],
+  );
+  assert.deepEqual(audio.jobsOf(null, ["tts"]), []);
+});
+
+test("submit errors: the job limit says the backend's message; INSUFFICIENT_CREDITS below zero says why", () => {
+  assert.equal(
+    audio.sharedSubmitText({
+      code: "ACTIVE_JOB_EXISTS",
+      message: "Only 3 at a time here.",
+    }),
+    "Only 3 at a time here.",
+  );
+  // No message, or the client's generic one: the contract's text
+  for (const message of [undefined, "", "Request failed with status 409."])
+    assert.equal(
+      audio.sharedSubmitText({ code: "ACTIVE_JOB_EXISTS", message }),
+      audio.ACTIVE_LIMIT_TEXT,
+    );
+  assert.equal(
+    audio.activeLimitText({ message: "Request failed with status 409" }),
+    audio.ACTIVE_LIMIT_TEXT,
+  );
+  assert.equal(audio.activeLimitText(null), audio.ACTIVE_LIMIT_TEXT);
+
+  const err = {
+    code: "INSUFFICIENT_CREDITS",
+    message: "Insufficient available credits",
+  };
+  const below = { available: "-550", reserved: "0", last_overage: OVER("bgm") };
+  assert.equal(
+    audio.sharedSubmitText(err, below),
+    audio.negativeBalanceText(below),
+  );
+  // The balance not loaded yet, the error's details say it
+  assert.equal(
+    audio.sharedSubmitText(
+      { ...err, details: { required: "1100", available: "-20" } },
+      null,
+    ),
+    audio.negativeBalanceText({ available: "-20" }),
+  );
+  // Above zero, or another error: the page's own text
+  assert.equal(audio.sharedSubmitText(err, { available: "100" }), null);
+  assert.equal(audio.sharedSubmitText(err), null);
+  assert.equal(
+    audio.sharedSubmitText({ code: "SERVICE_DISABLED" }, below),
+    null,
+  );
+  assert.equal(audio.sharedSubmitText(null), null);
+});
+
+test("paused job: a failed sfx or bgm job with PROVIDER_UNAVAILABLE says AUDIO_PAUSED; others say their own", () => {
+  for (const service of ["sfx", "bgm"])
+    assert.equal(
+      audio.audioFailureText({
+        service,
+        status: "FAILED",
+        error_code: "PROVIDER_UNAVAILABLE",
+      }),
+      audio.AUDIO_PAUSED,
+    );
+  assert.equal(
+    audio.AUDIO_PAUSED,
+    "Sound effects and Music are temporarily unavailable. Try again in 15 minutes or contact your admin.",
+  );
+  assert.equal(
+    audio.audioFailureText({
+      service: "sfx",
+      status: "FAILED",
+      error_code: "GENERATION_FAILED",
+    }),
+    null,
+  );
+  assert.equal(
+    audio.audioFailureText({
+      service: "tts",
+      status: "FAILED",
+      error_code: "PROVIDER_UNAVAILABLE",
+    }),
+    null,
+  );
+});
+
+test("overage on jobs: the job's own held_output_ms wins over the catalog's hold", () => {
+  const job = {
+    service: "bgm",
+    reserved_credits: "1650",
+    charged_credits: "2200",
+    held_output_ms: 45000,
+  };
+  // The catalog now holds 30 s, but this job reserved 45 s
+  assert.equal(
+    audio.overageText(job, 30000),
+    "This clip came out longer than the 45 s reserved, so 550 more credits were charged.",
+  );
+  // No held_output_ms: the catalog's hold, else the service's default
+  const old = { ...job, held_output_ms: undefined };
+  assert.match(audio.overageText(old, 60000)!, /the 60 s reserved/);
+  assert.match(audio.overageText(old)!, /the 45 s reserved/);
+  assert.match(
+    audio.overageText({ ...old, service: "sfx", held_output_ms: null })!,
+    /the 30 s reserved/,
+  );
+  assert.equal(
+    audio.holdMsOf({ service: "sfx", held_output_ms: 12000 }),
+    12000,
+  );
+  assert.equal(
+    audio.holdMsOf({ service: "sfx", held_output_ms: 0 }, 20000),
+    20000,
+  );
+  assert.equal(audio.holdMsOf({ service: "bgm" }, null), 45000);
+});
+
+test("overage on clips: sfx and bgm clips with overage_credits, with the clip's held length", () => {
+  assert.equal(
+    audio.clipOverageText({
+      service: "sfx",
+      overage_credits: "550",
+      held_output_ms: 30000,
+    }),
+    "This clip came out longer than the 30 s reserved, so 550 more credits were charged.",
+  );
+  assert.equal(
+    audio.clipOverageText(
+      { service: "bgm", overage_credits: "3000", held_output_ms: 45000 },
+      30000,
+    ),
+    `This clip came out longer than the 45 s reserved, so ${fmt(3000)} more credits were charged.`,
+  );
+  // No held length on the clip: the catalog's, else the service's default
+  assert.match(
+    audio.clipOverageText({ service: "bgm", overage_credits: "10" }, 60000)!,
+    /the 60 s reserved/,
+  );
+  assert.match(
+    audio.clipOverageText({
+      service: "bgm",
+      overage_credits: "10",
+      held_output_ms: null,
+    })!,
+    /the 45 s reserved/,
+  );
+  // Nothing extra, or not a Sound effect or Music clip
+  for (const overage_credits of [null, undefined, "0", "x"])
+    assert.equal(
+      audio.clipOverageText({
+        service: "sfx",
+        overage_credits,
+        held_output_ms: 30000,
+      }),
+      null,
+    );
+  assert.equal(
+    audio.clipOverageText({ service: "tts", overage_credits: "550" }),
+    null,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Hosted adapter: the new job and asset fields
+
+test("hosted jobs: held_output_ms passes through on sfx and bgm jobs, and PROVIDER_UNAVAILABLE is the job's error", async () => {
+  const backendJob = {
+    id: "j-1",
+    service: "sfx",
+    status: "FAILED",
+    project_id: null,
+    reserved_credits: "1100",
+    charged_credits: null,
+    safe_error_code: "PROVIDER_UNAVAILABLE",
+    created_at: "2026-12-12T10:00:00.000Z",
+    held_output_ms: 30000,
+  };
+  const { res } = await hosted(
+    "GET",
+    `/v1/orgs/${ORG}/jobs/j-1`,
+    undefined,
+    () => ({
+      status: 200,
+      data: backendJob,
+    }),
+  );
+  assert.equal(res.data.held_output_ms, 30000);
+  assert.equal(res.data.error_code, "PROVIDER_UNAVAILABLE");
+  assert.equal(audio.audioFailureText(res.data), audio.AUDIO_PAUSED);
+  // Other services have no held length
+  const ttsJob: Record<string, unknown> = { ...backendJob };
+  delete ttsJob.held_output_ms;
+  const tts = await hosted(
+    "GET",
+    `/v1/orgs/${ORG}/jobs?limit=20`,
+    undefined,
+    () => ({
+      status: 200,
+      data: {
+        items: [
+          { ...ttsJob, id: "j-2", service: "tts", status: "PROCESSING" },
+          { ...backendJob, id: "j-3", status: "ACCEPTED" },
+        ],
+        next_cursor: null,
+      },
+    }),
+  );
+  assert.equal("held_output_ms" in tts.res.data.items[0], false);
+  assert.equal(tts.res.data.items[1].held_output_ms, 30000);
+  // The page counts the org's active jobs from this list
+  assert.equal(audio.countActive(tts.res.data.items), 2);
+});
+
+test("hosted jobs: the service filter is passed on to the jobs list", async () => {
+  const { sent } = await hosted(
+    "GET",
+    `/v1/orgs/${ORG}/jobs?service=tts&limit=20`,
+    undefined,
+    () => ({ status: 200, data: { items: [], next_cursor: null } }),
+  );
+  assert.match(sent[0].path, /[?&]service=tts(&|$)/);
+});
+
+test("hosted clips: overage_credits and held_output_ms pass through, null when absent", async () => {
+  const items = [
+    {
+      id: "a-1",
+      job_id: "j-1",
+      service: "bgm",
+      duration_ms: "60000",
+      status: "ACTIVE",
+      overage_credits: "550",
+      held_output_ms: 45000,
+    },
+    {
+      id: "a-2",
+      job_id: "j-2",
+      service: "tts",
+      duration_ms: "1000",
+      status: "ACTIVE",
+    },
+  ];
+  const list = await hosted(
+    "GET",
+    `/v1/orgs/${ORG}/assets?limit=30`,
+    undefined,
+    () => ({
+      status: 200,
+      data: { items, next_cursor: null },
+    }),
+  );
+  const [music, speech] = list.res.data.items;
+  assert.equal(music.overage_credits, "550");
+  assert.equal(music.held_output_ms, 45000);
+  assert.equal(
+    audio.clipOverageText(music),
+    "This clip came out longer than the 45 s reserved, so 550 more credits were charged.",
+  );
+  assert.equal(speech.overage_credits, null);
+  assert.equal(speech.held_output_ms, null);
+  const one = await hosted(
+    "GET",
+    `/v1/orgs/${ORG}/assets/a-1`,
+    undefined,
+    () => ({
+      status: 200,
+      data: items[0],
+    }),
+  );
+  assert.equal(one.res.data.overage_credits, "550");
+  assert.equal(one.res.data.held_output_ms, 45000);
+});
+
+test("hosted errors: 409 ACTIVE_JOB_LIMIT keeps the backend's message for the page", async () => {
+  const { res } = await hosted(
+    "POST",
+    `/v1/orgs/${ORG}/jobs`,
+    { service: "sfx", prompt: "rain", max_authorized_credits: "13200" },
+    () => ({
+      status: 409,
+      data: {
+        error: {
+          code: "ACTIVE_JOB_LIMIT",
+          message: audio.ACTIVE_LIMIT_TEXT,
+          request_id: "r-3",
+        },
+      },
+    }),
+  );
+  assert.equal(res.status, 409);
+  assert.equal(res.data.error.code, "ACTIVE_JOB_EXISTS");
+  assert.equal(audio.sharedSubmitText(res.data.error), audio.ACTIVE_LIMIT_TEXT);
+});
+
+// ---------------------------------------------------------------------------
+// Mock API: the shared job limit, held lengths, extra charges on clips and the paused failure
+
+const activeIn = async () =>
+  (await call("GET", org("/jobs?status=ACCEPTED,PROCESSING&limit=20"))).data
+    .items.length;
+
+test("mock: at most 3 active jobs per org across tts, voice design, sfx and bgm", async () => {
+  fresh();
+  const design = await import("../lib/design");
+  const starts: Record<string, () => Promise<any>> = {
+    sfx: () =>
+      call("POST", org("/jobs"), {
+        body: {
+          ...audio.audioRequest("sfx", "rain on a tin roof", null),
+          max_authorized_credits: "13200",
+        },
+        key: crypto.randomUUID(),
+      }),
+    bgm: () =>
+      call("POST", org("/jobs"), {
+        body: {
+          ...audio.audioRequest("bgm", "calm lo-fi beat", null),
+          max_authorized_credits: "13200",
+        },
+        key: crypto.randomUUID(),
+      }),
+    voice_design: () =>
+      call("POST", org("/jobs"), {
+        body: {
+          ...design.designRequest({
+            name: "Ember",
+            description: "A warm, low voice with a soft Irish lilt.",
+            gender: "",
+            language_code: "en-US",
+            base_voice: null,
+            variants: 1,
+          }),
+          max_authorized_credits: "1200",
+        },
+        key: crypto.randomUUID(),
+      }),
+    tts: () =>
+      call("POST", org("/jobs"), {
+        body: {
+          service: "tts",
+          model: "mock-tts",
+          input: {
+            speakers: [{ name: "Maya", voice_id: "kore" }],
+            turns: [{ speaker: "Maya", text: "Hello there." }],
+          },
+          max_authorized_credits: "100",
+        },
+        key: crypto.randomUUID(),
+      }),
+  };
+  const already = await activeIn();
+  assert.ok(already < 3);
+  const order = ["sfx", "voice_design", "bgm", "tts"];
+  const results: Record<string, any> = {};
+  for (const service of order.slice(0, 3 - already))
+    results[service] = await starts[service]();
+  for (const r of Object.values(results)) assert.equal(r.status, 202);
+  assert.equal(await activeIn(), 3);
+  // Every service is refused the 4th, with the contract's message
+  for (const service of order) {
+    if (results[service]) continue;
+    const refused = await starts[service]();
+    assert.equal(refused.status, 409, service);
+    assert.equal(refused.data.error.code, "ACTIVE_JOB_EXISTS");
+    assert.equal(refused.data.error.message, audio.ACTIVE_LIMIT_TEXT);
+    assert.equal(
+      audio.sharedSubmitText(refused.data.error),
+      audio.ACTIVE_LIMIT_TEXT,
+    );
+  }
+  // Once they finish, the next one starts
+  skew += 60_000;
+  assert.equal(await activeIn(), 0);
+  assert.equal((await starts.tts()).status, 202);
+});
+
+test("mock: Speak's pick-up list (unfinished, service=tts) leaves out sound effects and music", async () => {
+  fresh();
+  const sfx = await call("POST", org("/jobs"), {
+    body: {
+      ...audio.audioRequest("sfx", "a door creaks", null),
+      max_authorized_credits: "13200",
+    },
+    key: "sfx-unfinished",
+  });
+  assert.equal(sfx.status, 202);
+  const all = (
+    await call(
+      "GET",
+      org("/jobs?status=ACCEPTED,PROCESSING,RECONCILING&limit=20"),
+    )
+  ).data.items;
+  assert.ok(all.some((j: any) => j.id === sfx.data.job_id));
+  const speech = (
+    await call(
+      "GET",
+      org("/jobs?status=ACCEPTED,PROCESSING,RECONCILING&service=tts&limit=20"),
+    )
+  ).data.items;
+  assert.ok(!speech.some((j: any) => j.id === sfx.data.job_id));
+  assert.ok(speech.every((j: any) => j.service === "tts"));
+  assert.deepEqual(audio.jobsOf(all, ["tts"]), speech);
+  const music = (await call("GET", org("/jobs?service=sfx,bgm"))).data.items;
+  assert.ok(music.length >= 1);
+  assert.ok(music.every((j: any) => ["sfx", "bgm"].includes(j.service)));
+});
+
+test("mock: sfx and bgm jobs carry held_output_ms; a long clip carries overage_credits and its hold", async () => {
+  fresh();
+  const start = (service: "sfx" | "bgm", prompt: string, key: string) =>
+    call("POST", org("/jobs"), {
+      body: {
+        ...audio.audioRequest(service, prompt, null),
+        max_authorized_credits: "13200",
+      },
+      key,
+    });
+  const long = await start("bgm", "overage: an epic score", "bgm-held-1");
+  const short = await start("sfx", "a single knock", "sfx-held-1");
+  const running = (await call("GET", org(`/jobs/${long.data.job_id}`))).data;
+  assert.equal(running.held_output_ms, 45000);
+  skew += 60_000;
+  const job = (await call("GET", org(`/jobs/${long.data.job_id}`))).data;
+  const other = (await call("GET", org(`/jobs/${short.data.job_id}`))).data;
+  assert.equal(job.held_output_ms, 45000);
+  assert.equal(other.held_output_ms, 30000);
+  const extra = Number(job.charged_credits) - Number(job.reserved_credits);
+  assert.ok(extra > 0);
+  // Not for other services
+  const { data: jobs } = await call("GET", org("/jobs?limit=100"));
+  assert.ok(
+    jobs.items
+      .filter((j: any) => !["sfx", "bgm"].includes(j.service))
+      .every((j: any) => !("held_output_ms" in j)),
+  );
+  const { data: list } = await call("GET", org("/assets?service=tts,sfx,bgm"));
+  const clip = list.items.find((a: any) => a.id === job.asset_id);
+  assert.equal(clip.overage_credits, String(extra));
+  assert.equal(clip.held_output_ms, 45000);
+  // The clip says what the job said
+  assert.equal(audio.clipOverageText(clip), audio.overageText(job));
+  const plain = list.items.find((a: any) => a.id === other.asset_id);
+  assert.equal(plain.overage_credits, null);
+  assert.equal(plain.held_output_ms, 30000);
+  assert.equal(audio.clipOverageText(plain), null);
+  const one = (await call("GET", org(`/assets/${job.asset_id}`))).data;
+  assert.equal(one.overage_credits, String(extra));
+  // Speech clips have neither
+  const tts = list.items.find((a: any) => a.service === "tts");
+  if (tts) {
+    assert.equal(tts.overage_credits, null);
+    assert.equal(tts.held_output_ms, null);
+  }
+});
+
+test("mock job: 'outage' is accepted, then fails with PROVIDER_UNAVAILABLE and returns the credits", async () => {
+  fresh();
+  const body = audio.audioRequest("bgm", "outage: a calm piano", null);
+  const res = await call("POST", org("/jobs"), {
+    body: { ...body, max_authorized_credits: "13200" },
+    key: "bgm-outage",
+  });
+  assert.equal(res.status, 202);
+  skew += 60_000;
+  const job = (await call("GET", org(`/jobs/${res.data.job_id}`))).data;
+  assert.equal(job.status, "FAILED");
+  assert.equal(job.error_code, "PROVIDER_UNAVAILABLE");
+  assert.equal(job.charged_credits, null);
+  assert.equal(audio.audioFailureText(job), audio.AUDIO_PAUSED);
+  const { data: ledger } = await call("GET", org("/credits/ledger?limit=100"));
+  const mine = ledger.items.filter((e: any) => e.job_id === job.id);
+  assert.deepEqual(mine.map((e: any) => e.kind).sort(), ["RELEASE", "RESERVE"]);
+  assert.equal(
+    mine.reduce((n: number, e: any) => n + Number(e.available_delta), 0),
+    0,
+  );
 });

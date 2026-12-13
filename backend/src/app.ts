@@ -4,6 +4,7 @@ import { healthResponse } from "./health.js";
 import { ZodError } from "zod";
 import { phase2, type Phase2Dependencies } from "./phase2/api.js";
 import { ApiError } from "./common/api-error.js";
+import { activeJobLimitMessage } from "./modules/jobs/admission.js";
 
 export function createApp(
   log: (entry: object) => void = (entry) => console.log(JSON.stringify(entry)),
@@ -48,11 +49,7 @@ export function createApp(
             ? new ApiError(400, "INVALID_REQUEST", "Invalid request")
             : err.constraint === "jobs_active_per_org_limit"
               ? // The jobs trigger of migration 0023 (at most 3 active jobs).
-                new ApiError(
-                  409,
-                  "ACTIVE_JOB_LIMIT",
-                  "An active generation already exists",
-                )
+                new ApiError(409, "ACTIVE_JOB_LIMIT", activeJobLimitMessage)
               : new ApiError(
                   409,
                   "PROJECT_NAME_TAKEN",

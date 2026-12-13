@@ -773,6 +773,12 @@ paths:
           required: false
           name: service
           in: query
+        - schema:
+            type: string
+            pattern: ^(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)(,(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)){0,4}$
+          required: false
+          name: status
+          in: query
       responses:
         "200":
           description: Success
@@ -1772,6 +1778,12 @@ paths:
           required: false
           name: service
           in: query
+        - schema:
+            type: string
+            pattern: ^(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)(,(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)){0,4}$
+          required: false
+          name: status
+          in: query
       responses:
         "200":
           description: Success
@@ -2323,6 +2335,12 @@ paths:
           required: false
           name: service
           in: query
+        - schema:
+            type: string
+            pattern: ^(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)(,(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)){0,4}$
+          required: false
+          name: status
+          in: query
       responses:
         "200":
           description: Success
@@ -2380,6 +2398,18 @@ paths:
                             - string
                             - "null"
                           format: date-time
+                        overage_credits:
+                          type:
+                            - string
+                            - "null"
+                          pattern: ^\d+$
+                          description: Extra credits charged because the clip ran longer than its hold
+                            (sfx, bgm)
+                        held_output_ms:
+                          type:
+                            - integer
+                            - "null"
+                          description: The clip length the job reserved (sfx, bgm)
                       required:
                         - id
                         - job_id
@@ -2393,6 +2423,8 @@ paths:
                         - created_at
                         - trashed_at
                         - purge_after
+                        - overage_credits
+                        - held_output_ms
                   next_cursor:
                     type:
                       - string
@@ -2609,6 +2641,18 @@ paths:
                       - string
                       - "null"
                     format: date-time
+                  overage_credits:
+                    type:
+                      - string
+                      - "null"
+                    pattern: ^\d+$
+                    description: Extra credits charged because the clip ran longer than its hold
+                      (sfx, bgm)
+                  held_output_ms:
+                    type:
+                      - integer
+                      - "null"
+                    description: The clip length the job reserved (sfx, bgm)
                 required:
                   - id
                   - job_id
@@ -2622,6 +2666,8 @@ paths:
                   - created_at
                   - trashed_at
                   - purge_after
+                  - overage_credits
+                  - held_output_ms
         "400":
           description: Request rejected
           content:
@@ -3001,6 +3047,18 @@ paths:
                       - string
                       - "null"
                     format: date-time
+                  overage_credits:
+                    type:
+                      - string
+                      - "null"
+                    pattern: ^\d+$
+                    description: Extra credits charged because the clip ran longer than its hold
+                      (sfx, bgm)
+                  held_output_ms:
+                    type:
+                      - integer
+                      - "null"
+                    description: The clip length the job reserved (sfx, bgm)
                 required:
                   - id
                   - job_id
@@ -3014,6 +3072,8 @@ paths:
                   - created_at
                   - trashed_at
                   - purge_after
+                  - overage_credits
+                  - held_output_ms
         "400":
           description: Request rejected
           content:
@@ -3194,6 +3254,12 @@ paths:
           required: false
           name: service
           in: query
+        - schema:
+            type: string
+            pattern: ^(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)(,(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)){0,4}$
+          required: false
+          name: status
+          in: query
       responses:
         "200":
           description: Success
@@ -3251,6 +3317,18 @@ paths:
                             - string
                             - "null"
                           format: date-time
+                        overage_credits:
+                          type:
+                            - string
+                            - "null"
+                          pattern: ^\d+$
+                          description: Extra credits charged because the clip ran longer than its hold
+                            (sfx, bgm)
+                        held_output_ms:
+                          type:
+                            - integer
+                            - "null"
+                          description: The clip length the job reserved (sfx, bgm)
                       required:
                         - id
                         - job_id
@@ -3264,6 +3342,8 @@ paths:
                         - created_at
                         - trashed_at
                         - purge_after
+                        - overage_credits
+                        - held_output_ms
                   next_cursor:
                     type:
                       - string
@@ -3770,6 +3850,12 @@ paths:
           required: false
           name: service
           in: query
+        - schema:
+            type: string
+            pattern: ^(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)(,(ACCEPTED|PROCESSING|RECONCILING|COMPLETED|FAILED)){0,4}$
+          required: false
+          name: status
+          in: query
       responses:
         "200":
           description: Success
@@ -3821,6 +3907,10 @@ paths:
                           minimum: 1
                           maximum: 100
                           description: "voice_design jobs only: the requested number of variants"
+                        held_output_ms:
+                          type: integer
+                          description: "sfx and bgm jobs only: the clip length reserved; longer is charged
+                            extra"
                       required:
                         - id
                         - project_id
@@ -4593,6 +4683,10 @@ paths:
                     minimum: 1
                     maximum: 100
                     description: "voice_design jobs only: the requested number of variants"
+                  held_output_ms:
+                    type: integer
+                    description: "sfx and bgm jobs only: the clip length reserved; longer is charged
+                      extra"
                 required:
                   - id
                   - project_id

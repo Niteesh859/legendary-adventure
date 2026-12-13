@@ -14,23 +14,27 @@ import { api, errorText, fmtCredits, newKey } from "@/lib/api";
 import {
   AUDIO_PAGES,
   audioEstimateLine,
+  audioFailureText,
   audioLimits,
   audioPausedText,
   audioRequest,
-  balanceNegative,
-  balanceNotes,
+  generationBlock,
   jobClip,
   overageText,
   promptLength,
   promptProblem,
-  shortOfCredits,
-  shortText,
+  sharedSubmitText,
   type AudioKind,
 } from "@/lib/audio";
 import { getModels, isEnabled, loadCatalog } from "@/lib/catalog";
 import { canEditLibrary } from "@/lib/config";
-import { NO_CREDITS, getBalance } from "@/lib/credits";
-import { STATUS_LABELS, watchJob } from "@/lib/jobs";
+import { getBalance, loadBalance } from "@/lib/credits";
+import {
+  STATUS_LABELS,
+  getActiveJobs,
+  loadActiveJobs,
+  watchJob,
+} from "@/lib/jobs";
 import { orgPath } from "@/lib/org";
 import {
   getCurrentProject,
@@ -114,6 +118,7 @@ export default function AudioPage({
 
   useOn("catalog", rerender);
   useOn("balance", rerender);
+  useOn("active-jobs", rerender);
   useOn("projects", rerender);
   useOn("current-project", rerender);
 
@@ -191,7 +196,9 @@ export default function AudioPage({
   }
 
   useEffect(() => {
-    if (!active || restored.current) return;
+    if (!active) return;
+    loadActiveJobs(); // every visit: how many generations the org is running
+    if (restored.current) return;
     restored.current = true;
     restore();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once, on the first visit
@@ -230,13 +237,20 @@ export default function AudioPage({
     return errorText(err);
   }
 
-  function onSubmitError(err: any) {
+  async function onSubmitError(err: any) {
     switch (err?.code) {
-      case "INSUFFICIENT_CREDITS":
+      case "INSUFFICIENT_CREDITS": {
+        // The balance may have gone below zero since it was loaded: say why when it has.
+        const latest = await loadBalance();
         setError({
-          text: errorText(err),
+          text: sharedSubmitText(err, latest) ?? errorText(err),
           link: { href: "/settings/credits", text: "See credits" },
         });
+        break;
+      }
+      case "ACTIVE_JOB_EXISTS":
+        setError({ text: sharedSubmitText(err)! });
+        loadActiveJobs();
         break;
       case "SERVICE_DISABLED":
         setError({ text: submitErrorText(err) });
@@ -255,7 +269,8 @@ export default function AudioPage({
   }
 
   async function generate() {
-    if (busyRef.current || result.kind === "running") return;
+    // Ctrl + Enter skips the disabled button: the note already says why it cannot start.
+    if (busyRef.current || result.kind === "running" || block) return;
     setError(null);
     if (!limits || !isEnabled(page.service)) {
       setError({ text: submitErrorText({ code: "SERVICE_DISABLED" }) });
@@ -295,7 +310,7 @@ export default function AudioPage({
       store.set(savedKey, saved);
       follow(saved, { id: res.job_id, status: res.status });
     } catch (err) {
-      onSubmitError(err);
+      await onSubmitError(err);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -360,9 +375,17 @@ export default function AudioPage({
     if (result.kind === "failed" || result.kind === "done") {
       const { saved, job } = result;
       const assetId = result.kind === "done" ? result.assetId : null;
+      // The job's own held length (held_output_ms); the catalog's only when the job has none.
       const overage =
         result.kind === "done"
-          ? overageText(job, limits?.maxOutputMs ?? page.seconds * 1000)
+          ? overageText(
+              { service: page.service, ...job },
+              limits?.maxOutputMs ?? page.seconds * 1000,
+            )
+          : null;
+      const paused =
+        result.kind === "failed"
+          ? audioFailureText({ service: page.service, ...job })
           : null;
       const file = `adcuesta-${kind}-${(assetId || saved.id).slice(0, 8)}`;
       return (
@@ -370,7 +393,9 @@ export default function AudioPage({
           <h2 className="created-title">{page.clip}</h2>
           <p className="hint" id={`${kind}-outcome`}>
             {result.kind === "failed"
-              ? "The clip could not be made. Your credits were returned."
+              ? paused
+                ? `${paused} Your credits were returned.`
+                : "The clip could not be made. Your credits were returned."
               : job.charged_credits != null
                 ? `Charged ${fmtCredits(job.charged_credits)} credits.${overage ? ` ${overage}` : ""}`
                 : ""}
@@ -425,21 +450,18 @@ export default function AudioPage({
   }
 
   const running = result.kind === "running";
-  const balance = getBalance();
-  const noCredits = Boolean(
-    balance && !Number(balance.available) && !Number(balance.reserved),
-  );
-  const negative = balanceNegative(balance?.available);
   // Only the hold has to be covered to start; a longer clip is charged extra afterwards.
-  const short =
-    noCredits ||
-    negative ||
-    Boolean(est && shortOfCredits(balance?.available, est.estimated_credits));
+  const block = generationBlock({
+    balance: getBalance(),
+    needed: est?.estimated_credits,
+    activeJobs: getActiveJobs(),
+  });
+
   const min = limits?.prompt.min ?? 3;
   const max = limits?.prompt.max ?? 1000;
   const len = promptLength(prompt);
   const outOfBounds = len < min || len > max;
-  const disabled = busy || running || !limits || outOfBounds || short;
+  const disabled = busy || running || !limits || outOfBounds || Boolean(block);
 
   let estimateText = limits ? audioEstimateLine(limits, est) : "";
   if (estimateFailed) estimateText = estimateError!.message;
@@ -556,18 +578,21 @@ export default function AudioPage({
               </>
             ) : null}
           </div>
-          <div className="form-note" role="status" hidden={!short}>
-            {noCredits ? (
-              <p>{NO_CREDITS}</p>
-            ) : short && est ? (
+          <div
+            className="form-note"
+            id={`${kind}-block`}
+            role="status"
+            hidden={!block || block.text === error?.text}
+          >
+            {block ? (
               <p>
-                {`${shortText(est.estimated_credits, balance?.available)} `}
-                <Link href="/settings/credits">See credits</Link>
-              </p>
-            ) : negative ? (
-              <p>
-                {`${balanceNotes({ available: balance?.available }).join(" ")} `}
-                <Link href="/settings/credits">See credits</Link>
+                {block.text}
+                {block.reason === "busy" ? null : (
+                  <>
+                    {" "}
+                    <Link href="/settings/credits">See credits</Link>
+                  </>
+                )}
               </p>
             ) : null}
           </div>

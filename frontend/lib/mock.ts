@@ -14,11 +14,16 @@
 // job reserves a fixed hold (30 s / 45 s at 2200 credits per minute) and is authorized up to the provider's
 // longest clip (6 min, 13200 credits); it is charged on the clip's length. Put "fail" in the prompt to make the
 // job fail (credits returned), "overage" to get a clip longer than the hold (the extra is charged and the balance
-// may go below zero), or "paused" to have it refused with 503 PROVIDER_UNAVAILABLE.
+// may go below zero), "paused" to have it refused with 503 PROVIDER_UNAVAILABLE, or "outage" to have it accepted
+// and then fail with PROVIDER_UNAVAILABLE (OpenRouter paused while it ran; credits returned).
+// Every service shares the limit of MAX_ACTIVE_JOBS active (ACCEPTED or PROCESSING) jobs per org: one more is
+// refused with 409 ACTIVE_JOB_EXISTS (the UI's name for the backend's ACTIVE_JOB_LIMIT).
 
 const DB_KEY = "adcuesta-mock:db";
 const VERSION = 5;
-const MAX_ACTIVE_JOBS = 3; // per org, across services
+const MAX_ACTIVE_JOBS = 3; // per org, across services (tts, voice_design, sfx, bgm), as the backend's 409 ACTIVE_JOB_LIMIT
+const ACTIVE_LIMIT_MESSAGE =
+  "You can run up to 3 generations at a time. Wait for one to finish, then try again.";
 
 const U = (n: number) => `10000000-0000-4000-8000-00000000000${n}`;
 const O = (n: number) => `20000000-0000-4000-8000-00000000000${n}`;
@@ -781,6 +786,8 @@ const fail = (
 ): never => {
   throw new Fail(status, code, message, details);
 };
+/** 409: the org already has MAX_ACTIVE_JOBS jobs active, of any service. */
+const activeLimit = () => fail(409, "ACTIVE_JOB_EXISTS", ACTIVE_LIMIT_MESSAGE);
 const now = () => new Date().toISOString();
 const plain = (text: any) => String(text || "").replace(/<[^>]{1,30}>/g, " ");
 
@@ -1243,10 +1250,14 @@ function tick() {
         finishDesign(job, org);
         continue;
       }
-      if (job.sim.outcome === "fail") {
+      if (job.sim.outcome === "fail" || job.sim.outcome === "outage") {
         Object.assign(job, {
           status: "FAILED",
-          error_code: "GENERATION_FAILED",
+          // "outage": OpenRouter was paused while the job ran (the backend's safe_error_code)
+          error_code:
+            job.sim.outcome === "outage"
+              ? "PROVIDER_UNAVAILABLE"
+              : "GENERATION_FAILED",
           finished_at: now(),
         });
         ledgerAdd(org, "RELEASE", reserved, -reserved, job.id, "JOB_FAILED");
@@ -1272,7 +1283,12 @@ function tick() {
           project_id: job.project_id,
           service: job.service,
           ...(AUDIO_TITLES[job.service]
-            ? { title: AUDIO_TITLES[job.service] }
+            ? {
+                title: AUDIO_TITLES[job.service],
+                held_output_ms: job.held_output_ms ?? null,
+                overage_credits:
+                  charged > reserved ? String(charged - reserved) : null,
+              }
             : {}),
           duration_ms: ms,
           mime_type: "audio/wav",
@@ -1348,6 +1364,7 @@ const jobView = (j: any, full = false) => {
     finished_at: j.finished_at,
   };
   if (j.service === "voice_design") out.variants = j.variants;
+  if (AUDIO_TITLES[j.service]) out.held_output_ms = j.held_output_ms ?? null;
   if (full) out.input = j.input;
   return out;
 };
@@ -1366,6 +1383,9 @@ const assetView = (a: any) => {
     mime_type: a.mime_type,
     deletion_status: a.deletion_status,
     created_at: a.created_at,
+    // Extra credits charged because the clip ran longer than its hold, and the held length (sfx and bgm only)
+    overage_credits: a.overage_credits ?? null,
+    held_output_ms: a.held_output_ms ?? null,
   };
 };
 const projectView = (p: any) => ({
@@ -1612,8 +1632,7 @@ function route(
     ).length;
     if (body?.service === "voice_design") {
       const { variants, per, model } = validateDesign(body, org, user);
-      if (running >= MAX_ACTIVE_JOBS)
-        fail(409, "ACTIVE_JOB_EXISTS", "Too many generations are running.");
+      if (running >= MAX_ACTIVE_JOBS) activeLimit();
       const { stored, making } = orgVoiceCount(org);
       const cap = designModel().models[0].limits.org_voice_cap;
       if (stored + making + variants > cap)
@@ -1686,8 +1705,7 @@ function route(
           "PROVIDER_UNAVAILABLE",
           "Sound effects and Music are temporarily unavailable. Try again in 15 minutes or contact your admin.",
         );
-      if (running >= MAX_ACTIVE_JOBS)
-        fail(409, "ACTIVE_JOB_EXISTS", "Too many generations are running.");
+      if (running >= MAX_ACTIVE_JOBS) activeLimit();
       // Authorized up to the longest clip; only the hold is reserved, so only the hold must be available.
       if (Number(body.max_authorized_credits) < Number(est.maximum_credits))
         fail(409, "AUTHORIZATION_TOO_LOW", "The price changed.", {
@@ -1710,6 +1728,7 @@ function route(
         project_id: body.project_id || null,
         input: { prompt },
         reserved_credits: String(max),
+        held_output_ms: maxMs, // the length the hold pays for
         charged_credits: null,
         error_code: null,
         asset_id: null,
@@ -1721,7 +1740,11 @@ function route(
             maxMs * (overage ? 3 : 0.3 + Math.random() * 0.6),
           ),
           runMs: 5000,
-          outcome: /\bfail\b/i.test(prompt) ? "fail" : "ok",
+          outcome: /\bfail\b/i.test(prompt)
+            ? "fail"
+            : /\boutage\b/i.test(prompt)
+              ? "outage"
+              : "ok",
         },
       };
       db.jobs.push(job);
@@ -1750,8 +1773,7 @@ function route(
       )
     )
       fail(404, "NOT_FOUND", "That project does not exist.");
-    if (running >= MAX_ACTIVE_JOBS)
-      fail(409, "ACTIVE_JOB_EXISTS", "Too many generations are running.");
+    if (running >= MAX_ACTIVE_JOBS) activeLimit();
     const est = estimate(body.model, body.input);
     const max = Number(est.maximum_credits);
     if (Number(body.max_authorized_credits) < max)
@@ -1805,11 +1827,13 @@ function route(
   }
   if (res === "jobs" && !id && method === "GET") {
     const statuses = (qs.get("status") || "").split(",").filter(Boolean);
+    const services = (qs.get("service") || "").split(",").filter(Boolean);
     const pid = qs.get("project_id");
     const list = mine(db.jobs)
       .filter(
         (j) =>
           (!statuses.length || statuses.includes(j.status)) &&
+          (!services.length || services.includes(j.service)) &&
           (!pid || j.project_id === pid),
       )
       .sort(newest);
@@ -1870,6 +1894,7 @@ function route(
         .sort(newest);
       return pageOf(list, qs);
     }
+    if (!sub && method === "GET") return assetView(asset);
     if (sub === "url" && method === "GET") {
       if (asset.deletion_status !== "ACTIVE")
         fail(404, "NOT_FOUND", "This clip was deleted.");

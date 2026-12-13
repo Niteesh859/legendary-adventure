@@ -1124,6 +1124,7 @@ export interface operations {
         cursor?: string;
         project_id?: string | "unfiled";
         service?: string;
+        status?: string;
       };
       header?: never;
       path: {
@@ -1784,6 +1785,7 @@ export interface operations {
         cursor?: string;
         project_id?: string | "unfiled";
         service?: string;
+        status?: string;
       };
       header?: never;
       path: {
@@ -2157,6 +2159,7 @@ export interface operations {
         cursor?: string;
         project_id?: string | "unfiled";
         service?: string;
+        status?: string;
       };
       header?: never;
       path: {
@@ -2193,6 +2196,10 @@ export interface operations {
               trashed_at: string | null;
               /** Format: date-time */
               purge_after: string | null;
+              /** @description Extra credits charged because the clip ran longer than its hold (sfx, bgm) */
+              overage_credits: string | null;
+              /** @description The clip length the job reserved (sfx, bgm) */
+              held_output_ms: number | null;
             }[];
             /** Format: uuid */
             next_cursor: string | null;
@@ -2335,6 +2342,10 @@ export interface operations {
             trashed_at: string | null;
             /** Format: date-time */
             purge_after: string | null;
+            /** @description Extra credits charged because the clip ran longer than its hold (sfx, bgm) */
+            overage_credits: string | null;
+            /** @description The clip length the job reserved (sfx, bgm) */
+            held_output_ms: number | null;
           };
         };
       };
@@ -2597,6 +2608,10 @@ export interface operations {
             trashed_at: string | null;
             /** Format: date-time */
             purge_after: string | null;
+            /** @description Extra credits charged because the clip ran longer than its hold (sfx, bgm) */
+            overage_credits: string | null;
+            /** @description The clip length the job reserved (sfx, bgm) */
+            held_output_ms: number | null;
           };
         };
       };
@@ -2705,6 +2720,7 @@ export interface operations {
         cursor?: string;
         project_id?: string | "unfiled";
         service?: string;
+        status?: string;
       };
       header?: never;
       path: {
@@ -2741,6 +2757,10 @@ export interface operations {
               trashed_at: string | null;
               /** Format: date-time */
               purge_after: string | null;
+              /** @description Extra credits charged because the clip ran longer than its hold (sfx, bgm) */
+              overage_credits: string | null;
+              /** @description The clip length the job reserved (sfx, bgm) */
+              held_output_ms: number | null;
             }[];
             /** Format: uuid */
             next_cursor: string | null;
@@ -3086,6 +3106,7 @@ export interface operations {
         cursor?: string;
         project_id?: string | "unfiled";
         service?: string;
+        status?: string;
       };
       header?: never;
       path: {
@@ -3122,6 +3143,8 @@ export interface operations {
               created_at: string;
               /** @description voice_design jobs only: the requested number of variants */
               variants?: number;
+              /** @description sfx and bgm jobs only: the clip length reserved; longer is charged extra */
+              held_output_ms?: number;
             }[];
             /** Format: uuid */
             next_cursor: string | null;
@@ -3540,6 +3563,8 @@ export interface operations {
             created_at: string;
             /** @description voice_design jobs only: the requested number of variants */
             variants?: number;
+            /** @description sfx and bgm jobs only: the clip length reserved; longer is charged extra */
+            held_output_ms?: number;
           };
         };
       };

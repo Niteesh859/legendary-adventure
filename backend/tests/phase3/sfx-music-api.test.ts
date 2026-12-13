@@ -210,6 +210,7 @@ it("estimates, admits, runs and lists a sound effect", async () => {
     service: "sfx",
     status: "COMPLETED",
     charged_credits: "220",
+    held_output_ms: 30_000,
   });
   const clips = await as(a, {
     path: at(a, "/assets"),
@@ -222,6 +223,8 @@ it("estimates, admits, runs and lists a sound effect", async () => {
     service: "sfx",
     title: "Sound effect",
     duration_ms: "6000",
+    overage_credits: null,
+    held_output_ms: 30_000,
   });
   const speech = await as(a, {
     path: at(a, "/assets"),
@@ -232,6 +235,22 @@ it("estimates, admits, runs and lists a sound effect", async () => {
   expect(one.body.service).toBe("sfx");
   const jobs = await as(a, { path: at(a, "/jobs"), query: { service: "sfx" } });
   expect(jobs.body.items.map((j: any) => j.id)).toEqual([job]);
+  // The status filter counts the account's active jobs: this one is done.
+  const done = await as(a, {
+    path: at(a, "/jobs"),
+    query: { status: "COMPLETED" },
+  });
+  expect(done.body.items.map((j: any) => j.id)).toEqual([job]);
+  const active = await as(a, {
+    path: at(a, "/jobs"),
+    query: { status: "ACCEPTED,PROCESSING" },
+  });
+  expect(active.body.items).toEqual([]);
+  const badStatus = await as(a, {
+    path: at(a, "/jobs"),
+    query: { status: "accepted" },
+  });
+  expect(badStatus.status).toBe(400);
   const invalid = await as(a, {
     path: at(a, "/assets"),
     query: { service: "SFX" },
@@ -300,6 +319,17 @@ it("shows a balance below zero and the last extra charge after a long clip", asy
   expect(status.body).toMatchObject({
     reserved_credits: "1100",
     charged_credits: "13200",
+    held_output_ms: 30_000,
+  });
+  const clips = await as(a, {
+    path: at(a, "/assets"),
+    query: { service: "sfx" },
+  });
+  expect(clips.body.items[0]).toMatchObject({
+    job_id: job,
+    duration_ms: "360000",
+    overage_credits: "12100",
+    held_output_ms: 30_000,
   });
   // 10 000 - 1100 held - 12 100 extra.
   const balance = await as(a, { path: at(a, "/credits/balance") });

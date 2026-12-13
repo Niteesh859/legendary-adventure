@@ -459,6 +459,15 @@ it("pauses OpenRouter on a credential error and refunds the job", async () => {
   expect((await money(a, next)).job.internal_error_code).toBe(
     "PROVIDER_PAUSED",
   );
+  // Both jobs tell the user to try again later, not a generic failure.
+  const safe = await owner.query(
+    "SELECT safe_error_code FROM jobs WHERE id = ANY($1::uuid[]) ORDER BY created_at",
+    [[job, next]],
+  );
+  expect(safe.rows.map((r) => r.safe_error_code)).toEqual([
+    "PROVIDER_UNAVAILABLE",
+    "PROVIDER_UNAVAILABLE",
+  ]);
   await owner.query(
     "UPDATE provider_controls SET enabled=true, paused_reason=NULL, paused_at=NULL WHERE provider='openrouter'",
   );

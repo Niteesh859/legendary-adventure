@@ -9,7 +9,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, errorText } from "@/lib/api";
 import { useOn } from "@/lib/bus";
-import { isEnabled } from "@/lib/catalog";
+import { AUDIO_PAGES, audioLimits, clipOverageText } from "@/lib/audio";
+import { getModels, isEnabled } from "@/lib/catalog";
 import { canEditLibrary, SUPPORTS } from "@/lib/config";
 import { debounce, fmtSeconds, fullTime, relTime } from "@/lib/format";
 import { orgPath } from "@/lib/org";
@@ -244,6 +245,17 @@ export default function ClipsPage({
           : ["kind-tts", "Speech"];
     const file = `adcuesta-${isDesign ? "sample" : "take"}-${c.id.slice(0, 8)}`;
     const inProject = c.project_id && projectName(c.project_id);
+    // A Sound effect or Music clip charged extra for its length: the clip's own held length (held_output_ms),
+    // the catalog's only when the clip has none.
+    const overage = AUDIO_TAGS[c.service]
+      ? clipOverageText(
+          c,
+          audioLimits(
+            getModels(c.service)[0],
+            c.service === "bgm" ? AUDIO_PAGES.music : AUDIO_PAGES.sfx,
+          )?.maxOutputMs,
+        )
+      : null;
     return (
       <article key={c.id} className={`clip ${live ? "" : "is-deleting"}`}>
         <div className="take-meta">
@@ -280,6 +292,7 @@ export default function ClipsPage({
             className="take-text"
           />
         ) : null}
+        {overage ? <p className="hint clip-overage">{overage}</p> : null}
         <div className="take-actions">
           <span className="facts">
             {fmtSeconds(c.duration_ms / 1000)}

@@ -201,6 +201,8 @@ export async function replayJob(
  * number in the database.
  */
 export const MAX_ACTIVE_JOBS_PER_ORG = 3;
+/** ACTIVE_JOB_LIMIT's message: the limit is shared by every service. */
+export const activeJobLimitMessage = `You can run up to ${MAX_ACTIVE_JOBS_PER_ORG} generations at a time. Wait for one to finish, then try again.`;
 
 // All job transitions affecting admission counts must also take the org lock.
 export async function requireAdmissionRoom(
@@ -217,11 +219,7 @@ export async function requireAdmissionRoom(
     )
   ).rows[0];
   if (active)
-    throw new ApiError(
-      409,
-      "ACTIVE_JOB_LIMIT",
-      "An active generation already exists",
-    );
+    throw new ApiError(409, "ACTIVE_JOB_LIMIT", activeJobLimitMessage);
   if (reconciling >= settings.MAX_RECONCILING_JOBS_PER_ORG)
     throw new ApiError(
       409,

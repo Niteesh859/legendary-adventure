@@ -36,6 +36,9 @@
 --    credit_accounts.available may go below zero only inside that settlement
 --    (credit_accounts_available_guard); jobs may charge past the hold only for
 --    sfx and bgm.
+-- 11. A sfx or bgm job refused or failed because OpenRouter is paused (or its
+--    key failed) gets safe_error_code PROVIDER_UNAVAILABLE, so the UI can say
+--    to try again later or contact an admin.
 -- Grants live in scripts/runtime-grants.sql.
 CREATE TABLE "provider_budgets" (
 	"provider" text NOT NULL,
@@ -235,6 +238,10 @@ BEGIN
   END IF;
   IF reason IS NOT NULL THEN
     PERFORM public.release_mock_job_hold(job, reason);
+    -- Users of a paused OpenRouter are told to retry later (the UI's wording).
+    IF reason = 'PROVIDER_PAUSED' AND job.service IN ('sfx','bgm') THEN
+      UPDATE public.jobs SET safe_error_code = 'PROVIDER_UNAVAILABLE' WHERE id = p_job;
+    END IF;
     RETURN NULL;
   END IF;
   -- Recheck after the shared budget write, which can wait on settlement.
@@ -402,6 +409,10 @@ BEGIN
 
   IF created = 0 THEN
     PERFORM public.release_mock_job_hold(p_job, coalesce(p_reason, 'PROVIDER_REJECTED'));
+    IF p_job.service IN ('sfx','bgm') AND EXISTS (SELECT 1 FROM public.job_calls
+        WHERE attempt_id = p_attempt.id AND error_code = 'PROVIDER_CREDENTIAL_ERROR') THEN
+      UPDATE public.jobs SET safe_error_code = 'PROVIDER_UNAVAILABLE' WHERE id = p_job.id;
+    END IF;
     RETURN 'refunded';
   END IF;
 

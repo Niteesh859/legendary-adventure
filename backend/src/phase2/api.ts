@@ -125,17 +125,26 @@ async function membership(db: Query, org: string, user: string, lock = false) {
 
 const projections = {
   projects: `id, name, status, ${timestamp} AS created_at, trashed_at, purge_after`,
-  assets: `id, job_id, project_id, (SELECT j.service FROM jobs j WHERE j.id=assets.job_id) AS service, title, media_type, bytes::text, details->>'duration_ms' AS duration_ms, deletion_status AS status, ${timestamp} AS created_at, deletion_requested_at AS trashed_at, purge_after`,
+  // overage_credits: extra charged because an sfx or bgm clip ran longer than
+  // its hold (the OVERAGE entry's unique operation key); held_output_ms: the
+  // length that job reserved.
+  assets: `id, job_id, project_id, (SELECT j.service FROM jobs j WHERE j.id=assets.job_id) AS service, title, media_type, bytes::text, details->>'duration_ms' AS duration_ms, deletion_status AS status, ${timestamp} AS created_at, deletion_requested_at AS trashed_at, purge_after,
+    (SELECT (-l.available_delta)::text FROM credit_ledger l WHERE l.operation_key='overage:'||assets.job_id::text) AS overage_credits,
+    (SELECT (j.billing_details->>'max_output_ms')::int FROM jobs j WHERE j.id=assets.job_id AND j.service IN ('sfx','bgm')) AS held_output_ms`,
   jobs: `id, project_id, service, status, reserved_credits::text, charged_credits::text, safe_error_code, ${timestamp} AS created_at,
     CASE WHEN service='voice_design' AND billing_details->>'schema_version'='3'
-      THEN (billing_details->>'items')::int END AS variants`,
+      THEN (billing_details->>'items')::int END AS variants,
+    CASE WHEN service IN ('sfx','bgm') THEN (billing_details->>'max_output_ms')::int END AS held_output_ms`,
 } as const;
 
-/** `variants` (requested voice samples) is part of voice_design jobs only. */
+/**
+ * `variants` (requested voice samples) is part of voice_design jobs only, and
+ * `held_output_ms` (the reserved clip length) of sfx and bgm jobs only.
+ */
 function jobRow(row: Record<string, unknown>) {
-  if (row.variants !== null && row.variants !== undefined) return row;
   const rest = { ...row };
-  delete rest.variants;
+  for (const field of ["variants", "held_output_ms"])
+    if (rest[field] === null || rest[field] === undefined) delete rest[field];
   return rest;
 }
 
@@ -167,7 +176,9 @@ async function list(
   req: Request,
   trash = false,
 ) {
-  const { limit, cursor, project_id, service } = listQuery.parse(req.query);
+  const { limit, cursor, project_id, service, status } = listQuery.parse(
+    req.query,
+  );
   const where = listing(table, trash);
   const services =
     table === "jobs"
@@ -175,6 +186,11 @@ async function list(
       : table === "assets"
         ? "($5::text[] IS NULL OR (SELECT j.service FROM jobs j WHERE j.id=assets.job_id) = ANY($5))"
         : "$5::text[] IS NULL OR TRUE";
+  // Jobs only, e.g. the account's active jobs (ACCEPTED,PROCESSING).
+  const statuses =
+    table === "jobs"
+      ? "($6::text[] IS NULL OR status = ANY($6))"
+      : "$6::text[] IS NULL OR TRUE";
   const unfiled = project_id === "unfiled";
   const filter =
     table === "projects"
@@ -184,7 +200,7 @@ async function list(
         : "($4::text IS NULL OR project_id::text=$4)";
   const result = await db.query(
     `SELECT ${projections[table]} FROM ${table}
-     WHERE org_id=$1 AND (${where}) AND (${filter}) AND (${services})
+     WHERE org_id=$1 AND (${where}) AND (${filter}) AND (${services}) AND (${statuses})
        AND ($2::uuid IS NULL OR (created_at,id) <
          (SELECT created_at,id FROM ${table} WHERE org_id=$1 AND id=$2))
      ORDER BY created_at DESC,id DESC LIMIT $3`,
@@ -194,6 +210,7 @@ async function list(
       limit + 1,
       unfiled ? null : (project_id ?? null),
       service ? service.split(",") : null,
+      status ? status.split(",") : null,
     ],
   );
   const items = result.rows.slice(0, limit);

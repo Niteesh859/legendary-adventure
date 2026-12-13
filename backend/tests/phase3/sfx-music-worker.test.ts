@@ -157,7 +157,7 @@ const execute = (
 
 async function state(job: string) {
   const { rows } = await owner.query(
-    `SELECT j.status, j.charged_credits::text AS charged, j.reserved_credits::text AS reserved,
+    `SELECT j.status, j.safe_error_code, j.charged_credits::text AS charged, j.reserved_credits::text AS reserved,
        c.state AS call, c.error_code, c.actual_micro_usd::text AS cost, c.provider_ref, c.usage,
        (SELECT reason_code FROM credit_ledger l WHERE l.job_id=j.id AND l.kind IN ('SETTLE','RELEASE')) AS reason
      FROM jobs j LEFT JOIN job_calls c ON c.job_id=j.id WHERE j.id=$1`,
@@ -405,6 +405,19 @@ it("cuts only past the provider's 6 minutes and charges at most the authorizatio
   await expectConsistent();
 });
 
+it("shares the 3 active jobs of an account across services", async () => {
+  const a = await account(20_000n);
+  await admit(a, "sfx");
+  await admit(a, "bgm");
+  await admit(a, "sfx");
+  await expect(admit(a, "bgm")).rejects.toMatchObject({
+    status: 409,
+    code: "ACTIVE_JOB_LIMIT",
+    message:
+      "You can run up to 3 generations at a time. Wait for one to finish, then try again.",
+  });
+});
+
 it("lets no other write take a balance below zero", async () => {
   const a = await account(100n);
   await expect(
@@ -437,6 +450,7 @@ it("refunds a rejected or throttled call without cost and logs the alarm event",
     ).resolves.toEqual({ status: "refunded" });
     expect(await state(response.job_id)).toMatchObject({
       status: "FAILED",
+      safe_error_code: "GENERATION_FAILED",
       charged: null,
       call: "FAILED",
       error_code: code,
@@ -515,6 +529,7 @@ it("keeps a call without a generation id in doubt, and pauses OpenRouter on a cr
   expect(await state(paused.response.job_id)).toMatchObject({
     status: "FAILED",
     error_code: "PROVIDER_CREDENTIAL_ERROR",
+    safe_error_code: "PROVIDER_UNAVAILABLE",
   });
   try {
     await expect(admit(b, "bgm")).rejects.toMatchObject({

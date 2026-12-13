@@ -303,13 +303,20 @@ test("VI-42 listQuery rejects a project_id that is neither a UUID nor unfiled", 
 
 test("VI-45 listQuery ignores unknown query values", () => {
   const result = listQuery.safeParse({
-    status: "ACTIVE",
     page: "2",
     foo: "bar",
   });
 
   expect(result.success).toBe(true);
   expect(result.data?.limit).toBe(30);
+});
+
+test("VI-45b listQuery accepts job statuses only, comma-separated", () => {
+  expect(listQuery.safeParse({ status: "ACCEPTED,PROCESSING" }).success).toBe(
+    true,
+  );
+  for (const status of ["ACTIVE", "accepted", "ACCEPTED,", ""])
+    expect(listQuery.safeParse({ status }).success, status).toBe(false);
 });
 
 test("VI-49 idempotencyKey accepts each allowed character class alone at length 1", () => {

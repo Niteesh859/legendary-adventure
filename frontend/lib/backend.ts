@@ -218,6 +218,7 @@ const jobView = (j: any, full = false) => ({
   created_at: j.created_at,
   finished_at: null,
   ...(j.variants != null ? { variants: j.variants } : {}), // voice_design jobs only
+  ...(j.held_output_ms != null ? { held_output_ms: j.held_output_ms } : {}), // sfx and bgm jobs only: the held length
   ...(full ? { input: null } : {}),
 });
 
@@ -234,6 +235,8 @@ const assetView = (a: any) => ({
   mime_type: "audio/wav",
   deletion_status: a.status,
   created_at: a.created_at,
+  overage_credits: a.overage_credits ?? null, // extra credits for a clip longer than its hold
+  held_output_ms: a.held_output_ms ?? null, // sfx and bgm only
 });
 
 /** v0 TTS input ({ speakers, turns }) to the backend's ({ text, voice_id, style }). */
@@ -589,10 +592,9 @@ async function route(
     };
   }
   if (res === "jobs" && !id && method === "GET") {
-    if (qs.get("status")) notSupported("Filtering jobs by status");
     const data = await get(
       ctx,
-      `${base}/jobs${query({ project_id: projectFilter(qs.get("project_id")), cursor: qs.get("cursor"), limit: limitOf(qs) })}`,
+      `${base}/jobs${query({ project_id: projectFilter(qs.get("project_id")), service: qs.get("service"), status: qs.get("status"), cursor: qs.get("cursor"), limit: limitOf(qs) })}`,
     );
     return {
       items: data.items.map((j: any) => jobView(j)),

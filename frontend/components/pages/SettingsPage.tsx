@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorText, fmtCredits } from "@/lib/api";
 import {
   AUDIO_PAGES,
+  audioFailureText,
   audioLimits,
   balanceNegative,
   balanceNotes,
@@ -552,6 +553,7 @@ function JobDetails({ j, onReuse }: { j: any; onReuse: (id: string) => void }) {
       : j.service === "bgm"
         ? AUDIO_PAGES.music
         : null;
+  // The job's own held length (held_output_ms); the catalog's only when the job has none.
   const overage = audioPage
     ? overageText(
         j,
@@ -606,7 +608,9 @@ function JobDetails({ j, onReuse }: { j: any; onReuse: (id: string) => void }) {
         )}
         {row(
           "Problem",
-          j.error_code ? errorText({ code: j.error_code }) : null,
+          j.error_code
+            ? (audioFailureText(j) ?? errorText({ code: j.error_code }))
+            : null,
         )}
       </dl>
       {j.status === "RECONCILING" ? (
